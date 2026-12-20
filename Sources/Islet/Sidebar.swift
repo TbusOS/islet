@@ -379,7 +379,7 @@ struct QuotaDock: View {
         .islandGlass(RoundedRectangle(cornerRadius: Theme.islandRadius, style: .continuous))
         .onTapGesture { showDetail.toggle() }
         // 开发脚本的 dock-detail：打开这个弹层（截主机问题那一段）
-        .onReceive(NotificationCenter.default.publisher(for: DevScript.dockDetail)) { _ in showDetail = true }
+        .onReceive(NotificationCenter.default.publisher(for: DevScript.dockDetail)) { n in showDetail = (n.object as? Bool) ?? true }
         .popover(isPresented: $showDetail, arrowEdge: .trailing) {
             QuotaDetail(host: host, windows: windows, model: model)
         }
@@ -501,15 +501,20 @@ struct QuotaDetail: View {
                 if host.state != .online, let p = model.hostProblem {
                     HostProblemBlock(problem: p, model: model, compact: true)
                 } else {
-                    HStack {
-                        if host.state != .online {
-                            Button(L("Reconnect Now")) { model.backend?.retryNow() }
-                                .buttonStyle(SecondaryButtonStyle())
-                        }
+                    // Same as HostProblemBlock: in English the main button gets its own row so the row fits the popover
+                    let links = HStack {
                         Button(L("Check Connection…")) { model.openFix() }
                             .buttonStyle(PlainTextButtonStyle())
                         Button(L("Host Settings…")) { SettingsNav.shared.open(.hosts) }
                             .buttonStyle(PlainTextButtonStyle())
+                    }
+                    let layout = Localization.shared.isChinese ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    layout {
+                        if host.state != .online {
+                            Button(L("Reconnect Now")) { model.backend?.retryNow() }
+                                .buttonStyle(SecondaryButtonStyle())
+                        }
+                        links
                     }
                 }
             } else {

@@ -54,7 +54,7 @@ public enum CheckStep: Int, CaseIterable, Sendable, Comparable {
         case .reach: return L("Address and port; measures latency")
         case .identity: return L("On first connect, you confirm the host key fingerprint")
         case .signIn: return L("Private key, or a one-time password")
-        case .pair: return L("First time: trade a 6-digit pairing code for a long-term token; after that, the token is checked")
+        case .pair: return L("Pairs once with the 6-digit code, then checks the token")
         case .service: return L("herdr-core on the host Mac and its version")
         case .claude: return L("Finds claude and checks whether it is signed in")
         }

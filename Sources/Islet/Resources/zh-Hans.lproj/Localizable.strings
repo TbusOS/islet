@@ -39,10 +39,10 @@
 "Connect islet to the Mac running Claude Code" = "把 islet 接到跑 Claude Code 的那台 Mac";
 "Sessions keep running on that Mac; here you just watch, type and approve" = "会话一直在那台 Mac 上跑；这里只负责看、打字和批准";
 "Address + Login" = "地址 + 登录";
-"That Mac only needs Remote Login turned on" = "那台 Mac 开着「远程登录」就行";
-"If the host service isn't installed, you get a command to install it" = "没装主机服务的，给你一条安装命令";
+"Needs Remote Login on that Mac" = "那台 Mac 开着「远程登录」就行";
+"Gives an install command if needed" = "没装主机服务的，给你一条安装命令";
 "Enter the address and user, then pick a private key or use a password once" = "填地址和用户，选一把私钥或用一次密码";
-"Address + 6-Digit Pairing Code" = "地址 + 6 位配对码";
+"Address + Pairing Code" = "地址 + 6 位配对码";
 "Tailscale installed on both Macs" = "两台 Mac 都装好 Tailscale";
 "Run one command on that Mac" = "在那台 Mac 上跑一条命令";
 "Run islet-hostd on that Mac; it prints the address and pairing code" = "那台 Mac 上运行 islet-hostd，打出地址和配对码";

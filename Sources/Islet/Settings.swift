@@ -47,7 +47,7 @@ struct SettingsView: View {
                 .tabItem { Label(L("Notifications"), systemImage: "bell") }
                 .tag(SettingsNav.Tab.notifications)
             AppearancePane()
-                .tabItem { Label(L("Appearance"), systemImage: "textformat.size") }
+                .tabItem { Label { Text(L("Appearance")) } icon: { Image(nsImage: localizedSymbol("textformat.size")) } }
                 .tag(SettingsNav.Tab.appearance)
         }
         .frame(width: 720, height: 500)
@@ -431,4 +431,11 @@ struct AppearancePane: View {
         }
         .formStyle(.grouped)
     }
+}
+
+/// SF Symbols with per-language variants (textformat.size draws 大小 for Chinese) follow the language the app was
+/// launched in; the Settings tabs are drawn by AppKit, so pick the variant for the current UI language explicitly
+func localizedSymbol(_ name: String) -> NSImage {
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
+    return image.withLocale(Localization.shared.locale)
 }

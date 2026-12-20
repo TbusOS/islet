@@ -151,7 +151,8 @@ func testPrefix(_ name: String) -> String? {
     return String(name[r])
 }
 
-/// Start time of this probe round, used in evidence file names so rounds do not overwrite each other
+/// Time stamp of this probe round (fixed on first use, at the start of cmdStep5b), used in evidence file names
+/// so rounds do not overwrite each other
 let roundStamp: () -> String = {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
@@ -197,6 +198,7 @@ func cmdStep5b(_ o: Opts) async throws {
         check("s5b.guard", false, "名字要以 isletN- 开头（比如 islet8-）、目录在 /tmp/ 下同一个前缀，要给 --hostd 和 --hostd-state")
         return
     }
+    _ = roundStamp()
     let target = DirectTarget(host: dh, port: dp)
     let route = DirectRoute(target: target, host: o.host)
     let device = prefix + "probe"

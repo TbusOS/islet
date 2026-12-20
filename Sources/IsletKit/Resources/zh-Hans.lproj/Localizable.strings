@@ -9,7 +9,7 @@
 "Address and port; measures latency" = "地址和端口，量延迟";
 "On first connect, you confirm the host key fingerprint" = "第一次连时请你确认主机指纹";
 "Private key, or a one-time password" = "私钥，或只用一次的密码";
-"First time: trade a 6-digit pairing code for a long-term token; after that, the token is checked" = "第一次用 6 位配对码换长期令牌，之后验令牌";
+"Pairs once with the 6-digit code, then checks the token" = "第一次用 6 位配对码换长期令牌，之后验令牌";
 "herdr-core on the host Mac and its version" = "那台 Mac 上的 herdr-core 和它的版本";
 "Finds claude and checks whether it is signed in" = "找到 claude，看它登录了没有";
 "Name not found" = "找不到这个名字";

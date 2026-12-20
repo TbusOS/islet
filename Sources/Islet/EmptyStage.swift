@@ -59,11 +59,11 @@ struct EmptyStage: View {
                 HStack(spacing: 14) {
                     OptionCard(
                         tag: "SSH", title: L("Address + Login"),
-                        lines: [L("That Mac only needs Remote Login turned on"), L("If the host service isn't installed, you get a command to install it")],
+                        lines: [L("Needs Remote Login on that Mac"), L("Gives an install command if needed")],
                         hint: L("Enter the address and user, then pick a private key or use a password once")) { open(.ssh) }
                         .background(DevMarker(id: "option-ssh"))
                     OptionCard(
-                        tag: "TAILSCALE DIRECT", title: L("Address + 6-Digit Pairing Code"),
+                        tag: "TAILSCALE DIRECT", title: L("Address + Pairing Code"),
                         lines: [L("Tailscale installed on both Macs"), L("Run one command on that Mac")],
                         hint: L("Run islet-hostd on that Mac; it prints the address and pairing code")) { open(.tailscale) }
                         .background(DevMarker(id: "option-ts"))

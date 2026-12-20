@@ -49,20 +49,38 @@ struct HostProblemBlock: View {
                 }
                 .background(DevMarker(id: "problem-copy-hostd"))
             }
-            HStack(spacing: 10) {
-                if problem.retryHelps {
-                    Button(L("Reconnect Now")) { model.backend?.retryNow() }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .background(DevMarker(id: "problem-retry"))
+            // The English labels don't fit one row in the dock popover (about 300 pt):
+            // there the main button gets its own row. Chinese keeps the single row
+            if compact && !Localization.shared.isChinese {
+                VStack(alignment: .leading, spacing: 6) {
+                    retryButton
+                    HStack(spacing: 10) { fixButton; settingsButton }
                 }
-                Button(problem.retryHelps ? L("Check Connection…") : (problem.kind == .tokenRejected ? L("Pair Again…") : L("Fix…"))) { model.openFix() }
-                    .buttonStyle(problem.retryHelps ? AnyButtonStyle(PlainTextButtonStyle()) : AnyButtonStyle(SecondaryButtonStyle()))
-                    .background(DevMarker(id: "problem-fix"))
-                Button(L("Settings…")) { SettingsNav.shared.open(.hosts) }
-                    .buttonStyle(PlainTextButtonStyle())
+                .padding(.top, 4)
+            } else {
+                HStack(spacing: 10) { retryButton; fixButton; settingsButton }
+                    .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
+    }
+
+    @ViewBuilder private var retryButton: some View {
+        if problem.retryHelps {
+            Button(L("Reconnect Now")) { model.backend?.retryNow() }
+                .buttonStyle(SecondaryButtonStyle())
+                .background(DevMarker(id: "problem-retry"))
+        }
+    }
+
+    private var fixButton: some View {
+        Button(problem.retryHelps ? L("Check Connection…") : (problem.kind == .tokenRejected ? L("Pair Again…") : L("Fix…"))) { model.openFix() }
+            .buttonStyle(problem.retryHelps ? AnyButtonStyle(PlainTextButtonStyle()) : AnyButtonStyle(SecondaryButtonStyle()))
+            .background(DevMarker(id: "problem-fix"))
+    }
+
+    private var settingsButton: some View {
+        Button(L("Settings…")) { SettingsNav.shared.open(.hosts) }
+            .buttonStyle(PlainTextButtonStyle())
     }
 }
 

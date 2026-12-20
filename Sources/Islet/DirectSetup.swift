@@ -248,11 +248,12 @@ struct DirectFormFields: View {
         }
     }
 
-    private func label(_ zh: String, width: CGFloat = 44) -> some View {
+    private func label(_ zh: String, width: CGFloat? = nil) -> some View {
         Text(zh)
             .font(Theme.ui(12))
             .foregroundStyle(Theme.t2)
-            .frame(width: width, alignment: .leading)
+            // Same as the SSH form: "Address" needs more room in English
+            .frame(width: width ?? (Localization.shared.isChinese ? 44 : 60), alignment: .leading)
     }
 
     private func input(_ text: Binding<String>, _ placeholder: String, width: CGFloat) -> some View {

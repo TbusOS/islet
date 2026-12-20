@@ -202,7 +202,25 @@ extension DevScript {
         case "settings":
             SettingsNav.shared.open(SettingsNav.Tab(rawValue: arg) ?? SettingsNav.shared.tab)
         case "settings-close":
-            NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("设置") }?.close()
+            NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("设置") || $0.title.contains("Settings") }?.close()
+        case "lang":
+            // Same path as the language picker in Settings: system | en | zh-Hans
+            guard let c = UILanguage(rawValue: arg) else { AppLog.write("开发脚本：没有语言 \(arg)"); return true }
+            let t0 = Date()
+            LanguagePrefs.set(c)
+            AppLog.write("开发脚本：语言 \(c.rawValue) → 界面 \(Localization.shared.code)，要重开 \(LanguagePrefs.needsRelaunch)")
+            // Rough cost of the re-render: two hops on the main queue land after SwiftUI's next update pass
+            DispatchQueue.main.async { DispatchQueue.main.async {
+                AppLog.write("开发脚本：换语言后主线程空下来用了 \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            } }
+        case "menu-dump":
+            // Titles of the menu bar and of each menu's items, to see which ones follow a live language switch
+            // Items are refreshed the way AppKit does right before a menu opens (menuNeedsUpdate), then read
+            let menus = NSApp.mainMenu?.items.map { m -> String in
+                if let sub = m.submenu { sub.delegate?.menuNeedsUpdate?(sub); sub.update() }
+                return "\(m.title)[\(m.submenu?.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: "|") ?? "")]"
+            } ?? []
+            AppLog.write("开发脚本：菜单 \(menus.joined(separator: " "))")
         case "snapshot-window":
             let p = arg.split(separator: " ", maxSplits: 1).map(String.init)
             guard p.count == 2 else { return true }
@@ -214,7 +232,16 @@ extension DevScript {
             // 每个会话的权限模式（输入框右边那个标签显示的）
             AppLog.write("开发脚本：模式 \(model.sessions.map { "\($0.hcName.isEmpty ? $0.id : $0.hcName)=\($0.permissionMode ?? "不显示")" })")
         case "dock-detail":
-            NotificationCenter.default.post(name: dockDetail, object: nil)
+            // "dock-detail off" closes it again (the window is not key in dev runs, so esc does not reach the popover)
+            NotificationCenter.default.post(name: dockDetail, object: arg == "off" ? false : nil)
+        case "new-session":
+            if arg == "off" { model.closeNewSession("dev script") } else { model.beginNewSession() }
+        case "palette":
+            if arg == "off" { model.closePalette() } else { model.openPalette() }
+        case "split-right":
+            model.splitFocused(.horizontal)
+        case "close-pane":
+            model.closePane()
         case "windows-dump":
             AppLog.write("开发脚本：窗口 \(NSApp.windows.map { "「\($0.title)」\($0.identifier?.rawValue ?? "-") visible=\($0.isVisible) \(Int($0.frame.width))x\(Int($0.frame.height))" })")
         case "demo":

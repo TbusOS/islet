@@ -9,7 +9,7 @@
 "Address and port; measures latency" = "Address and port; measures latency";
 "On first connect, you confirm the host key fingerprint" = "On first connect, you confirm the host key fingerprint";
 "Private key, or a one-time password" = "Private key, or a one-time password";
-"First time: trade a 6-digit pairing code for a long-term token; after that, the token is checked" = "First time: trade a 6-digit pairing code for a long-term token; after that, the token is checked";
+"Pairs once with the 6-digit code, then checks the token" = "Pairs once with the 6-digit code, then checks the token";
 "herdr-core on the host Mac and its version" = "herdr-core on the host Mac and its version";
 "Finds claude and checks whether it is signed in" = "Finds claude and checks whether it is signed in";
 "Name not found" = "Name not found";

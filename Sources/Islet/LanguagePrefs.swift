@@ -56,37 +56,72 @@ enum LanguagePrefs {
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.createsNewApplicationInstance = true
         var args = Array(CommandLine.arguments.dropFirst())
-        if let i = args.firstIndex(of: "--relaunch-after"), i + 1 < args.count { args.removeSubrange(i ... i + 1) }
+        // A dev script runs once: the new instance must not replay it (it could press "Reopen" again)
+        for flag in ["--relaunch-after", "--dev-script"] {
+            if let i = args.firstIndex(of: flag), i + 1 < args.count { args.removeSubrange(i ... i + 1) }
+        }
         cfg.arguments = args + ["--relaunch-after", String(getpid())]
         AppLog.write("界面语言：重新打开（\(Bundle.main.bundlePath)）")
+        let id = Bundle.main.bundleIdentifier ?? ""
+        let before = Set(NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier))
+        let t0 = Date()
+        var settled = false
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, error in
+            guard let error else { return }
             DispatchQueue.main.async {
-                if let error {
-                    AppLog.write("界面语言：重新打开失败 \(error)")
-                    return
-                }
-                NSApp.terminate(nil)
+                guard !settled else { return }
+                settled = true
+                AppLog.write("界面语言：重新打开失败 \(error)")
             }
         }
+        // Quit as soon as the new instance shows up as running. The completion handler is not the signal: the new
+        // instance holds its launch until this one has exited, and the handler only fires after that launch, so
+        // waiting for it stalls both until the new instance stops waiting (10 s)
+        func poll() {
+            guard !settled else { return }
+            let new = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .map(\.processIdentifier).filter { !before.contains($0) }
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            if !new.isEmpty {
+                settled = true
+                AppLog.write("界面语言：新实例 \(new) 已经在跑（\(ms) ms），退出这个")
+                NSApp.terminate(nil)
+            } else if ms > 15000 {
+                settled = true
+                AppLog.write("界面语言：15 秒没见到新实例，这个不退出")
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll() }
+            }
+        }
+        poll()
     }
 
     /// Up to 10 s. kill(pid, 0) fails with ESRCH once the process is gone (EPERM means it still exists)
     private static func waitForExit(_ pid: pid_t) {
-        let until = Date().addingTimeInterval(10)
-        while Date() < until {
-            if kill(pid, 0) != 0 && errno == ESRCH { return }
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 10 {
+            if kill(pid, 0) != 0 && errno == ESRCH {
+                AppLog.write("界面语言：等旧实例 \(pid) 退出用了 \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                return
+            }
             Thread.sleep(forTimeInterval: 0.1)
         }
+        AppLog.write("界面语言：旧实例 \(pid) 10 秒没退出，不再等")
     }
 }
 
 /// The language section at the top of the Appearance pane
 struct LanguageSection: View {
-    @State private var choice = LanguagePrefs.choice
+    /// Bound to the live choice, not a copy taken when the pane opened: a switch made elsewhere
+    /// (the dev script's `lang`) must show here too. Reading `revision` redraws the picker after any switch
+    private var choice: Binding<UILanguage> {
+        Binding(get: { _ = Localization.shared.revision; return Localization.shared.choice },
+                set: { LanguagePrefs.set($0) })
+    }
 
     var body: some View {
-        Section(L("Language")) {
-            Picker(L("Language"), selection: Binding(get: { choice }, set: { choice = $0; LanguagePrefs.set($0) })) {
+        Section {
+            Picker(L("Language"), selection: choice) {
                 Text(L("Follow System")).tag(UILanguage.system)
                 // Language names are written in their own language
                 Text(verbatim: "English").tag(UILanguage.english)

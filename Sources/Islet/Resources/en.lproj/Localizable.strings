@@ -39,10 +39,10 @@
 "Connect islet to the Mac running Claude Code" = "Connect islet to the Mac running Claude Code";
 "Sessions keep running on that Mac; here you just watch, type and approve" = "Sessions keep running on that Mac; here you just watch, type and approve";
 "Address + Login" = "Address + Login";
-"That Mac only needs Remote Login turned on" = "That Mac only needs Remote Login turned on";
-"If the host service isn't installed, you get a command to install it" = "If the host service isn't installed, you get a command to install it";
+"Needs Remote Login on that Mac" = "Needs Remote Login on that Mac";
+"Gives an install command if needed" = "Gives an install command if needed";
 "Enter the address and user, then pick a private key or use a password once" = "Enter the address and user, then pick a private key or use a password once";
-"Address + 6-Digit Pairing Code" = "Address + 6-Digit Pairing Code";
+"Address + Pairing Code" = "Address + Pairing Code";
 "Tailscale installed on both Macs" = "Tailscale installed on both Macs";
 "Run one command on that Mac" = "Run one command on that Mac";
 "Run islet-hostd on that Mac; it prints the address and pairing code" = "Run islet-hostd on that Mac; it prints the address and pairing code";

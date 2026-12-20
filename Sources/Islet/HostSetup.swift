@@ -659,7 +659,8 @@ struct HostFormFields: View {
         Text(zh)
             .font(Theme.ui(12))
             .foregroundStyle(Theme.t2)
-            .frame(width: 44, alignment: .leading)
+            // English labels ("Address", "Sign In") need more room than the two-character Chinese ones
+            .frame(width: Localization.shared.isChinese ? 44 : 60, alignment: .leading)
             .help(tag)
     }
 
@@ -695,7 +696,8 @@ struct StepRow: View {
                 Text(step.title)
                     .font(Theme.ui(12, .medium))
                     .foregroundStyle(Theme.t2)
-                    .frame(width: 58, alignment: .leading)
+                    // "Reachable" is the longest English title
+                    .frame(width: Localization.shared.isChinese ? 58 : 72, alignment: .leading)
                 Text(line)
                     .font(Theme.ui(12))
                     .foregroundStyle(lineColor)
