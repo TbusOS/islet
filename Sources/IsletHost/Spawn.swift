@@ -1,0 +1,102 @@
+import Foundation
+import IsletWire
+#if canImport(Darwin)
+import Darwin
+#endif
+
+// MARK: - 起子进程（hc connect，或 /bin/sh -c 命令）
+//
+// 用 posix_spawn，不用 Foundation 的 Process：要自己拿三根管子的文件描述符放进 DispatchSource 里读写（好做背压），
+// 还要两个 Process 给不了的设置：
+//  - POSIX_SPAWN_CLOEXEC_DEFAULT：子进程只拿到 0、1、2，拿不到服务正在听的套接字和别的连接（不然 hc 会一直占着端口）
+//  - 把 SIGPIPE 恢复成默认：服务自己忽略 SIGPIPE，忽略的信号会跟着 exec 传下去，子进程写断掉的管子就不会结束了
+// 子进程放进自己的进程组（Ctrl-C 只停服务，不会顺带停掉正在跑的子进程），但结束时只给子进程本身发信号，
+// 不给整个组发：hc connect 有可能顺带起了 herdr-core 的核心进程，不能把它一起结束。
+
+struct Child {
+    let pid: pid_t
+    let stdin: Int32
+    let stdout: Int32
+    let stderr: Int32
+}
+
+enum SpawnError: Error, CustomStringConvertible {
+    case failed(String)
+    var description: String {
+        switch self { case .failed(let s): return s }
+    }
+}
+
+func setNonBlocking(_ fd: Int32) {
+    let fl = fcntl(fd, F_GETFL)
+    _ = fcntl(fd, F_SETFL, fl | O_NONBLOCK)
+}
+
+func spawnChild(argv: [String], cwd: String, env: [String: String]) throws -> Child {
+    var inP: [Int32] = [-1, -1], outP: [Int32] = [-1, -1], errP: [Int32] = [-1, -1]
+    guard pipe(&inP) == 0, pipe(&outP) == 0, pipe(&errP) == 0 else {
+        for f in inP + outP + errP where f >= 0 { close(f) }
+        throw SpawnError.failed(HL("pipe failed: \(String(cString: strerror(errno)))", "pipe 失败：\(String(cString: strerror(errno)))"))
+    }
+    var fa: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&fa)
+    defer { posix_spawn_file_actions_destroy(&fa) }
+    posix_spawn_file_actions_adddup2(&fa, inP[0], 0)
+    posix_spawn_file_actions_adddup2(&fa, outP[1], 1)
+    posix_spawn_file_actions_adddup2(&fa, errP[1], 2)
+    posix_spawn_file_actions_addchdir(&fa, cwd)
+
+    var attr: posix_spawnattr_t?
+    posix_spawnattr_init(&attr)
+    defer { posix_spawnattr_destroy(&attr) }
+    let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT
+    posix_spawnattr_setflags(&attr, Int16(flags))
+    posix_spawnattr_setpgroup(&attr, 0)
+    var def = sigset_t()
+    sigemptyset(&def)
+    for s in [SIGPIPE, SIGINT, SIGTERM, SIGHUP, SIGCHLD] { sigaddset(&def, s) }
+    posix_spawnattr_setsigdefault(&attr, &def)
+    var mask = sigset_t()
+    sigemptyset(&mask)
+    posix_spawnattr_setsigmask(&attr, &mask)
+
+    let cargv: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
+    let cenv: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer {
+        for p in cargv { free(p) }
+        for p in cenv { free(p) }
+    }
+    var pid = pid_t()
+    let rc = posix_spawn(&pid, argv[0], &fa, &attr, cargv, cenv)
+    close(inP[0])
+    close(outP[1])
+    close(errP[1])
+    guard rc == 0 else {
+        close(inP[1])
+        close(outP[0])
+        close(errP[0])
+        throw SpawnError.failed(HL("can't start \(argv[0]): \(String(cString: strerror(rc)))", "起不来 \(argv[0])：\(String(cString: strerror(rc)))"))
+    }
+    for f in [inP[1], outP[0], errP[0]] {
+        setNonBlocking(f)
+        _ = fcntl(f, F_SETFD, FD_CLOEXEC)
+    }
+    return Child(pid: pid, stdin: inP[1], stdout: outP[0], stderr: errP[0])
+}
+
+/// 连接断了以后收拾子进程：标准输入已经关了，大多数程序（hc connect、读数助手）读到头自己就退；
+/// 2 秒还在发 SIGTERM，再 3 秒还在发 SIGKILL。只给这个进程发，不给进程组发（见文件头）
+func reapLater(_ pid: pid_t, log: @escaping (String) -> Void) {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+        var st: Int32 = 0
+        if waitpid(pid, &st, WNOHANG) != 0 { return }
+        kill(pid, SIGTERM)
+        log("子进程 \(pid) 2 秒没退，发了 SIGTERM")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            if waitpid(pid, &st, WNOHANG) != 0 { return }
+            kill(pid, SIGKILL)
+            log("子进程 \(pid) 还没退，发了 SIGKILL")
+            waitpid(pid, &st, 0)
+        }
+    }
+}

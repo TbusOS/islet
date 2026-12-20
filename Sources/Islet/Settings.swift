@@ -1,0 +1,434 @@
+import AppKit
+import IsletKit
+import SwiftUI
+
+// MARK: - 设置窗口（⌘,；UI-PLAN-v5 F；DESIGN.md 第 21 节）
+//
+// 四页：主机、剪贴板、通知、外观。用系统原生的分组表单，不另做风格。
+// 方案 F 的「输入」「高级」两页、主机页的防睡、iPhone 设备这一版不做（21 节「和方案不一样的地方」）。
+
+/// 设置窗口现在在哪一页、弹着什么表单（开发脚本也从这里打开）
+final class SettingsNav: ObservableObject {
+    static let shared = SettingsNav()
+
+    enum Tab: String, CaseIterable { case hosts, clipboard, notifications, appearance }
+
+    @Published var tab: Tab = .hosts
+    /// 主机页选中的那台
+    @Published var selected: String?
+    /// 主机页弹出的添加、修改、测试表单
+    @Published var sheet: HostSetupModel? {
+        didSet { sheet?.onClose = { [weak self] in self?.sheet = nil } }
+    }
+
+    /// RootView 出现时填上（SwiftUI 的 openSettings 只能从视图里拿）
+    var opener: (() -> Void)?
+
+    func open(_ tab: Tab) {
+        self.tab = tab
+        opener?()
+        NSApp.activate(ignoringOtherApps: !CommandLine.arguments.contains("--dev-no-activate"))
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var nav = SettingsNav.shared
+
+    var body: some View {
+        TabView(selection: $nav.tab) {
+            HostsPane(model: model, nav: nav)
+                .tabItem { Label(L("Hosts"), systemImage: "desktopcomputer") }
+                .tag(SettingsNav.Tab.hosts)
+            ClipboardPane(model: model)
+                .tabItem { Label(L("Clipboard"), systemImage: "doc.on.clipboard") }
+                .tag(SettingsNav.Tab.clipboard)
+            NotifyPane()
+                .tabItem { Label(L("Notifications"), systemImage: "bell") }
+                .tag(SettingsNav.Tab.notifications)
+            AppearancePane()
+                .tabItem { Label(L("Appearance"), systemImage: "textformat.size") }
+                .tag(SettingsNav.Tab.appearance)
+        }
+        .frame(width: 720, height: 500)
+        .sheet(item: $nav.sheet) { s in
+            HostSetupView(setup: s)
+                .onAppear { if s.model == nil { s.model = model } }
+        }
+    }
+}
+
+// MARK: - 主机
+
+struct HostsPane: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var nav: SettingsNav
+    @State private var confirmRemove: HostConfig?
+
+    private var current: HostConfig? {
+        model.hosts.first { $0.id == nav.selected } ?? model.hosts.first { $0.id == model.activeHostID } ?? model.hosts.first
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                List(selection: Binding(get: { current?.id }, set: { nav.selected = $0 })) {
+                    ForEach(model.hosts) { h in
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(lampColor(h))
+                                .frame(width: 7, height: 7)
+                            Text(h.name).lineLimit(1)
+                            Spacer()
+                            Text(h.kind == .ssh ? "SSH" : "DIRECT")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(h.id)
+                    }
+                }
+                .listStyle(.sidebar)
+                HStack(spacing: 0) {
+                    Button { nav.sheet = model.makeSetup(.add) } label: { Image(systemName: "plus").frame(width: 24, height: 20) }
+                        .help(L("Add host"))
+                        .background(DevMarker(id: "settings-host-add"))
+                    Button { confirmRemove = current } label: { Image(systemName: "minus").frame(width: 24, height: 20) }
+                        .help(L("Remove the selected host"))
+                        .disabled(current == nil)
+                    Spacer()
+                }
+                .buttonStyle(.borderless)
+                .padding(6)
+            }
+            .frame(width: 200)
+            Divider()
+            Group {
+                if let h = current {
+                    detail(h)
+                } else {
+                    VStack(spacing: 10) {
+                        Text(L("No hosts yet")).font(.headline)
+                        Text(L("Click + at the bottom left to add the Mac that runs Claude Code.")).foregroundStyle(.secondary)
+                        Button(L("Add Host…")) { nav.sheet = model.makeSetup(.add) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .alert(item: $confirmRemove) { h in
+            Alert(
+                title: Text(L("Remove “%@”?", h.name)),
+                message: Text(h.kind == .tailscale
+                    ? L("Removes this host's settings and the token in Keychain, and asks that Mac to revoke this computer's token. Sessions on that Mac keep running.\n\nIf that Mac can't be reached, run islet-hostd revoke %@ on it later to remove it.", h.deviceID ?? L("device-ID"))
+                    : (h.keySource == .islet
+                        ? L("Removes this host's settings and the private key in Keychain. Sessions on that Mac keep running.\n\nThe public key islet installed on that Mac isn't removed automatically: to stop this Mac from signing in, delete the line ending in islet@ from ~/.ssh/authorized_keys on that Mac.")
+                        : L("Removes this host's settings and the private key in Keychain. Sessions on that Mac keep running."))),
+                primaryButton: .destructive(Text(L("Remove"))) {
+                    model.removeHost(h.id)
+                    nav.selected = nil
+                },
+                secondaryButton: .cancel(Text(L("Cancel"))))
+        }
+    }
+
+    private func lampColor(_ h: HostConfig) -> Color {
+        guard h.id == model.activeHostID, model.mode == .real else { return Color.secondary.opacity(0.35) }
+        if model.hostProblem != nil { return .red }
+        switch model.host?.state {
+        case .online?: return .green
+        case .connecting?: return .yellow
+        default: return .orange
+        }
+    }
+
+    private func detail(_ h: HostConfig) -> some View {
+        let active = h.id == model.activeHostID && model.mode == .real
+        return Form {
+            Section {
+                LabeledContent(L("Name"), value: h.name)
+                LabeledContent(L("Method")) {
+                    // 选另一种就开那种方式的修改表单；检查过、点了保存才真的改
+                    Picker("", selection: Binding(get: { h.kind }, set: { k in
+                        guard k != h.kind else { return }
+                        AppLog.write("设置：\(h.name) 的方式改成 \(k == .tailscale ? "Tailscale 直连" : "SSH")，打开表单")
+                        nav.sheet = model.makeSetup(.edit(h.id), existing: h, kind: k)
+                    })) {
+                        Text("SSH").tag(HostConfig.Kind.ssh)
+                        Text(L("Tailscale Direct")).tag(HostConfig.Kind.tailscale)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .background(DevMarker(id: "settings-method"))
+                }
+                if h.kind == .tailscale {
+                    LabeledContent(L("Address"), value: L("%@  port %@", h.directTarget.host, h.directTarget.port))
+                    LabeledContent(L("Token"), value: L("Long-lived token, in Keychain"))
+                    LabeledContent(L("Device ID")) {
+                        Text(h.deviceID ?? "?").font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    if active, let v = model.hostCaps.hostdVersion {
+                        LabeledContent("islet-hostd", value: v)
+                    }
+                } else {
+                    LabeledContent(L("Address"), value: L("%@  port %@", h.ssh.host, h.ssh.port))
+                    LabeledContent(L("User"), value: h.ssh.user)
+                    LabeledContent(L("Private key"), value: h.keySource == .islet ? L("islet's own key, in Keychain") : L("The private key file you chose, in Keychain"))
+                    LabeledContent(L("Jump host"), value: h.jump.map { "\($0.ssh.user)@\($0.ssh.host)\($0.ssh.port == 22 ? "" : ":\($0.ssh.port)")" } ?? L("None"))
+                    LabeledContent(L("Fingerprint")) {
+                        Text(h.fingerprint ?? L("Not connected yet")).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text(h.name)
+                    Spacer()
+                    Text(statusLine(h, active: active))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(active && model.hostProblem != nil ? .red : .secondary)
+                }
+            }
+            Section(L("On That Mac")) {
+                LabeledContent(L("Service")) {
+                    Text(serviceLine(h, active: active)).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Claude", value: h.claudePath ?? L("Checked by “Test Connection” once connected"))
+                if active, model.hostCaps.checked {
+                    LabeledContent(L("Clipboard")) {
+                        Text(model.hostCaps.clipboardBlock ?? L("Push and pull work (macOS, someone signed in to the desktop)"))
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(model.hostCaps.clipboardBlock == nil ? Color.primary : Color.orange)
+                    }
+                }
+                if active, let p = model.hostProblem {
+                    LabeledContent(L("Problem")) {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(p.title).foregroundStyle(.red)
+                            Text(p.fix).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            }
+            Section {
+                HStack {
+                    Button(L("Test Connection")) { nav.sheet = model.makeSetup(.fix(h.id), existing: h) }
+                        .background(DevMarker(id: "settings-host-test"))
+                    Button(L("Edit…")) { nav.sheet = model.makeSetup(.edit(h.id), existing: h) }
+                        .background(DevMarker(id: "settings-host-edit"))
+                    Spacer()
+                    if !active {
+                        Button(L("Switch to This Host")) { model.switchHost(h.id) }
+                            .background(DevMarker(id: "settings-host-switch"))
+                    } else if model.host?.state != .online {
+                        Button(L("Reconnect Now")) { model.backend?.retryNow() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func statusLine(_ h: HostConfig, active: Bool) -> String {
+        guard active else { return L("Not connected") }
+        if let p = model.hostProblem { return p.short }
+        switch model.host?.state {
+        case .online?: return "ONLINE \(model.host?.latencyMs ?? 0) MS"
+        case .connecting?: return "CONNECTING"
+        default: return "OFFLINE"
+        }
+    }
+
+    private func serviceLine(_ h: HostConfig, active: Bool) -> String {
+        guard active, let s = model.hostCaps.service else {
+            return L("herdr-core (%@) · version shows once connected", h.hcPath.isEmpty ? L("found by islet-hostd") : h.hcPath)
+        }
+        let missing = s.missingWanted
+        return "herdr-core \(s.version)" + (missing.isEmpty ? L(" · file transfer and clipboard both work") : L(" · missing %@: run hc update on that Mac", missing.joined(separator: L(", "))))
+    }
+}
+
+// MARK: - 剪贴板
+
+struct ClipboardPane: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let block = model.mode == .real ? model.hostCaps.clipboardBlock : nil
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { model.clipAutoSync }, set: { model.setClipAutoSync($0) })) {
+                    // Form 里禁用的开关文字不会自己变淡，用不了时手动淡掉，免得看起来还能开
+                    Text(L("Sync clipboard between both Macs automatically")).foregroundStyle(block == nil ? .primary : .tertiary)
+                }
+                    .toggleStyle(.switch)
+                    .disabled(block != nil)
+                    .background(DevMarker(id: "settings-clip-auto"))
+                if let block {
+                    Label(block, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(L("Off by default. When on, what you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop.", TransferLimits.size(TransferLimits.maxBytes)))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section(L("Or Do It by Hand Any Time")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(block == nil ? L("⌘⇧C  Push this Mac's clipboard to the host") : L("⌘⇧C  Push this Mac's clipboard to the host (not available on this host now)"))
+                        .opacity(block == nil ? 1 : 0.5)
+                    Text(block == nil ? L("⌘⇧V  Pull the clipboard from the host") : L("⌘⇧V  Pull the clipboard from the host (not available on this host now)"))
+                        .opacity(block == nil ? 1 : 0.5)
+                    Text(L("⌥⌘C  Copy the selected session's last reply"))
+                    Text(L("Type a host path in ⌘K  Fetch a file"))
+                }
+                .font(.callout.monospaced())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - 通知
+
+/// 通知的几项偏好（UI-PLAN-v5 D 的表、F 的「通知」页）。存在 UserDefaults，Notifier 每次发之前读
+enum NotifyPrefs {
+    enum Event: String, CaseIterable, Identifiable {
+        case needsYou, done, stopped, offline, quota
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .needsYou: return L("Needs you (approvals, questions)")
+            case .done: return L("Turn finished")
+            case .stopped: return L("Stopped or failed")
+            case .offline: return L("Disconnected from the host for over 1 minute")
+            case .quota: return L("Usage reaches 80% and 95%")
+            }
+        }
+        var note: String {
+            switch self {
+            case .needsYou: return L("Sent when the app is in the background; a soft sound only when the window is in front and you're looking at another session")
+            case .done: return L("Sent when the app is in the background and the turn took longer than the seconds set below")
+            case .stopped: return L("Sent once when the app is in the background")
+            case .offline: return L("Sent once when the app is in the background, noting that sessions are still running on the host")
+            case .quota: return L("Once per window per level")
+            }
+        }
+        /// 方案 D 表里的默认：只有「等你」带声音
+        var defaultSound: Bool { self == .needsYou }
+    }
+
+    private static let d = UserDefaults.standard
+
+    static func banner(_ e: Event) -> Bool { d.object(forKey: "islet.notify.\(e.rawValue).banner") as? Bool ?? true }
+    static func sound(_ e: Event) -> Bool { d.object(forKey: "islet.notify.\(e.rawValue).sound") as? Bool ?? e.defaultSound }
+    static func setBanner(_ e: Event, _ v: Bool) { d.set(v, forKey: "islet.notify.\(e.rawValue).banner") }
+    static func setSound(_ e: Event, _ v: Bool) { d.set(v, forKey: "islet.notify.\(e.rawValue).sound") }
+
+    /// 做完超过几秒才通知（默认 60）
+    static var doneMinSeconds: Double {
+        get { (d.object(forKey: "islet.notify.doneMinSeconds") as? Double) ?? 60 }
+        set { d.set(newValue, forKey: "islet.notify.doneMinSeconds") }
+    }
+
+    /// 前台看着别的会话时，等你几秒没处理才轻响（默认 3）
+    static var softDelay: Double {
+        get { (d.object(forKey: "islet.notify.softDelay") as? Double) ?? 3 }
+        set { d.set(newValue, forKey: "islet.notify.softDelay") }
+    }
+
+    /// Dock 角标（只数等你的会话）
+    static var badge: Bool {
+        get { d.object(forKey: "islet.notify.badge") as? Bool ?? true }
+        set { d.set(newValue, forKey: "islet.notify.badge") }
+    }
+}
+
+struct NotifyPane: View {
+    /// 只为了刷新界面；值存在 NotifyPrefs（UserDefaults）
+    @State private var tick = 0
+
+    var body: some View {
+        let _ = tick
+        Form {
+            Section {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                    GridRow {
+                        Text(L("Event")).foregroundStyle(.secondary)
+                        Text(L("Banner")).foregroundStyle(.secondary)
+                        Text(L("Sound")).foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+                    ForEach(NotifyPrefs.Event.allCases) { e in
+                        GridRow {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(e.title)
+                                Text(e.note).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Toggle("", isOn: Binding(get: { NotifyPrefs.banner(e) }, set: { NotifyPrefs.setBanner(e, $0); tick += 1 }))
+                                .labelsHidden()
+                            Toggle("", isOn: Binding(get: { NotifyPrefs.sound(e) }, set: { NotifyPrefs.setSound(e, $0); tick += 1 }))
+                                .labelsHidden()
+                        }
+                    }
+                }
+            } footer: {
+                Text(L("No notifications for the session you're looking at. If islet is turned off under Notifications in System Settings, nothing shows even if it's on here."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Stepper(value: Binding(get: { NotifyPrefs.doneMinSeconds }, set: { NotifyPrefs.doneMinSeconds = $0; tick += 1 }),
+                        in: 0 ... 600, step: 10) {
+                    Text(L("Notify only when a turn took over %@ seconds", Int(NotifyPrefs.doneMinSeconds)))
+                }
+                Stepper(value: Binding(get: { NotifyPrefs.softDelay }, set: { NotifyPrefs.softDelay = $0; tick += 1 }),
+                        in: 1 ... 30, step: 1) {
+                    Text(L("When you're looking at another session, sound softly only after it has waited %@ seconds", Int(NotifyPrefs.softDelay)))
+                }
+                Toggle(L("Show the number of sessions that need you on the Dock icon"), isOn: Binding(get: { NotifyPrefs.badge }, set: {
+                    NotifyPrefs.badge = $0
+                    tick += 1
+                    if !$0 { NSApp.dockTile.badgeLabel = nil }
+                }))
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - 外观
+
+enum AppearancePrefs {
+    static let fontKey = "islet.terminalFontSize"
+    static let range: ClosedRange<Double> = 11 ... 18
+    /// 终端字号：启动时读一次（libghostty 的配置在启动时定）
+    static var terminalFontSize: Double {
+        let v = UserDefaults.standard.double(forKey: fontKey)
+        return range.contains(v) ? v : 13
+    }
+}
+
+struct AppearancePane: View {
+    @AppStorage(AppearancePrefs.fontKey) private var size = 13.0
+    private let atLaunch = TerminalPalette.fontSize
+
+    var body: some View {
+        Form {
+            LanguageSection()
+            Section {
+                Stepper(value: $size, in: AppearancePrefs.range, step: 1) {
+                    Text(L("Terminal font size %@ pt", Int(size)))
+                }
+                if Int(size) != Int(atLaunch) {
+                    Text(L("Takes effect next time you open islet (currently %@ pt).", Int(atLaunch)))
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Text(L("Each split pane needs at least 60 columns × 12 rows: the larger the font, the fewer panes fit in the same window."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

@@ -1,0 +1,12 @@
+islet
+Copyright 2026 The islet authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software under their own licenses. The
+components, their licenses, and the notices they require (including the
+NOTICE files of SwiftNIO and Swift Crypto) are listed in
+THIRD_PARTY_NOTICES.md.
+
+islet is an independent project. It is not affiliated with, endorsed by, or
+sponsored by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC.
