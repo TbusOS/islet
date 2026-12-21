@@ -48,9 +48,7 @@ update this file in the same change.
 | [Kawkab Mono](https://github.com/aiaf/kawkab-mono) | 0.501 | OFL-1.1 | Islet.app (embedded in GhosttyKit) |
 | [Inconsolata](https://github.com/cyrealtype/Inconsolata) | (as embedded by Ghostty) | OFL-1.1 | Islet.app (embedded in GhosttyKit) |
 | [bash-preexec](https://github.com/rcaloras/bash-preexec) | (as vendored by libghostty-spm) | MIT | Islet.app (GhosttyKit resource bundle) |
-| [Ark Pixel Font](https://github.com/TakWolf/ark-pixel-font), 12px Mono zh-Hans | 2026.11.10 | OFL-1.1 | Islet.app (`Support/Fonts`) |
 | [Commit Mono](https://github.com/eigilnikolajsen/commit-mono) | 1.143 | OFL-1.1 | Islet.app (`Support/Fonts`) |
-| [Departure Mono](https://github.com/rektdeckard/departure-mono) | 1.500 | OFL-1.1 | Islet.app (`Support/Fonts`) |
 
 Build tools that are not shipped (Xcode, the Swift toolchain, Swift Package
 Manager) are not listed.
@@ -148,13 +146,11 @@ them declares a Reserved Font Name.
 
 | File | Font | Version | Copyright | License |
 |---|---|---|---|---|
-| `ArkPixel-12px-Mono-zh_hans.otf` | Ark Pixel 12px Mono zh-Hans | 2026.11.10 | Copyright (c) 2021, TakWolf (https://takwolf.com) | OFL-1.1, `ArkPixel-LICENSE.txt` |
 | `CommitMono-400-Regular.otf`, `-400-Italic`, `-700-Regular`, `-700-Italic`, `CommitMonoV143-VF.ttf` | Commit Mono | 1.143 | Copyright 2023 Commit Mono authors (https://github.com/eigilnikolajsen/commit-mono) | OFL-1.1, `CommitMono-LICENSE.txt` |
-| `DepartureMono-Regular.otf` | Departure Mono | 1.500 | Copyright 2022–2024 Helena Zhang (helenazhang.com) | OFL-1.1, `DepartureMono-LICENSE.txt` |
 
-Some of these fonts' repositories also contain an MIT license file. The font
-files themselves state OFL-1.1 in their metadata, and the license files shipped
-next to them are OFL-1.1.
+The Commit Mono repository also has an MIT `LICENSE` next to its `LICENSE-FONT`.
+The font files themselves state OFL-1.1 in their metadata, and the license file
+shipped next to them is OFL-1.1.
 
 ## 5. Not bundled: installed separately on the host
 
@@ -977,8 +973,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### 6.11 SIL Open Font License 1.1
 
-Applies to JetBrains Mono, Kawkab Mono, Inconsolata, Ark Pixel Font, Commit
-Mono and Departure Mono. The copyright lines are listed in sections 3 and 4.
+Applies to JetBrains Mono, Kawkab Mono, Inconsolata and Commit Mono. The
+copyright lines are listed in sections 3 and 4.
 
 ```text
 -----------------------------------------------------------

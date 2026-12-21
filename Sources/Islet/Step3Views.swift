@@ -20,27 +20,27 @@ struct NewSessionPanel: View {
         let info = model.newSessionDirInfo
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("NEW SESSION").font(Theme.pixel(11)).foregroundStyle(Theme.t1)
-                Text("on \(model.host?.name.uppercased() ?? "HOST")").font(Theme.pixel(11)).foregroundStyle(Theme.t3)
+                Text("NEW SESSION").readout(.tag).foregroundStyle(Theme.t1)
+                Text("on \(model.host?.name.uppercased() ?? "HOST")").readout(.label).foregroundStyle(Theme.t3)
                 Spacer(minLength: 8)
                 Button("ESC") { model.closeNewSession("点了 ESC") }
                     .buttonStyle(.plain)
-                    .font(Theme.pixel(11))
+                    .readout(.label)
                     .foregroundStyle(Theme.t3)
                     .help(L("Cancel (Esc)"))
             }
             // WHERE：默认是当前会话的目录；打字时列表换成主机上的路径补全
             HStack(spacing: 10) {
-                Text("WHERE").font(Theme.pixel(11)).foregroundStyle(Theme.t3).frame(width: 52, alignment: .leading)
+                Text("WHERE").readout(.label).foregroundStyle(Theme.t3).frame(width: Theme.s(52), alignment: .leading)
                 TextField("~/work/…", text: Binding(
                     get: { model.newSession?.dir ?? "" },
                     set: { model.newSessionDirChanged($0, typed: true) }))
                     .textFieldStyle(.plain)
-                    .font(Theme.code(13))
+                    .font(Theme.mono(13))
                     .foregroundStyle(Theme.t1)
                     .focused($whereFocused)
                     .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .frame(height: Theme.s(30))
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.lift))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(f.stage == .dir ? Theme.coral.opacity(0.6) : Theme.ink(0.10), lineWidth: 1))
@@ -73,11 +73,11 @@ struct NewSessionPanel: View {
     @ViewBuilder
     private func dirLine(_ f: NewSessionForm, _ info: HostDir?) -> some View {
         HStack(spacing: 8) {
-            Spacer().frame(width: 52)
+            Spacer().frame(width: Theme.s(52))
             if let info {
                 if info.isGit {
-                    PixelIcon(rows: PixelIcon.branch, color: Theme.t3)
-                    Text(info.branch ?? "git").font(Theme.code(11)).foregroundStyle(Theme.t3)
+                    Symbol.branch.image(Theme.t3)
+                    Text(info.branch ?? "git").font(Theme.mono(11)).foregroundStyle(Theme.t3)
                 }
                 let n = model.openCount(info.path)
                 if n > 0 { Text(L("Open sessions: %@", n)).font(Theme.ui(11)).foregroundStyle(Theme.t3) }
@@ -89,7 +89,7 @@ struct NewSessionPanel: View {
                     .font(Theme.ui(11)).foregroundStyle(Theme.t3)
             }
         }
-        .frame(height: 16)
+        .frame(height: Theme.s(16))
     }
 
     private func dirList(_ f: NewSessionForm) -> some View {
@@ -98,7 +98,7 @@ struct NewSessionPanel: View {
             Text(f.edited ? L("Folders on the host") : L("Recent folders")).font(Theme.ui(11)).foregroundStyle(Theme.t3)
             if rows.isEmpty {
                 Text(model.newSessionData.dirsLoaded || f.edited ? L("(none)") : L("Reading…")).font(Theme.ui(12)).foregroundStyle(Theme.t4)
-                    .frame(height: 24)
+                    .frame(height: Theme.s(24))
             }
             ForEach(Array(rows.prefix(8).enumerated()), id: \.element.id) { i, r in
                 Button {
@@ -106,19 +106,19 @@ struct NewSessionPanel: View {
                     model.confirmNewSessionDir()
                 } label: {
                     HStack(spacing: 10) {
-                        Text(i == f.index ? ">" : " ").font(Theme.code(12)).foregroundStyle(Theme.coral).frame(width: 10)
+                        Text(i == f.index ? ">" : " ").font(Theme.code(12)).foregroundStyle(Theme.coral).frame(width: Theme.s(10))
                         Text(Self.tilde(r.path, home: model.newSessionData.completion?.home))
-                            .font(Theme.code(12, 600)).foregroundStyle(Theme.t1).lineLimit(1).truncationMode(.head)
+                            .font(Theme.mono(12, 600)).foregroundStyle(Theme.t1).lineLimit(1).truncationMode(.head)
                         Spacer(minLength: 8)
                         if let b = r.info?.branch {
-                            Text(b).font(Theme.code(11)).foregroundStyle(Theme.t3).lineLimit(1).truncationMode(.middle).frame(maxWidth: 140, alignment: .trailing)
+                            Text(b).font(Theme.mono(11)).foregroundStyle(Theme.t3).lineLimit(1).truncationMode(.middle).frame(maxWidth: Theme.s(140), alignment: .trailing)
                         }
                         let n = model.openCount(r.path)
                         Text(n > 0 ? "\(n) open" : (r.info?.lastUsed.map(Self.ago) ?? ""))
-                            .font(Theme.pixel(11)).foregroundStyle(Theme.t3).frame(width: 64, alignment: .trailing)
+                            .readout(.value).foregroundStyle(Theme.t3).frame(width: Theme.s(64), alignment: .trailing)
                     }
                     .padding(.horizontal, 6)
-                    .frame(height: 24)
+                    .frame(height: Theme.s(24))
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(i == f.index ? Theme.ink(0.10) : .clear))
                     .contentShape(Rectangle())
                 }
@@ -133,7 +133,7 @@ struct NewSessionPanel: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(L("Earlier conversations in this folder")).font(Theme.ui(11)).foregroundStyle(Theme.t3)
             if list.isEmpty || !loaded {
-                Text(loaded ? L("(No earlier conversations in this folder)") : L("Pick a folder first (↩)")).font(Theme.ui(12)).foregroundStyle(Theme.t4).frame(height: 24)
+                Text(loaded ? L("(No earlier conversations in this folder)") : L("Pick a folder first (↩)")).font(Theme.ui(12)).foregroundStyle(Theme.t4).frame(height: Theme.s(24))
             } else {
                 ForEach(Array(list.prefix(8).enumerated()), id: \.element.id) { i, c in
                     Button {
@@ -143,13 +143,13 @@ struct NewSessionPanel: View {
                         }
                     } label: {
                         HStack(spacing: 10) {
-                            Text(c.sessionId == f.resumeId ? ">" : " ").font(Theme.code(12)).foregroundStyle(Theme.coral).frame(width: 10)
+                            Text(c.sessionId == f.resumeId ? ">" : " ").font(Theme.code(12)).foregroundStyle(Theme.coral).frame(width: Theme.s(10))
                             Text(c.title).font(Theme.ui(12, .medium)).foregroundStyle(Theme.t1).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text(Self.ago(c.modified)).font(Theme.pixel(11)).foregroundStyle(Theme.t3)
+                            Text(Self.ago(c.modified)).readout(.value).foregroundStyle(Theme.t3)
                         }
                         .padding(.horizontal, 6)
-                        .frame(height: 24)
+                        .frame(height: Theme.s(24))
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(c.sessionId == f.resumeId ? Theme.ink(0.10) : .clear))
                         .contentShape(Rectangle())
@@ -163,13 +163,13 @@ struct NewSessionPanel: View {
     private func startRow(_ f: NewSessionForm, _ info: HostDir?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Text("START").font(Theme.pixel(11)).foregroundStyle(Theme.t3).frame(width: 52, alignment: .leading)
+                Text("START").readout(.label).foregroundStyle(Theme.t3).frame(width: Theme.s(52), alignment: .leading)
                 radio(L("New"), on: !f.resume) { model.setNewSessionResume(false) }
                 radio(L("Resume earlier"), on: f.resume) { model.setNewSessionResume(true) }
             }
             if !f.resume, let info, info.isGit {
                 HStack(spacing: 8) {
-                    Spacer().frame(width: 52)
+                    Spacer().frame(width: Theme.s(52))
                     // claude --worktree 要求目录先信任过（实测原话：Workspace trust not yet accepted…，logs/step3/B-app.log）
                     Toggle(L("In a new git worktree (claude --worktree)"), isOn: Binding(
                         get: { info.trusted && (model.newSession?.options.worktree ?? false) },
@@ -185,7 +185,7 @@ struct NewSessionPanel: View {
             }
             if let info, !info.trusted {
                 HStack(spacing: 8) {
-                    Spacer().frame(width: 52)
+                    Spacer().frame(width: Theme.s(52))
                     Toggle(L("First time using Claude in this folder: answer “Trust this folder” for you when the session starts"), isOn: Binding(
                         get: { model.newSession?.autoTrust ?? true },
                         set: { v in model.setNewSessionOption { $0.autoTrust = v } }))
@@ -203,7 +203,7 @@ struct NewSessionPanel: View {
             HStack(spacing: 6) {
                 Circle().strokeBorder(on ? Theme.coral : Theme.t3, lineWidth: 1.5)
                     .background(Circle().fill(on ? Theme.coral : .clear).padding(3))
-                    .frame(width: 12, height: 12)
+                    .frame(width: Theme.s(12), height: Theme.s(12))
                 Text(title).font(Theme.ui(12, .medium)).foregroundStyle(on ? Theme.t1 : Theme.t2)
             }
             .contentShape(Rectangle())
@@ -233,7 +233,7 @@ struct NewSessionBar: View {
     var width: CGFloat = .infinity
     @State private var fieldHeight: CGFloat = 22
 
-    private var baseHeight: CGFloat { compact ? 40 : Theme.composerHeight }
+    private var baseHeight: CGFloat { compact ? Theme.s(40) : Theme.composerHeight }
 
     var body: some View {
         let f = model.newSession
@@ -271,10 +271,10 @@ struct NewSessionBar: View {
                     if f?.creating == true {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "arrow.up").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.black.opacity(0.9))
+                        Image(systemName: "arrow.up").font(.system(size: Theme.s(13), weight: .medium)).foregroundStyle(Theme.onFill(0.9))
                     }
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: Theme.s(32), height: Theme.s(32))
             }
             .buttonStyle(.plain)
             .help(L("Start session (↩)"))
@@ -282,13 +282,13 @@ struct NewSessionBar: View {
         .padding(.leading, compact ? 10 : 16)
         .padding(.trailing, compact ? 4 : 10)
         .padding(.vertical, compact ? 4 : 10)
-        .frame(height: min(max(baseHeight, fieldHeight + (compact ? 18 : 30)), 200))
+        .frame(height: min(max(baseHeight, fieldHeight + Theme.s(compact ? 18 : 30)), 200))
         .modifier(ComposerSurface(shape: shape, compact: compact, multiline: fieldHeight > 22))
         .overlay(shape.strokeBorder(Theme.coral.opacity(f?.stage == .message ? 0.55 : 0.18), lineWidth: 1))
         .overlay(alignment: .bottom) {
             // 第 4 步：新建界面这一格的附件（会话开好再传，跟第一句一起发）
             if !(model.attachments[AppModel.newSessionField] ?? []).isEmpty {
-                let h = min(max(baseHeight, fieldHeight + (compact ? 18 : 30)), 200)
+                let h = min(max(baseHeight, fieldHeight + Theme.s(compact ? 18 : 30)), 200)
                 AttachmentStrip(model: model, address: AppModel.newSessionField)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(height: h, alignment: .bottom)
@@ -304,18 +304,18 @@ struct NewSessionBar: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text(label).font(Theme.pixel(10)).foregroundStyle(Theme.t3)
-                Text((choices.first { $0.0 == value }?.1 ?? value).uppercased()).font(Theme.pixel(11)).foregroundStyle(Theme.t1)
+                Text(label).readout(.label).foregroundStyle(Theme.t3)
+                Text((choices.first { $0.0 == value }?.1 ?? value).uppercased()).readout(.label).foregroundStyle(Theme.t1)
             }
             .padding(.horizontal, 7)
-            .frame(height: 22)
+            .frame(height: Theme.s(22))
             .background(Capsule().fill(Theme.lift))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .frame(height: 32)
+        .frame(height: Theme.s(32))
     }
 }
 
@@ -365,12 +365,12 @@ struct PaletteList: View {
                     .buttonStyle(.plain)
             }
             if items.isEmpty {
-                Text(L("No matches")).font(Theme.ui(12)).foregroundStyle(Theme.t3).frame(height: 28).padding(.horizontal, 12)
+                Text(L("No matches")).font(Theme.ui(12)).foregroundStyle(Theme.t3).frame(height: Theme.s(28)).padding(.horizontal, 12)
             }
         }
         .padding(6)
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.edgeSolid, lineWidth: 1))
     }
 
@@ -379,22 +379,22 @@ struct PaletteList: View {
         HStack(spacing: 10) {
             switch it {
             case let .session(s, n):
-                RoundedRectangle(cornerRadius: 1, style: .continuous).fill(s.mascotColor).frame(width: 6, height: 6)
-                Text(s.name).font(Theme.code(12, 600)).foregroundStyle(Theme.t1).lineLimit(1).frame(width: 150, alignment: .leading)
+                Circle().fill(s.mascotColor).frame(width: Theme.lampSize, height: Theme.lampSize)
+                Text(s.name).font(Theme.code(12, 600)).foregroundStyle(Theme.t1).lineLimit(1).frame(width: Theme.s(150), alignment: .leading)
                 Text(Self.line(s)).font(Theme.code(12)).foregroundStyle(s.status == .needsYou ? Theme.amber : Theme.t2).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(s.status.label).font(Theme.pixel(11)).foregroundStyle(s.status == .needsYou ? Theme.amber : Theme.t3)
-                Text(s.elapsed).font(Theme.pixel(11)).foregroundStyle(Theme.t3).frame(width: 34, alignment: .trailing)
-                Text(n.map { "#\($0)" } ?? "").font(Theme.pixel(11)).foregroundStyle(Theme.t4).frame(width: 24, alignment: .trailing)
+                Text(s.status.label).readout(.label).foregroundStyle(s.status == .needsYou ? Theme.amber : Theme.t3)
+                Text(s.elapsed).readout(.value).foregroundStyle(Theme.t3).frame(width: Theme.s(34), alignment: .trailing)
+                Text(n.map { "#\($0)" } ?? "").readout(.value).foregroundStyle(Theme.t4).frame(width: Theme.s(24), alignment: .trailing)
             case let .action(_, icon, title, key):
-                Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.t2).frame(width: 14)
+                Image(systemName: icon).font(.system(size: Theme.s(11), weight: .medium)).foregroundStyle(Theme.t2).frame(width: Theme.s(14))
                 Text(title).font(Theme.ui(12, .medium)).foregroundStyle(Theme.t1).lineLimit(1)
                 Spacer(minLength: 8)
-                if let key { Text(key).font(Theme.pixel(11)).foregroundStyle(Theme.t3) }
+                if let key { Keycap(keys: key, color: Theme.t3) }
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 28)
+        .frame(height: Theme.s(28))
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Theme.ink(0.10) : .clear))
         .contentShape(Rectangle())
     }
@@ -420,14 +420,14 @@ struct TrayList: View {
         VStack(spacing: 1) {
             ForEach(items) { it in
                 HStack(spacing: 8) {
-                    Text("NOT SENT").font(Theme.pixel(10)).foregroundStyle(Theme.amber)
+                    Text("NOT SENT").readout(.label).foregroundStyle(Theme.amber)
                     Text(it.reason.label).font(Theme.ui(11, .medium)).foregroundStyle(Theme.t2)
                     if !it.fileList.isEmpty {
                         // 第 4 步：附件几个传好了；有问题的标红
                         let ready = it.fileList.filter { $0.remotePath != nil }.count
                         let bad = it.fileList.contains { $0.problem != nil && $0.remotePath == nil }
                         Text(bad ? L("Files %@/%@ · some failed", ready, it.fileList.count) : L("Files %@/%@", ready, it.fileList.count))
-                            .font(Theme.pixel(10))
+                            .readout(.value)
                             .foregroundStyle(bad ? Theme.danger : Theme.t3)
                             .fixedSize()
                             .help(it.fileList.map { L("%@: %@", $0.name, $0.remotePath ?? $0.problem ?? L("uploading")) }.joined(separator: "\n"))
@@ -438,17 +438,17 @@ struct TrayList: View {
                         .background(DevMarker(id: "tray-send-\(address)"))
                     Button(L("Edit")) { model.trayEdit(address, it.id) }.buttonStyle(PlainTextButtonStyle())
                     Button { model.trayRemove(address, it.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.t3).frame(width: 18, height: 18)
+                        Image(systemName: "xmark").font(.system(size: Theme.s(9), weight: .bold)).foregroundStyle(Theme.t3).frame(width: Theme.s(18), height: Theme.s(18))
                     }
                     .buttonStyle(.plain)
                     .help(L("Delete this"))
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 32)
+                .frame(height: Theme.s(32))
             }
         }
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.ink(0.14), lineWidth: 1))
     }
 }
@@ -477,9 +477,9 @@ struct EndedBar: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, compact ? 6 : 12)
-        .frame(height: compact ? 40 : Theme.composerHeight)
+        .frame(height: compact ? Theme.s(40) : Theme.composerHeight)
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.ink(0.18), lineWidth: 1))
     }
 }

@@ -490,10 +490,12 @@ struct HostSetupView: View {
             Divider().overlay(Theme.ink(0.08))
             footer
         }
-        .frame(width: 640)
-        .frame(minHeight: 520, maxHeight: embedded ? 700 : 760)
+        .frame(width: Theme.s(640))
+        // As a sheet: tall enough for the form plus every check step without scrolling (the last step used to be
+        // cut off at 520). Embedded in the empty stage it keeps 520 so it fits the 640-high minimum window
+        .frame(minHeight: Theme.s(embedded ? 520 : 640), maxHeight: Theme.s(embedded ? 700 : 760))
         .background(embedded ? AnyShapeStyle(Color.clear) : AnyShapeStyle(Theme.solid))
-        .environment(\.colorScheme, .dark)
+        .modifier(IsletDarkScheme())
         .onAppear {
             if case .fix = setup.mode, setup.report == nil, !setup.running { setup.test() }
         }
@@ -543,7 +545,7 @@ struct HostSetupView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(setup.connectLabel)
-                    Keycap(keys: "⌘↩", color: Color.black.opacity(0.5))
+                    Keycap(keys: "⌘↩", color: Theme.onFill(0.5))
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -690,7 +692,7 @@ struct StepRow: View {
             HStack(spacing: 10) {
                 lamp.frame(width: 14)
                 Text(step.tag)
-                    .font(Theme.pixel(11))
+                    .readout(.label)
                     .foregroundStyle(Theme.t3)
                     .frame(width: 66, alignment: .leading)
                 Text(step.title)
@@ -716,7 +718,8 @@ struct StepRow: View {
 
     @ViewBuilder
     private var lamp: some View {
-        let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+        // Round like every other lamp since DESIGN.md §25 (it was a rounded square)
+        let shape = Circle()
         switch state {
         case .pending: shape.strokeBorder(Theme.ink(0.3), lineWidth: 1).frame(width: 8, height: 8)
         case .running: ProgressView().controlSize(.mini)
@@ -751,7 +754,8 @@ struct StepRow: View {
     private var trailing: some View {
         switch state {
         case let .ok(_, t?):
-            Text(t.string).font(Theme.pixel(11)).foregroundStyle(Theme.t3)
+            // "12 MS" or "Trusted" / 已信任: a readout in English, PingFang 12 (via .word) in Chinese
+            Text(t.string).readout(Localization.shared.isChinese ? .word : .value).foregroundStyle(Theme.t3)
         case .needsTrust:
             Button(L("Trust")) { setup.trust() }
                 .buttonStyle(SecondaryButtonStyle())
@@ -773,7 +777,7 @@ struct StepRow: View {
                 Text(j ? L("No sign-in details have been sent yet. To check the fingerprint, run this on the jump host")
                        : L("No sign-in details have been sent yet. To check the fingerprint, run this on that Mac"))
                 Text("ssh-keygen -lf /etc/ssh/ssh_host_\(alg == "ssh-ed25519" ? "ed25519" : "ecdsa")_key.pub")
-                    .font(Theme.code(11.5)).foregroundStyle(Theme.t2).textSelection(.enabled)
+                    .font(Theme.mono(11.5)).foregroundStyle(Theme.t2).textSelection(.enabled)
                 Text(L("If it matches %@, click “Trust”. If the fingerprint ever changes, islet stops before sending any sign-in details.", fp))
             }
             .font(Theme.ui(11.5))
@@ -816,7 +820,7 @@ struct ProblemDetail: View {
             }
             if showRaw {
                 Text(problem.detail)
-                    .font(Theme.code(11))
+                    .font(Theme.mono(11))
                     .foregroundStyle(Theme.t3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -877,7 +881,7 @@ struct ProblemDetail: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(HostScripts.installCommand)
-                    .font(Theme.code(11.5))
+                    .font(Theme.mono(11.5))
                     .foregroundStyle(Theme.t1)
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)

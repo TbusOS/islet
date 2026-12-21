@@ -14,7 +14,7 @@ enum SessionStatus: Equatable {
         }
     }
 
-    /// 只有醒着的会话需要共享时钟
+    /// 只有醒着的会话需要共享时钟（眨眼）
     var isAwake: Bool { self == .needsYou || self == .working }
 }
 
@@ -32,8 +32,10 @@ enum ToolKind: Equatable {
     }
 }
 
-enum Accessory: CaseIterable {
-    case antenna, sprout, cap, headphones, bow, none
+/// What grows on the islander's head. Same character, four sprout shapes; together with the body colour
+/// this tells sessions apart (6 colours × 4 sprouts, no repeated combination on screen)
+enum Sprout: CaseIterable {
+    case pair, single, triple, bud
 }
 
 struct PermissionRequest: Equatable {
@@ -80,11 +82,10 @@ struct Session: Identifiable, Equatable {
 
     // 由 AppModel 分配
     var colorIndex: Int = 0
-    var accessory: Accessory = .none
+    var sprout: Sprout = .pair
 
     var tool: ToolKind { ToolKind(activity?.verb) }
     var mascotColor: Color { Theme.mascotPalette[colorIndex % Theme.mascotPalette.count] }
-    var accessoryColor: Color { colorIndex == Theme.oatIndex ? Theme.coral : Theme.ink(0.92) }
 
     /// 稳定哈希（Swift 的 hashValue 每次启动都不同）
     var seed: Int {
@@ -97,7 +98,7 @@ struct QuotaWindow {
     let used: Double          // 0...1
     let elapsed: Double       // 窗口已过去的时间比例
     let windowMinutes: Double
-    let reset: String         // 已格式化的重置时间（像素体大写）
+    let reset: String         // Formatted reset time (uppercase readout)
     /// 真实模式：读数过期时写「N 分钟前」并变暗（DESIGN.md 11.3 第 3 条）
     var age: String? = nil
     var stale = false
@@ -117,7 +118,7 @@ struct QuotaWindow {
 /// 连接方式：用户按主机选（照 Paseo）。App 不内置 Tailscale
 enum Transport {
     case ssh, tailscale
-    /// 坞里主机名后面的像素字
+    /// Readout after the host name in the dock
     var tag: String { self == .ssh ? "SSH" : "DIRECT" }
     var label: String { self == .ssh ? "SSH" : L("Tailscale Direct") }
 }
@@ -512,7 +513,7 @@ final class AppModel: ObservableObject {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { sessions = next }
     }
 
-    /// 体色按"取第一个没人用的"分配（哈希取色 5 个会话撞色概率 91%）；配饰按哈希，且保证同屏组合不重复
+    /// 体色按"取第一个没人用的"分配（哈希取色 5 个会话撞色概率 91%）；芽型按哈希，且保证同屏组合不重复
     static func assignIdentity(_ input: [Session]) -> [Session] {
         var used = Set<Int>()
         var combos = Set<String>()
@@ -521,11 +522,13 @@ final class AppModel: ObservableObject {
             let color = (0..<Theme.mascotPalette.count).first { !used.contains($0) } ?? (s.seed % Theme.mascotPalette.count)
             used.insert(color)
             s.colorIndex = color
-            let all = Accessory.allCases
+            let all = Sprout.allCases
             var k = s.seed % all.count
-            while combos.contains("\(color)-\(k)") { k = (k + 1) % all.count }
+            // Bounded: once a colour has all four sprouts on screen (possible from the 10th session on) an unbounded loop hangs
+            var tries = 0
+            while combos.contains("\(color)-\(k)"), tries < all.count { k = (k + 1) % all.count; tries += 1 }
             combos.insert("\(color)-\(k)")
-            s.accessory = all[k]
+            s.sprout = all[k]
             return s
         }
     }
@@ -1023,9 +1026,12 @@ final class AppModel: ObservableObject {
     }
     // l10n-ignore-end
 
+    /// Dev script `quota-demo`: demo-mode usage rows for one of the dock's states (normal, ahead, critical, used up, stale)
+    @Published var demoQuota: [QuotaWindow]? = nil
+
     /// 额度坞的两行。演示模式是假数据；真实模式来自主机上的 `claude -p /usage`
     var quotaWindows: [QuotaWindow] {
-        guard mode == .real else { return [MockData.fiveHour, MockData.weekly] }
+        guard mode == .real else { return demoQuota ?? [MockData.fiveHour, MockData.weekly] }
         guard let q = quota else { return [] }
         let now = Date()
         let ageMin = now.timeIntervalSince(q.fetchedAt) / 60
@@ -1243,10 +1249,10 @@ final class DemoDriver {
     }
 }
 
-/// 所有吉祥物共用一个 2 帧/秒的时钟。
-/// 只在有醒着的会话、且窗口可见时运行；空闲时主线程 0 帧。
+/// One shared clock for every islander's blink (it used to drive the pixel sprites' two frames as well; the smooth
+/// islander has no frame animation, so only `blinking` is published). Runs only while some session is awake and the
+/// window is visible; idle, the main thread does nothing.
 final class Ticker: ObservableObject {
-    @Published private(set) var frame = 0
     @Published private(set) var blinking: Set<String> = []
 
     private var timer: Timer?
@@ -1291,10 +1297,15 @@ final class Ticker: ObservableObject {
         }
     }
 
+    /// Blinks so far (dev script `blink-dump`: shows Reduce Motion stops them)
+    static var blinkCount = 0
+
     private func tick() {
-        frame &+= 1
+        // Reduce Motion: no blinking at all (the islander checks it too, for a switch while a blink is showing)
+        guard !Motion.reduced else { return }
         let now = Date()
         for (id, due) in nextBlink where due <= now {
+            Self.blinkCount += 1
             blinking.insert(id)
             nextBlink[id] = now.addingTimeInterval(Double(6 + Int.random(in: 0...3)))
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in

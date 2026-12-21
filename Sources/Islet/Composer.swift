@@ -17,12 +17,12 @@ struct Composer: View {
     /// 文本框内容高度（单行 22）
     @State private var fieldHeight: CGFloat = 22
 
-    private var baseHeight: CGFloat { compact ? 40 : Theme.composerHeight }
+    private var baseHeight: CGFloat { compact ? Theme.s(40) : Theme.composerHeight }
 
     /// 输入行高度 = 文本框 + 上下各 15（分屏时各 9）；锁定行、提问行、草稿提示行和直通行固定 52（分屏时 40）
     private var rowHeight: CGFloat {
         guard session.permission == nil, !model.passthrough, !asking, prompt == nil, !paletteHere, !session.ended else { return baseHeight }
-        return min(max(baseHeight, fieldHeight + (compact ? 18 : 30)), max(baseHeight, maxHeight))
+        return min(max(baseHeight, fieldHeight + Theme.s(compact ? 18 : 30)), max(baseHeight, maxHeight))
     }
 
     // 输入条变窄时的收起顺序：发送提示 → 直通键进 + 菜单 → 模式标签只留图标（UI-PLAN-split.md 第 3 节）
@@ -125,7 +125,7 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .frame(height: 32)
+                    .frame(height: Theme.s(32))
                     .help(L("Files / Screenshot / Clipboard"))
             } else {
                 // 输入条太窄：直通键收进 + 菜单
@@ -138,7 +138,7 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .frame(height: 32)
+                    .frame(height: Theme.s(32))
                     .help(L("Files / Screenshot / Clipboard Image / Keyboard Passthrough"))
             }
 
@@ -170,15 +170,15 @@ struct Composer: View {
                     .foregroundStyle(Theme.amber)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 260, alignment: .trailing)
-                    .frame(height: 32)
+                    .frame(maxWidth: Theme.s(260), alignment: .trailing)
+                    .frame(height: Theme.s(32))
                     .help(note)
             } else if let i = model.historyIndex[session.id] {
                 Text("↑ \(i + 1)/\((model.history[session.id] ?? []).count)")
-                    .font(Theme.pixel(11))
+                    .readout(.label)
                     .foregroundStyle(Theme.t3)
                     .fixedSize()
-                    .frame(height: 32)
+                    .frame(height: Theme.s(32))
                     .help(L("Browse sent prompts: ↑ older, ↓ newer"))
             } else if !empty && showsHint {
                 HStack(spacing: 4) {
@@ -189,24 +189,24 @@ struct Composer: View {
                     Text(L("New Line")).font(Theme.ui(12, .medium)).foregroundStyle(Theme.ink(0.55))
                 }
                 .fixedSize()
-                .frame(height: 32)
+                .frame(height: Theme.s(32))
                 .transition(.opacity)
             }
 
             // 模式不知道（不是 islet 建的、屏幕上还没读到或认不出）就不显示，不猜（DESIGN.md 22.6）
             if let tag = ModeTag(mode: session.permissionMode, iconOnly: modeIconOnly) {
-                tag.frame(height: 32)
+                tag.frame(height: Theme.s(32))
             }
 
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { model.passthrough = true }
             } label: {
-                PixelIcon(rows: PixelIcon.keyboard, color: Theme.t2)
-                    .frame(width: 28, height: 28)
+                Symbol.keyboard.image(Theme.t2)
+                    .frame(width: Theme.s(28), height: Theme.s(28))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: showsKeyboardKey ? nil : 0, height: 32)
+            .frame(width: showsKeyboardKey ? nil : 0, height: Theme.s(32))
             .opacity(showsKeyboardKey ? 1 : 0)
             .keyboardShortcut("a", modifiers: [.command, .shift])
             .help(L("Keyboard passthrough ⌘⇧A: keys go straight to the terminal (for the / command menu, @ completion, arrow keys)"))
@@ -244,9 +244,9 @@ struct Composer: View {
 
     private var plusIcon: some View {
         Image(systemName: "plus")
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: Theme.s(13), weight: .medium))
             .foregroundStyle(Theme.t2)
-            .frame(width: 28, height: 28)
+            .frame(width: Theme.s(28), height: Theme.s(28))
             .background(Circle().fill(Theme.lift))
     }
 
@@ -254,7 +254,7 @@ struct Composer: View {
 
     private var passthroughRow: some View {
         HStack(spacing: 10) {
-            PixelIcon(rows: PixelIcon.keyboard, color: Theme.t1)
+            Symbol.keyboard.image(Theme.t1)
             Text(L("Keyboard passthrough"))
                 .font(Theme.ui(13, .semibold))
                 .foregroundStyle(Theme.t1)
@@ -283,7 +283,7 @@ struct Composer: View {
 
     private func questionRow(_ q: String) -> some View {
         HStack(spacing: 10) {
-            PixelIcon(rows: PixelIcon.hand, color: Theme.amber)
+            Symbol.hand.image(Theme.amber)
             Text(L("Claude is asking you"))
                 .font(Theme.ui(13, .semibold))
                 .foregroundStyle(Theme.t1)
@@ -299,7 +299,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(L("Answer in Terminal"))
-                    Keycap(keys: "⌘⇧A", color: Color.black.opacity(0.5))
+                    Keycap(keys: "⌘⇧A", color: Theme.onFill(0.5))
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -313,7 +313,7 @@ struct Composer: View {
 
     private func draftRow(_ d: DraftPrompt) -> some View {
         HStack(spacing: 10) {
-            PixelIcon(rows: PixelIcon.keyboard, color: Theme.amber)
+            Symbol.keyboard.image(Theme.amber)
             Text(L("There's unsent text in the terminal"))
                 .font(Theme.ui(13, .semibold))
                 .foregroundStyle(Theme.t1)
@@ -337,7 +337,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(L("Clear and Send"))
-                    Keycap(keys: "⌘↩", color: Color.black.opacity(0.5))
+                    Keycap(keys: "⌘↩", color: Theme.onFill(0.5))
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -351,13 +351,13 @@ struct Composer: View {
 
     private func lockedRow(_ p: PermissionRequest) -> some View {
         HStack(spacing: 10) {
-            PixelIcon(rows: PixelIcon.hand, color: Theme.amber)
+            Symbol.hand.image(Theme.amber)
             Text(L("Waiting for approval"))
                 .font(Theme.ui(13, .semibold))
                 .foregroundStyle(Theme.t1)
             HStack(spacing: 7) {
-                Text(p.tool).font(Theme.code(12, 600)).foregroundStyle(Theme.t1)
-                Text(p.command).font(Theme.code(12)).foregroundStyle(Theme.t2)
+                Text(p.tool).font(Theme.mono(12, 600)).foregroundStyle(Theme.t1)
+                Text(p.command).font(Theme.mono(12)).foregroundStyle(Theme.t2)
             }
             .lineLimit(1)
             .truncationMode(.tail)
@@ -385,7 +385,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(L("Allow Once"))
-                    if !compact || width >= 520 { Keycap(keys: "⌘↩", color: Color.black.opacity(0.5)) }
+                    if !compact || width >= 520 { Keycap(keys: "⌘↩", color: Theme.onFill(0.5)) }
                 }
                 .fixedSize()
             }
@@ -402,17 +402,18 @@ struct Composer: View {
 /// 输入框右边的权限模式标签：读自 Claude Code 终端画面底部那一行（shift+tab 切换的那个）。
 /// 只认得这几种；认不出的不显示
 struct ModeTag: View {
+    /// SF Symbol standing in for the TUI's ⏸ / ⏵⏵ (neither glyph is in SF Pro or Commit Mono, DESIGN.md §25)
     let icon: String
     let text: String
     var iconOnly = false
 
     init?(mode: String?, iconOnly: Bool = false) {
         switch mode {
-        case "manual"?: (icon, text) = ("⏸", "MANUAL")
-        case "acceptEdits"?: (icon, text) = ("⏵⏵", "EDITS")
-        case "auto"?: (icon, text) = ("⏵⏵", "AUTO")
-        case "plan"?: (icon, text) = ("⏸", "PLAN")
-        case "bypassPermissions"?: (icon, text) = ("⏵⏵", "BYPASS")
+        case "manual"?: (icon, text) = ("pause.fill", "MANUAL")
+        case "acceptEdits"?: (icon, text) = ("forward.fill", "EDITS")
+        case "auto"?: (icon, text) = ("forward.fill", "AUTO")
+        case "plan"?: (icon, text) = ("pause.fill", "PLAN")
+        case "bypassPermissions"?: (icon, text) = ("forward.fill", "BYPASS")
         default: return nil
         }
         self.iconOnly = iconOnly
@@ -420,14 +421,14 @@ struct ModeTag: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(icon).font(Theme.pixelCJK())
+            Image(systemName: icon).font(.system(size: Theme.s(9), weight: .medium))
             if !iconOnly {
-                Text(text).font(Theme.pixel(11))
+                Text(text).readout(.label)
             }
         }
             .foregroundStyle(Theme.t2)
             .padding(.horizontal, 7)
-            .frame(height: 22)
+            .frame(height: Theme.s(22))
             .background(Capsule().fill(Theme.lift))
             .fixedSize()
             .help(L("Claude Code's current permission mode (read from the bottom of the terminal; press shift+tab in the terminal to change it)"))
@@ -449,18 +450,18 @@ struct SendButton: View {
                 case .stop:
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(Theme.t1)
-                        .frame(width: 10, height: 10)
+                        .frame(width: Theme.s(10), height: Theme.s(10))
                 case .ready:
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.black.opacity(0.9))
+                        .font(.system(size: Theme.s(13), weight: .medium))
+                        .foregroundStyle(Theme.onFill(0.9))
                 case .idle:
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: Theme.s(13), weight: .medium))
                         .foregroundStyle(Theme.t4)
                 }
             }
-            .frame(width: 32, height: 32)
+            .frame(width: Theme.s(32), height: Theme.s(32))
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -489,6 +490,15 @@ struct ComposerField: NSViewRepresentable {
     var onSubmit: () -> Void
 
     static let maxLines: CGFloat = 10
+
+    /// 14 pt at the standard interface text size
+    static var fontSize: CGFloat { (14 * Theme.k).rounded() }
+    /// Font, text colour and caret: islet ivory with a coral caret; native label colour with the accent caret
+    @MainActor static func style(_ tv: NSTextView) {
+        tv.font = .systemFont(ofSize: fontSize)
+        tv.textColor = Theme.native ? .labelColor : NSColor(Theme.t1)
+        tv.insertionPointColor = Theme.native ? .controlAccentColor : NSColor(Theme.coral)
+    }
 
     private final class Entry {
         weak var view: NSTextView?
@@ -527,9 +537,7 @@ struct ComposerField: NSViewRepresentable {
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
-        tv.font = .systemFont(ofSize: 14)
-        tv.textColor = NSColor(Theme.t1)
-        tv.insertionPointColor = NSColor(Theme.coral)
+        ComposerField.style(tv)
         tv.textContainerInset = NSSize(width: 0, height: 2)
         tv.textContainer?.lineFragmentPadding = 0
         tv.string = text
@@ -552,6 +560,11 @@ struct ComposerField: NSViewRepresentable {
         // 单屏时同一个输入框跟着选中的会话换：登记跟着换
         if Self.fields[address]?.view !== tv { Self.fields[address] = Entry(tv) }
         (tv as? ComposerTextView)?.address = address
+        // Style or text size changed since the view was built (the parent redraws on either)
+        if tv.font?.pointSize != ComposerField.fontSize || (tv.textColor == .labelColor) != Theme.native {
+            ComposerField.style(tv)
+            DispatchQueue.main.async { context.coordinator.measure(tv) }
+        }
         if tv.string != text && !tv.hasMarkedText() {
             tv.string = text
             DispatchQueue.main.async { context.coordinator.measure(tv) }
@@ -575,7 +588,7 @@ struct ComposerField: NSViewRepresentable {
             let inset = tv.textContainerInset.height * 2
             let line = lm.defaultLineHeight(for: tv.font ?? .systemFont(ofSize: 14))
             let used = lm.usedRect(for: tc).height + inset
-            let h = min(max(used, 22), (line * ComposerField.maxLines + inset).rounded(.up))
+            let h = min(max(used, (22 * Theme.k).rounded()), (line * ComposerField.maxLines + inset).rounded(.up))
             if abs(parent.height - h) > 0.5 {
                 parent.height = h
             }
@@ -623,11 +636,11 @@ struct ComposerSurface<S: Shape>: ViewModifier {
         if compact {
             content
                 .background(shape.fill(Theme.lift))
-                .background(shape.fill(Color.black))
+                .background(shape.fill(Theme.solid))
         } else {
             content
                 .islandGlass(shape)
-                .background(shape.fill(Color.black.opacity(multiline ? 1 : 0)))
+                .background(shape.fill(Theme.solid.opacity(multiline ? 1 : 0)))
         }
     }
 }

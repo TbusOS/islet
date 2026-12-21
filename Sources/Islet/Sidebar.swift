@@ -192,7 +192,8 @@ struct OffscreenGlow: View {
             .frame(width: 96, height: 24, alignment: up ? .top : .bottom)
             .clipped()
             .offset(y: up ? -12 : 12)
-            .blendMode(.plusLighter)
+            // plusLighter washes out to white on a light background
+            .blendMode(Theme.native ? .normal : .plusLighter)
     }
 }
 
@@ -209,29 +210,30 @@ struct FilterBar: View {
             }
         }
         .padding(.horizontal, 3)
-        .frame(height: 28)
+        .frame(height: Theme.s(28))
         .islandGlass(Capsule(), interactive: true)
     }
 
     @ViewBuilder
     private func lamp(_ f: SessionFilter, count: Int) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 1, style: .continuous)
+        let shape = Circle()
+        let d = Theme.lampSize
         switch f {
         case .all:
             EmptyView()
         case .needsYou:
-            shape.fill(count > 0 ? Theme.amber : Theme.ink(0.2)).frame(width: 5, height: 5)
+            shape.fill(count > 0 ? Theme.amber : Theme.ink(0.2)).frame(width: d, height: d)
         case .working:
-            shape.fill(count > 0 ? Theme.working : Theme.ink(0.2)).frame(width: 5, height: 5)
+            shape.fill(count > 0 ? Theme.working : Theme.ink(0.2)).frame(width: d, height: d)
         case .done:
             // 有未读是蓝，全读过是空心
             if model.sessions.contains(where: { $0.status == .done && $0.unread }) {
-                shape.fill(Theme.doneUnread).frame(width: 5, height: 5)
+                shape.fill(Theme.doneUnread).frame(width: d, height: d)
             } else {
-                shape.strokeBorder(Theme.ink(0.5), lineWidth: 1).frame(width: 5, height: 5)
+                shape.strokeBorder(Theme.ink(0.5), lineWidth: 1).frame(width: d, height: d)
             }
         case .stopped:
-            shape.fill(count > 0 ? Theme.danger : Theme.ink(0.2)).frame(width: 5, height: 5)
+            shape.fill(count > 0 ? Theme.danger : Theme.ink(0.2)).frame(width: d, height: d)
         }
     }
 
@@ -251,9 +253,9 @@ struct FilterBar: View {
                 Text("\(count)")
                     .foregroundStyle(count == 0 ? Theme.t4 : (active ? Theme.t1 : Theme.t2))
             }
-            .font(Theme.pixel(11))
+            .readout(.label)
             .foregroundStyle(active ? Theme.t1 : Theme.t2)
-            .frame(width: f == .all ? 48 : 38, height: 22)
+            .frame(width: Theme.s(f == .all ? 48 : 38), height: Theme.s(22))
             .background {
                 if active {
                     Capsule()
@@ -284,9 +286,9 @@ struct NewSessionButton: View {
     var body: some View {
         Button { model.beginNewSession() } label: {
             Image(systemName: "plus")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: Theme.s(13), weight: .medium))
                 .foregroundStyle(Theme.t1)
-                .frame(width: 28, height: 28)
+                .frame(width: Theme.s(28), height: Theme.s(28))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -297,7 +299,7 @@ struct NewSessionButton: View {
 
 // MARK: - 额度坞（账号级：5 小时 + 每周）
 
-/// 平时只有像素字：`2H24M`、`THU 09:00`。坞里一出现中文，就是在跟你说话。
+/// 平时只有读数：`2H24M`、`THU 09:00`。坞里一出现中文，就是在跟你说话。
 struct QuotaDock: View {
     let host: HostInfo
     let windows: [QuotaWindow]
@@ -316,39 +318,40 @@ struct QuotaDock: View {
     /// 主机灯：在线实心、连接中半亮、断线空心、认证或服务出错红。主机级的问题只在这里报一次红
     @ViewBuilder
     private var hostLamp: some View {
-        let shape = RoundedRectangle(cornerRadius: 1, style: .continuous)
+        let shape = Circle()
+        let d = Theme.lampSize
         if let p = problem, !p.retryHelps {
-            shape.fill(Theme.danger).frame(width: 5, height: 5)
+            shape.fill(Theme.danger).frame(width: d, height: d)
         } else {
             switch host.state {
-        case .online: shape.fill(Theme.ink(0.92)).frame(width: 5, height: 5)
-        case .connecting: shape.fill(Theme.ink(0.45)).frame(width: 5, height: 5)
-        case .offline: shape.strokeBorder(Theme.ink(0.6), lineWidth: 1).frame(width: 5, height: 5)
-        case .failed: shape.fill(Theme.danger).frame(width: 5, height: 5)
+        case .online: shape.fill(Theme.ink(0.92)).frame(width: d, height: d)
+        case .connecting: shape.fill(Theme.ink(0.45)).frame(width: d, height: d)
+        case .offline: shape.strokeBorder(Theme.ink(0.6), lineWidth: 1).frame(width: d, height: d)
+        case .failed: shape.fill(Theme.danger).frame(width: d, height: d)
         }
         }
     }
 
-    /// 右侧读数：在线时是延迟；连不上有原因时写原因（重试也好不了的用红字）；其余是像素中文状态词
+    /// 右侧读数：在线时是延迟；连不上有原因时写原因（重试也好不了的用红字）；其余是中文状态词
     @ViewBuilder
     private var hostReading: some View {
         if let p = problem, host.state != .connecting {
-            // In English, uppercase like the other pixel text
+            // In English, uppercase like the other readouts
             Text(Localization.shared.isChinese ? p.short : p.short.uppercased())
-                .font(Theme.pixelCJK())
+                .readout(.word)
                 .foregroundStyle(p.retryHelps ? Theme.t2 : Theme.danger)
                 .lineLimit(1)
                 .fixedSize()
         } else {
         switch host.state {
         case .online:
-            Text("\(host.latencyMs)MS").font(Theme.pixel(11)).foregroundStyle(latencyColor)
+            Text("\(host.latencyMs)MS").readout(.value).foregroundStyle(latencyColor)
         case .connecting:
-            Text(L("CONNECTING")).font(Theme.pixelCJK()).foregroundStyle(Theme.t2)
+            Text(L("CONNECTING")).readout(.word).foregroundStyle(Theme.t2)
         case .offline:
-            Text(L("OFFLINE")).font(Theme.pixelCJK()).foregroundStyle(Theme.t2)
+            Text(L("OFFLINE")).readout(.word).foregroundStyle(Theme.t2)
         case .failed:
-            Text(L("OFFLINE")).font(Theme.pixelCJK()).foregroundStyle(Theme.danger)
+            Text(L("OFFLINE")).readout(.word).foregroundStyle(Theme.danger)
         }
         }
     }
@@ -369,11 +372,11 @@ struct QuotaDock: View {
                 Spacer()
                 hostReading
             }
-            .font(Theme.pixel(11))
-            .frame(height: 14)
+            .readout(.value)
+            .frame(height: Theme.s(14))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 13)
+        .padding(.horizontal, Theme.s(14))
+        .padding(.vertical, Theme.s(13))
         .frame(width: Theme.sidebarWidth, height: Theme.dockHeight, alignment: .top)
         .contentShape(Rectangle())
         .islandGlass(RoundedRectangle(cornerRadius: Theme.islandRadius, style: .continuous))
@@ -392,26 +395,28 @@ struct QuotaRow: View {
 
     private var critical: Bool { window.used >= 0.95 }
 
+    /// Column widths: label 22, bar 136, percent 34, right column 76, gaps 8 → 292 = the dock's inner width
+    /// (sidebar 320 − 2 × 14). The right column grew from 64 to 76 so "26H40M LEFT" fits (DESIGN.md §25)
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.s(8)) {
             Text(window.label)
-                .font(Theme.pixel(11))
+                .readout(.label)
                 .foregroundStyle(Theme.t3)
-                .frame(width: 22, alignment: .leading)
+                .frame(width: Theme.s(22), alignment: .leading)
                 .help(window.age.map { L("Read %@", $0) } ?? "")
-            PixelGauge(
-                value: window.used, blocks: 20, size: 6, spacing: 1.5,
+            Meter(
+                value: window.used, width: Theme.s(136), height: 6,
                 color: critical ? Theme.danger : Theme.ink(0.60),
                 aheadColor: critical ? Theme.danger : Theme.amber,
                 cursor: window.elapsed)
             Text("\(Int((window.used * 100).rounded()))%")
-                .font(Theme.pixel(11))
+                .readout(.figure)
                 .foregroundStyle(critical ? Theme.danger : Theme.t1)
-                .frame(width: 32, alignment: .trailing)
+                .frame(width: Theme.s(34), alignment: .trailing)
             resetColumn
-                .frame(width: 64, alignment: .trailing)
+                .frame(width: Theme.s(76), alignment: .trailing)
         }
-        .frame(height: 14)
+        .frame(height: Theme.s(14))
         // 读数过期（超过 10 分钟没读到、或断线）：整行变暗，右边写多久以前
         .opacity(window.stale ? 0.45 : 1)
     }
@@ -421,28 +426,28 @@ struct QuotaRow: View {
     private var resetColumn: some View {
         if window.stale, let age = window.age {
             Text(Localization.shared.isChinese ? age : age.uppercased())
-                .font(Theme.pixelCJK())
+                .readout(.word)
                 .foregroundStyle(Theme.t3)
                 .lineLimit(1)
         } else if window.used >= 1 {
             // Chinese reads “1H12M 恢复”, English “BACK 1H12M” (DESIGN.md §23)
             HStack(spacing: 4) {
-                if !Localization.shared.isChinese { Text(L("BACK")).font(Theme.pixelCJK()) }
-                Text(window.reset).font(Theme.pixel(11))
-                if Localization.shared.isChinese { Text(L("BACK")).font(Theme.pixelCJK()) }
+                if !Localization.shared.isChinese { Text(L("BACK")).readout(.word) }
+                Text(window.reset).readout(.time)
+                if Localization.shared.isChinese { Text(L("BACK")).readout(.word) }
             }
             .foregroundStyle(Theme.danger)
             .lineLimit(1)
         } else if let m = window.minutesUntilExhausted {
             HStack(spacing: 4) {
-                Text(formatMinutes(m)).font(Theme.pixel(11))
-                Text(L("LEFT")).font(Theme.pixelCJK())
+                Text(formatMinutes(m)).readout(.time)
+                Text(L("LEFT")).readout(.word)
             }
             .foregroundStyle(Theme.amber)
             .lineLimit(1)
         } else {
             Text(window.reset)
-                .font(Theme.pixel(11))
+                .readout(.time)
                 .foregroundStyle(Theme.t3)
                 .lineLimit(1)
         }
@@ -528,6 +533,6 @@ struct QuotaDetail: View {
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: Theme.s(320))
     }
 }

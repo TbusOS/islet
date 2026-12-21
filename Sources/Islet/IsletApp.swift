@@ -143,7 +143,7 @@ struct RootView: View {
                 .ignoresSafeArea()
         }
         .background(Backdrop().ignoresSafeArea())
-        .background(WindowConfigurator(minContent: model.minWindowSize))
+        .background(WindowConfigurator(minContent: model.minWindowSize, native: Theme.native, appearance: ThemeStore.shared.appAppearance))
         .containerBackground(.clear, for: .window)
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -157,7 +157,8 @@ struct RootView: View {
         }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .preferredColorScheme(.dark)
+        // islet is always dark; the native style follows its light/dark choice (nil = system)
+        .preferredColorScheme(ThemeStore.shared.mainColorScheme)
         .onAppear {
             ticker.setActive(model.anyAwake && !ReviewMode.isOn)
             AppDelegate.reopen = { openWindow(id: "main") }
@@ -192,7 +193,7 @@ struct RootView: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // 注册包里所有字体：Commit Mono（名字、路径、终端）、Departure Mono（读数）、Ark Pixel（像素中文）
+        // Register the bundled fonts: Commit Mono (names, paths, readouts, terminal)
         FontKit.registerBundledFonts()
     }
 
@@ -217,13 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         NSApp.setActivationPolicy(.regular)
+        // Saved style and light/dark (DESIGN.md §26)
+        MainActor.assumeIsolated { ThemeStore.shared.apply() }
         // 开发用：--dev-no-activate 启动时不抢前台（测「App 在后台」的提醒、不打扰正在用这台电脑的人）
         if !CommandLine.arguments.contains("--dev-no-activate") {
             NSApp.activate(ignoringOtherApps: true)
         }
         // 不抢前台启动时（--dev-no-activate），SwiftUI 有时不开主窗口，只有菜单栏图标（logs/step2/W-app.log）；补开一次
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard Snapshot.mainWindow == nil, DevArgs.value("--dev-font-sample") == nil,
+            guard Snapshot.mainWindow == nil, DevArgs.value("--dev-font-sample") == nil, DevArgs.value("--dev-term-theme") == nil,
                   DevArgs.value("--sandbox-selftest") == nil else { return }
             AppLog.write("启动后没有主窗口，补开一次")
             AppDelegate.reopen?()
@@ -231,6 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 开发用：--dev-font-sample 路径.png，画一段中英文混排截图后退出（对比中文字间距）
         if let path = DevArgs.value("--dev-font-sample") {
             MainActor.assumeIsolated { FontSample.run(path: path) }
+            return
+        }
+        // Dev: --dev-term-theme <prefix>, one live terminal snapshotted in islet, native light and native dark (§26)
+        if let prefix = DevArgs.value("--dev-term-theme") {
+            MainActor.assumeIsolated { TermThemeSample.run(prefix: prefix) }
             return
         }
 
@@ -313,14 +321,16 @@ enum Snapshot {
 
 // MARK: - 菜单栏
 
-/// 菜单栏图标：一座长了芽的小岛（模板图，跟随系统明暗）+ 等你的个数
+/// Menu bar icon: the islander sitting on its island, as an 18 × 18 pt template image (follows the menu bar's
+/// light or dark look). When sessions need you, the amber glow from the app icon becomes an extra dot top right
+/// (a template image has no colour) and the count follows, as before
 struct MenuBarLabel: View {
     let count: Int
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(nsImage: IslandGlyph.image)
+            Image(nsImage: IslandGlyph.image(waiting: count > 0))
             if count > 0 {
                 Text("\(count)")
             }
@@ -332,32 +342,68 @@ struct MenuBarLabel: View {
     }
 }
 
+/// The menu bar glyph, drawn in points with y down (DESIGN.md §25 has the geometry and why the body floats 1.1 pt
+/// above the island: in one colour, touching shapes read as a bell, not as someone sitting on an island)
 enum IslandGlyph {
-    private static let rows = [
-        "....x....",
-        "...xx.x..",
-        "....xx...",
-        "....x....",
-        "..xxxxx..",
-        ".xxxxxxx.",
-        "xxxxxxxxx",
-    ]
+    static let size = NSSize(width: 18, height: 18)
+    private static let idle = make(waiting: false)
+    private static let alert = make(waiting: true)
 
-    static let image: NSImage = {
-        let px: CGFloat = 2
-        let w = CGFloat(rows[0].count) * px, h = CGFloat(rows.count) * px
-        let img = NSImage(size: NSSize(width: w, height: h), flipped: true) { _ in
+    static func image(waiting: Bool) -> NSImage { waiting ? alert : idle }
+
+    private static func make(waiting: Bool) -> NSImage {
+        let img = NSImage(size: size, flipped: true) { _ in
             NSColor.black.setFill()
-            for (y, row) in rows.enumerated() {
-                for (x, c) in row.enumerated() where c == "x" {
-                    NSRect(x: CGFloat(x) * px, y: CGFloat(y) * px, width: px, height: px).fill()
-                }
+            // Body with the eyes cut out (even-odd: the eye ellipses inside the body become holes)
+            let body = NSBezierPath()
+            body.move(to: NSPoint(x: 9, y: 3.6))
+            body.curve(to: NSPoint(x: 13.3, y: 9.2), controlPoint1: NSPoint(x: 11.5, y: 3.6), controlPoint2: NSPoint(x: 13.3, y: 6.1))
+            body.curve(to: NSPoint(x: 9, y: 12.9), controlPoint1: NSPoint(x: 13.3, y: 11.7), controlPoint2: NSPoint(x: 11.9, y: 12.9))
+            body.curve(to: NSPoint(x: 4.7, y: 9.2), controlPoint1: NSPoint(x: 6.1, y: 12.9), controlPoint2: NSPoint(x: 4.7, y: 11.7))
+            body.curve(to: NSPoint(x: 9, y: 3.6), controlPoint1: NSPoint(x: 4.7, y: 6.1), controlPoint2: NSPoint(x: 6.5, y: 3.6))
+            body.close()
+            for cx in [7.35, 10.65] {
+                body.appendOval(in: NSRect(x: cx - 0.85, y: 9.2 - 1.1, width: 1.7, height: 2.2))
+            }
+            body.windingRule = .evenOdd
+            body.fill()
+            // Sprout: stem and two leaves
+            NSBezierPath(rect: NSRect(x: 8.65, y: 2.7, width: 0.7, height: 1.2)).fill()
+            let leaves = NSBezierPath()
+            leaves.move(to: NSPoint(x: 9, y: 3))
+            leaves.quad(to: NSPoint(x: 6.4, y: 1.4), control: NSPoint(x: 8.5, y: 0.8))
+            leaves.quad(to: NSPoint(x: 9, y: 3), control: NSPoint(x: 6.9, y: 3.5))
+            leaves.close()
+            leaves.move(to: NSPoint(x: 9, y: 3))
+            leaves.quad(to: NSPoint(x: 10.95, y: 1.8), control: NSPoint(x: 9.3, y: 1.4))
+            leaves.quad(to: NSPoint(x: 9, y: 3), control: NSPoint(x: 10.6, y: 3.4))
+            leaves.close()
+            leaves.fill()
+            // Island, 1.1 pt below the body
+            let island = NSBezierPath()
+            island.move(to: NSPoint(x: 1.5, y: 17))
+            island.curve(to: NSPoint(x: 9, y: 14), controlPoint1: NSPoint(x: 2.4, y: 15.1), controlPoint2: NSPoint(x: 5.6, y: 14))
+            island.curve(to: NSPoint(x: 16.5, y: 17), controlPoint1: NSPoint(x: 12.4, y: 14), controlPoint2: NSPoint(x: 15.6, y: 15.1))
+            island.close()
+            island.fill()
+            if waiting {
+                NSBezierPath(ovalIn: NSRect(x: 15.6 - 1.5, y: 6.6 - 1.5, width: 3, height: 3)).fill()
             }
             return true
         }
         img.isTemplate = true
         return img
-    }()
+    }
+}
+
+private extension NSBezierPath {
+    /// Quadratic segment written as the equivalent cubic (control points at 2/3 of the way to the quadratic one)
+    func quad(to end: NSPoint, control c: NSPoint) {
+        let start = currentPoint
+        let c1 = NSPoint(x: start.x + 2 / 3 * (c.x - start.x), y: start.y + 2 / 3 * (c.y - start.y))
+        let c2 = NSPoint(x: end.x + 2 / 3 * (c.x - end.x), y: end.y + 2 / 3 * (c.y - end.y))
+        curve(to: end, controlPoint1: c1, controlPoint2: c2)
+    }
 }
 
 /// 菜单：等你的会话（点了打开窗口并选中它，不在菜单里批准——不批准没看过的命令）、打开、退出

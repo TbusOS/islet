@@ -434,10 +434,7 @@
 "Not connected" = "没连";
 " · file transfer and clipboard both work" = " · 传文件、剪贴板都能用";
 "Sync clipboard between both Macs automatically" = "自动同步两台电脑的剪贴板";
-"Off by default. When on, what you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop." = "默认关。打开后，这台 Mac 上复制的东西会推到主机，主机上复制的会拉回这里。密码管理器标为机密或临时的内容不同步（nspasteboard.org 的标记和 1Password 的标记）。单个内容最多 %@。推拉要那台 Mac 是 macOS、并且有人登录了桌面。";
 "Or Do It by Hand Any Time" = "不打开也可以随时手动";
-"⌥⌘C  Copy the selected session's last reply" = "⌥⌘C　复制选中会话的最后一条回复";
-"Type a host path in ⌘K  Fetch a file" = "⌘K 里输入主机上的路径　取回文件";
 "Needs you (approvals, questions)" = "等你（批准、提问）";
 "Turn finished" = "做完";
 "Stopped or failed" = "停了、出错";
@@ -466,10 +463,6 @@
 "found by islet-hostd" = "islet-hostd 自己找";
 " · missing %@: run hc update on that Mac" = " · 缺 %@：在那台 Mac 上运行 hc update";
 ", " = "、";
-"⌘⇧C  Push this Mac's clipboard to the host" = "⌘⇧C　把这台 Mac 的剪贴板推到主机";
-"⌘⇧C  Push this Mac's clipboard to the host (not available on this host now)" = "⌘⇧C　把这台 Mac 的剪贴板推到主机（这台主机现在用不了）";
-"⌘⇧V  Pull the clipboard from the host" = "⌘⇧V　从主机拉回剪贴板";
-"⌘⇧V  Pull the clipboard from the host (not available on this host now)" = "⌘⇧V　从主机拉回剪贴板（这台主机现在用不了）";
 
 /* Models.swift */
 "Bash wants to run a command" = "Bash 想执行命令";
@@ -577,3 +570,27 @@
 "Follow System shows Chinese when macOS is set to Chinese, English otherwise." = "跟随系统：macOS 的语言是中文时显示中文，其他语言显示英文。";
 "The standard menu items (About, Hide, Quit, Edit, Window) and system panels switch after islet reopens." = "菜单栏里系统自带的项（关于、隐藏、退出、编辑、窗口）和系统面板，要重新打开 islet 才换。";
 "Reopen islet" = "重新打开";
+
+/* Appearance settings (Settings.swift, Appearance.swift; DESIGN.md §26) */
+"What you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here." = "这台 Mac 上复制的东西推到主机，主机上复制的拉回这里。";
+"Off by default. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop." = "默认关。密码管理器标为机密或临时的内容不同步（nspasteboard.org 的标记和 1Password 的标记）。单个内容最多 %@。推拉要那台 Mac 是 macOS、并且有人登录了桌面。";
+"Push this Mac's clipboard to the host" = "把这台 Mac 的剪贴板推到主机";
+"Pull the clipboard from the host" = "从主机拉回剪贴板";
+"Copy the selected session's last reply" = "复制选中会话的最后一条回复";
+"Fetch a file" = "取回文件";
+"Type a host path in ⌘K" = "在 ⌘K 里输入主机上的路径";
+"Not available on this host now" = "这台主机现在用不了";
+"Style" = "风格";
+"Interface style" = "界面风格";
+"Looks like a built-in Mac app: system colours and materials, SF fonts, follows light and dark." = "像 Mac 自带的 App：系统的颜色和材质、苹方和 SF 字体，跟着浅色、深色变。";
+"islet's own look: dark glass window, black islands, ivory text." = "islet 自己的样子：深色毛玻璃窗口、黑色的岛、象牙白的字。";
+"macOS Native" = "macOS 原生";
+"Light" = "浅色";
+"Dark" = "深色";
+"Text" = "文字";
+"Interface text size" = "界面字号";
+"Session list, terminal title bar, input box and Settings." = "会话列表、终端标题条、输入框和设置窗口。";
+"Small" = "小";
+"Standard" = "标准";
+"Large" = "大";
+"Extra Large" = "特大";

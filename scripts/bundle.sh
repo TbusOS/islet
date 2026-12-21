@@ -37,6 +37,30 @@ if [ "${ISLET_NO_SANDBOX:-}" = "1" ]; then
     plutil -replace CFBundleName -string "Islet Dev" "$APP/Contents/Info.plist"
 fi
 cp Support/Fonts/*.otf Support/Fonts/*.ttf "$APP/Contents/Resources/"
+# App icon (DESIGN.md §24): compile the Icon Composer document with actool into Assets.car
+# (Liquid Glass icon with dark / clear / tinted appearances) plus AppIcon.icns.
+# The dev build gets the green-glow variant so the two apps are easy to tell apart in the Dock.
+# actool names the icon after the .icon file, so copy it to AppIcon.icon first.
+python3 scripts/make_icon.py --check
+ICON_SRC=Support/AppIcon.icon
+[ "${ISLET_NO_SANDBOX:-}" = "1" ] && ICON_SRC=Support/AppIcon-Dev.icon
+ICON_TMP=$(mktemp -d /tmp/islet-icon-build.XXXXXX)
+cp -R "$ICON_SRC" "$ICON_TMP/AppIcon.icon"
+# Deployment target matches Package.swift (platforms: .macOS("26.0"))
+xcrun actool "$ICON_TMP/AppIcon.icon" --compile "$APP/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --output-partial-info-plist "$ICON_TMP/icon.plist" --output-format human-readable-text > "$ICON_TMP/actool.log" 2>&1 \
+    || { cat "$ICON_TMP/actool.log" >&2; exit 1; }
+for f in Assets.car AppIcon.icns; do
+    [ -s "$APP/Contents/Resources/$f" ] || { echo "actool did not produce $f" >&2; cat "$ICON_TMP/actool.log" >&2; exit 1; }
+done
+plutil -replace CFBundleIconFile -string AppIcon "$APP/Contents/Info.plist"
+plutil -replace CFBundleIconName -string AppIcon "$APP/Contents/Info.plist"
+rm -rf "$ICON_TMP"
+# Licence texts travel with the app (Apache-2.0 section 4 asks for LICENSE and NOTICE)
+for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
+    [ -f "$f" ] && cp "$f" "$APP/Contents/Resources/"
+done
 # SwiftPM 的资源包（libghostty 的 GhosttyKit_GhosttyTerminal.bundle 等）：包会先在 Contents/Resources 里找（E12 报告 3.8）
 for b in "$BIN"/*.bundle; do
     [ -e "$b" ] && cp -R "$b" "$APP/Contents/Resources/"

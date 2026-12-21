@@ -36,7 +36,9 @@ struct Backdrop: View {
     private let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
     var body: some View {
-        if ReviewMode.isOn {
+        if Theme.native {
+            NativeBackdrop()
+        } else if ReviewMode.isOn {
             // 假壁纸 + 深色 HUD 材质的近似；验收线：暗壁纸底板不低于 #131313，亮壁纸不高于 #4A4A4E
             ZStack {
                 if ReviewMode.lightWallpaper {
@@ -66,31 +68,57 @@ struct Backdrop: View {
 
 /// 把窗口设成透明，让 behind-window 模糊能透出壁纸；只做暗色。
 /// 内容区最小尺寸跟着分屏布局走（每格不低于 60 列 × 12 行，单屏时 1040×640）
+/// Native style (§26): an ordinary opaque window that follows the chosen appearance (nil = the app's, i.e. system)
 struct WindowConfigurator: NSViewRepresentable {
     var minContent = CGSize(width: 1040, height: 640)
+    var native = false
+    var appearance: NSAppearance? = nil
 
     func makeNSView(context: Context) -> NSView {
         let v = NSView()
-        let min = minContent
+        let cfg = self
         DispatchQueue.main.async {
             guard let w = v.window else { return }
-            w.contentMinSize = min
-            guard !ReviewMode.isOn else { return }
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.titlebarAppearsTransparent = true
-            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentMinSize = cfg.minContent
+            cfg.style(w)
         }
         return v
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        let min = minContent
+        let cfg = self
         DispatchQueue.main.async {
-            guard let w = nsView.window, w.contentMinSize != min else { return }
-            w.contentMinSize = min
-            AppLog.write("窗口最小内容区 \(Int(min.width))x\(Int(min.height))")
+            guard let w = nsView.window else { return }
+            if w.contentMinSize != cfg.minContent {
+                w.contentMinSize = cfg.minContent
+                // A larger text size can raise the minimum above the current size: grow the window to fit
+                let size = w.contentRect(forFrameRect: w.frame).size
+                if size.width < cfg.minContent.width || size.height < cfg.minContent.height {
+                    w.setContentSize(NSSize(width: max(size.width, cfg.minContent.width), height: max(size.height, cfg.minContent.height)))
+                }
+                AppLog.write("窗口最小内容区 \(Int(cfg.minContent.width))x\(Int(cfg.minContent.height))")
+            }
+            cfg.style(w)
         }
+    }
+
+    private func style(_ w: NSWindow) {
+        if native {
+            if w.appearance != appearance { w.appearance = appearance }
+            w.titlebarAppearsTransparent = true
+            w.isOpaque = true
+            w.backgroundColor = .windowBackgroundColor
+            return
+        }
+        guard !ReviewMode.isOn else {
+            // Review snapshots leave the window as islet always did; only undo a light appearance left by the native style
+            if w.appearance?.name == .aqua { w.appearance = nil }
+            return
+        }
+        w.titlebarAppearsTransparent = true
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        if w.appearance?.name != .darkAqua { w.appearance = NSAppearance(named: .darkAqua) }
     }
 }
 
@@ -98,7 +126,12 @@ extension View {
     /// L2 Liquid Glass：只给本机控件（筛选、新建、额度坞、输入框）
     @ViewBuilder
     func islandGlass<S: Shape>(_ shape: S, tint: Color = Theme.glassTint, interactive: Bool = false) -> some View {
-        if ReviewMode.isOn {
+        if Theme.native {
+            // Native: a plain control surface with a hairline, like a text field or a grouped box
+            self
+                .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(shape.stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+        } else if ReviewMode.isOn {
             self
                 .background(shape.fill(Theme.ink(0.08)))
                 .background(shape.fill(tint))

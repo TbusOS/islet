@@ -27,7 +27,7 @@ struct SessionCard: View {
     }
 
     private var fill: Color {
-        selected ? Theme.solid : (hovered ? Theme.smokeHover : Theme.smoke)
+        selected ? Theme.cardSelected : (hovered ? Theme.smokeHover : Theme.smoke)
     }
 
     private var needsYou: Bool { session.status == .needsYou }
@@ -38,7 +38,7 @@ struct SessionCard: View {
     /// 未选中的等你卡用琥珀描边；选中时描边回到中性（桥会把琥珀线在终端边缘切断），琥珀改由输入框锁定行承担
     private var edge: LinearGradient {
         if needsYou && !selected && !inSplit { return Theme.edgeAmber }
-        return selected ? Theme.edgeSolid : (hovered ? Theme.edgeHover : Theme.edgeSmoke)
+        return selected ? Theme.edgeSelected : (hovered ? Theme.edgeHover : Theme.edgeSmoke)
     }
 
     /// 没选中的 NEEDS YOU 卡展开权限块（只能用鼠标点）；选中时由输入框锁定行回答，块收起，卡高回到 82
@@ -47,11 +47,10 @@ struct SessionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                VStack(spacing: 3) {
-                    Mascot(session: session, pixel: 3)
-                    PixelGauge(
-                        value: session.context, blocks: 10, size: 3.5, height: 3, spacing: 1,
-                        color: Theme.contextColorCard(session.context), atLeastOne: true)
+                // The context bar sits right under its feet: it is the island the islander sits on
+                VStack(spacing: 2) {
+                    Islander(session: session, size: 40, mouth: Islander.mouthOnCards)
+                    Meter(value: session.context, width: 40, height: 3, color: Theme.contextColorCard(session.context))
                         .help(L("Context %@%%", Int((session.context * 100).rounded())))
                 }
                 .frame(width: 45)
@@ -80,15 +79,15 @@ struct SessionCard: View {
                         }
                         StatusPill(status: session.status, elapsed: session.elapsed, unread: session.unread)
                     }
-                    .frame(height: 18)
+                    .frame(height: Theme.s(18))
 
                     Text(session.prompt)
                         .font(Theme.ui(12))
                         .foregroundStyle(Theme.t2)
                         .lineLimit(1)
-                        .frame(height: 16)
+                        .frame(height: Theme.s(16))
 
-                    detailLine.frame(height: 16)
+                    detailLine.frame(height: Theme.s(16))
                 }
             }
 
@@ -102,7 +101,8 @@ struct SessionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(fill))
         // 选中时关光：桥会把光在终端边缘切断；琥珀改由输入框锁定行承担
-        .background(NeedsYouGlow(active: needsYou && !selected && !inSplit))
+        // Native style: no glow (first-party lists don't glow); the orange outline carries "needs you"
+        .background(NeedsYouGlow(active: needsYou && !selected && !inSplit && !Theme.native))
         .overlay(shape.strokeBorder(edge, lineWidth: 1))
         .overlay {
             if let e = neighborGlow {
@@ -165,21 +165,21 @@ struct SessionCard: View {
     }
 
     /// 第 3 行文字列宽：卡宽 − 左右内边距 − 吉祥物列 − 间距
-    private static let detailWidth = Theme.sidebarWidth - 24 - 45 - 12
+    private static var detailWidth: CGFloat { Theme.sidebarWidth - 24 - 45 - 12 }
 
-    /// 工具名 + 命令在第 3 行能不能完整显示（Commit Mono 11pt，工具名 600）
+    /// 工具名 + 命令在第 3 行能不能完整显示（Commit Mono 11pt，工具名 600；native 是 SF Mono，按当前界面字号量）
     static func commandFits(_ p: PermissionRequest) -> Bool {
-        FontKit.commitWidth(p.tool, size: 11, weight: 600) + 7
-            + FontKit.commitWidth(p.command, size: 11, weight: 400) <= detailWidth
+        Theme.textWidth(p.tool, size: 11, weight: 600, mono: true) + 7
+            + Theme.textWidth(p.command, size: 11, weight: 400, mono: true) <= detailWidth
     }
 
     private func toolLine(_ tool: String, _ target: String, truncation: Text.TruncationMode) -> some View {
         HStack(spacing: 7) {
             Text(tool)
-                .font(Theme.code(11, 600))
+                .font(Theme.mono(11, 600))
                 .foregroundStyle(Theme.t1)
             Text(target)
-                .font(Theme.code(11))
+                .font(Theme.mono(11))
                 .foregroundStyle(Theme.t2)
                 .lineLimit(1)
                 .truncationMode(truncation)

@@ -25,7 +25,7 @@ public enum CheckStep: Int, CaseIterable, Sendable, Comparable {
         kind == .tailscale ? [.reach, .pair, .service, .claude] : [.reach, .identity, .signIn, .service, .claude]
     }
 
-    /// 像素字标签（照 UI-PLAN-v5 A 的线框）
+    /// Uppercase readout tag (UI-PLAN-v5 A wireframe)
     public var tag: String {
         switch self {
         case .reach: return "REACH"

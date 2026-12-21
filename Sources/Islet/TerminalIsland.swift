@@ -40,7 +40,7 @@ struct TerminalIsland: View {
                     }
                 }
         }
-        .background(shape.fill(Theme.solid))
+        .background(shape.fill(Theme.termSurface))
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.edgeSolid, lineWidth: 1).opacity(drawsStroke ? 1 : 0))
         .transformAnchorPreference(key: BridgeAnchors.self, value: .bounds) { value, anchor in
@@ -83,9 +83,9 @@ struct DisconnectCapsule: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                Circle()
                     .strokeBorder(Theme.ink(0.6), lineWidth: 1)
-                    .frame(width: 5, height: 5)
+                    .frame(width: Theme.lampSize, height: Theme.lampSize)
                 Text(title(ctx.date))
                     .font(Theme.ui(12, .medium))
                     .foregroundStyle(Theme.t1)
@@ -104,8 +104,8 @@ struct DisconnectCapsule: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(Capsule().fill(Color.black.opacity(0.88)))
+            .frame(height: Theme.s(28))
+            .background(Capsule().fill(Theme.veil(0.88)))
             .overlay(Capsule().strokeBorder(Theme.ink(0.18), lineWidth: 1))
             .fixedSize()
             .help(problem.map { L("%@. %@", $0.title, $0.fix) } ?? reason)
@@ -142,9 +142,9 @@ struct DisconnectCapsule: View {
 struct DraftDim: View {
     var body: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Theme.termSurface.opacity(0), Theme.termSurface.opacity(0.5)], startPoint: .top, endPoint: .bottom)
                 .frame(height: 16)
-            Color.black.opacity(0.5).frame(height: 48)
+            Theme.termSurface.opacity(0.5).frame(height: 48)
         }
         .allowsHitTesting(false)
     }
@@ -206,20 +206,20 @@ struct TitleStrip: View {
                 if hoverDot {
                     Button(action: onClosePane) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: Theme.s(8), weight: .bold))
                             .foregroundStyle(Theme.t2)
-                            .frame(width: 12, height: 12)
+                            .frame(width: Theme.s(12), height: Theme.s(12))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L("Close pane (session keeps running) ⌘W"))
                 } else {
-                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    Circle()
                         .fill(p.dot)
-                        .frame(width: 5, height: 5)
+                        .frame(width: Theme.lampSize, height: Theme.lampSize)
                 }
             }
-            .frame(width: 12, height: 12)
+            .frame(width: Theme.s(12), height: Theme.s(12))
             .onHover { hoverDot = $0 }
         }
     }
@@ -229,23 +229,23 @@ struct TitleStrip: View {
         if let p = pane {
             HStack(spacing: 10) {
                 if let f = p.feedback {
-                    Text(f).font(Theme.pixel(11)).foregroundStyle(Theme.t2).fixedSize()
+                    Text(f).readout(.label).foregroundStyle(Theme.t2).fixedSize()
                 }
                 if p.passthrough {
                     HStack(spacing: 5) {
-                        PixelIcon(rows: PixelIcon.keyboard, color: Theme.t1)
+                        Symbol.keyboard.image(Theme.t1)
                         Text(L("Passthrough")).font(Theme.ui(11, .medium)).foregroundStyle(Theme.t1)
                     }
                     .fixedSize()
                 }
                 if let t = p.tight {
-                    Text(t).font(Theme.pixel(11)).foregroundStyle(Theme.t3).fixedSize()
+                    Text(t).readout(.label).foregroundStyle(Theme.t3).fixedSize()
                         .help(L("Narrow: dialogs and diffs will wrap. Minimum 60×12"))
                 }
                 if let z = p.zoom {
                     Button(action: onZoomChip) {
-                        Text(z).font(Theme.pixel(11)).foregroundStyle(Theme.t2)
-                            .padding(.horizontal, 6).frame(height: 18)
+                        Text(z).readout(.label).foregroundStyle(Theme.t2)
+                            .padding(.horizontal, 6).frame(height: Theme.s(18))
                             .background(Capsule().fill(Theme.lift))
                     }
                     .buttonStyle(.plain)
@@ -271,9 +271,9 @@ struct TitleStrip: View {
                 .fixedSize()
             if showBranch && !session.branch.isEmpty {
                 HStack(spacing: 5) {
-                    PixelIcon(rows: PixelIcon.branch, color: Theme.t3)
+                    Symbol.branch.image(Theme.t3)
                     Text(session.branch)
-                        .font(Theme.code(11))
+                        .font(Theme.mono(11))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -295,33 +295,31 @@ struct TitleStrip: View {
             // 真实模式还拿不到模型和上下文（后面的步骤接），先不显示这一组
             if !session.model.isEmpty {
             HStack(spacing: 14) {
+                // Model name only: the coral ✻ that used to sit in front is Claude's mark and made islet look official
                 if showModel {
-                HStack(spacing: 6) {
-                    PixelIcon(rows: PixelIcon.spark, color: Theme.coral)
                     Text(modelText.uppercased())
                         .foregroundStyle(Theme.t2)
-                }
                 }
 
                 HStack(spacing: 8) {
                     Text("CTX").foregroundStyle(Theme.t3)
                     if showGauge {
-                    PixelGauge(
-                        value: session.context, blocks: 10, size: 6, spacing: 1.5,
-                        color: ctxColor, atLeastOne: true)
+                        // Tick at 85%: where COMPACT SOON starts, so the distance to it is visible
+                        Meter(value: session.context, width: 72, height: 6, color: ctxColor, mark: 0.85)
                     }
                     Text("\(Int((session.context * 100).rounded()))%")
+                        .readout(.figure)
                         .foregroundStyle(session.context >= 0.6 ? ctxColor : Theme.t1)
                     if nearCompact {
                         Text(L("COMPACT SOON"))
-                            .font(Theme.pixelCJK())
+                            .readout(.word)
                             .foregroundStyle(Theme.danger)
                     } else if showTokens {
                         Text(session.contextTokens).foregroundStyle(Theme.t3)
                     }
                 }
             }
-            .font(Theme.pixel(11))
+            .readout(.label)
             .lineLimit(1)
             .fixedSize()
             // 读数过期（断线、或 1 分钟没读到）：变暗，悬停写多久以前
@@ -338,16 +336,20 @@ struct TitleStrip: View {
 /// TUI 自己的颜色是 Claude Code 深色主题的近似值（凭记忆取，未从程序里核对）。
 /// 接入真终端后这一整段模拟会删掉，颜色由 Claude Code 自己画。
 enum TUI {
-    static let fg = Color(hex: 0xE0DDD5)
-    static let dim = Color(hex: 0x999999)
-    static let claude = Color(hex: 0xD77757)
-    static let success = Color(hex: 0x4EBA65)
-    static let error = Color(hex: 0xFF6B80)
-    static let permission = Color(hex: 0xB1B9F9)
-    static let autoAccept = Color(hex: 0xAF87FF)
-    static let diffAdded = Color(hex: 0x225C2B)
-    static let diffRemoved = Color(hex: 0x7A2936)
-    static let promptBorder = Color(hex: 0x888888)
+    // Native style: a light set for light mode (Claude Code's light theme, approximated) and a dark grey one
+    private static var n: Bool { Theme.native }
+    static var fg: Color { n ? .dynamic(light: 0x1D1D1F, dark: 0xE6E6E6) : Color(hex: 0xE0DDD5) }
+    static var dim: Color { n ? .dynamic(light: 0x6E6E73, dark: 0x98989D) : Color(hex: 0x999999) }
+    static var claude: Color { n ? .dynamic(light: 0xC15F3C, dark: 0xD77757) : Color(hex: 0xD77757) }
+    static var success: Color { n ? .dynamic(light: 0x248A3D, dark: 0x4EBA65) : Color(hex: 0x4EBA65) }
+    static var error: Color { n ? .dynamic(light: 0xD70015, dark: 0xFF6B80) : Color(hex: 0xFF6B80) }
+    static var permission: Color { n ? .dynamic(light: 0x5856D6, dark: 0xB1B9F9) : Color(hex: 0xB1B9F9) }
+    static var autoAccept: Color { n ? .dynamic(light: 0x8944AB, dark: 0xAF87FF) : Color(hex: 0xAF87FF) }
+    static var diffAdded: Color { n ? .dynamic(light: 0xD3F5DA, dark: 0x1F4D2A) : Color(hex: 0x225C2B) }
+    static var diffRemoved: Color { n ? .dynamic(light: 0xFADBDF, dark: 0x5E2430) : Color(hex: 0x7A2936) }
+    static var promptBorder: Color { n ? .dynamic(light: 0xC7C7CC, dark: 0x5A5A5E) : Color(hex: 0x888888) }
+    /// Background of the echoed prompt line
+    static var promptBg: Color { n ? Color.primary.opacity(0.05) : Color.white.opacity(0.06) }
 }
 
 struct TermSeg {
@@ -418,7 +420,7 @@ struct TerminalMock: View {
             Ln(S("  \(session.model) · Claude Ultra", f)),
             Ln(S("  ~/work/\(session.name)", f)),
             Ln(),
-            Ln(S("> ", f), S(session.prompt, f), bg: Color.white.opacity(0.06)),
+            Ln(S("> ", f), S(session.prompt, f), bg: TUI.promptBg),
             Ln(),
             Ln(S("⏺ ", TUI.fg), S(L("Let me look at the existing middleware first."))),
             Ln(),

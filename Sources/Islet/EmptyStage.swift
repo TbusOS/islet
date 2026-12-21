@@ -13,11 +13,11 @@ struct EmptyStage: View {
         RoundedRectangle(cornerRadius: Theme.islandRadius, style: .continuous)
     }
 
-    /// 睡着的燕麦色小人（DONE 的画法：闭眼冒 z）
+    /// The oat islander from the icon, eyes closed (the done pose), no amber glow
     private static let sleeper: Session = {
         var s = Session(id: "empty", name: "", branch: "", status: .done, elapsed: "", prompt: "")
         s.colorIndex = Theme.oatIndex
-        s.accessory = .sprout
+        s.sprout = .pair
         return s
     }()
 
@@ -47,7 +47,7 @@ struct EmptyStage: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(spacing: 22) {
-                Mascot(session: Self.sleeper, pixel: 5)
+                SleepingIslander(session: Self.sleeper)
                 VStack(spacing: 8) {
                     Text(L("Connect islet to the Mac running Claude Code"))
                         .font(Theme.ui(17, .semibold))
@@ -105,7 +105,7 @@ private struct OptionCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(tag)
-                .font(Theme.pixel(11))
+                .readout(.tag)
                 .foregroundStyle(Theme.t2)
             Text(title)
                 .font(Theme.ui(14, .semibold))
@@ -119,9 +119,36 @@ private struct OptionCard: View {
             }
         }
         .padding(16)
-        .frame(width: 236, height: 128, alignment: .topLeading)
+        .frame(width: Theme.s(236), height: Theme.s(128), alignment: .topLeading)
         .background(shape.fill(Theme.ink(hovered ? 0.10 : 0.06)))
         .overlay(shape.strokeBorder(hovered ? Theme.edgeHover : Theme.edgeSolid, lineWidth: 1))
         .contentShape(shape)
+    }
+}
+
+/// Empty state: the islander (88 pt) sitting on an island mound drawn in the same design space.
+/// The stage is solid black, so the mound is ink 0.10 over black (opaque, so it hides the body's bottom)
+/// with the usual light-top, dark-bottom edge
+private struct SleepingIslander: View {
+    let session: Session
+    private static let size: CGFloat = 88
+
+    var body: some View {
+        let mound = IslandMound()
+        Islander(session: session, size: Self.size)
+            .overlay {
+                ZStack {
+                    mound.fill(Theme.solid)
+                    mound.fill(Theme.ink(0.10))
+                    // Light top, dark bottom over the mound itself (y 90...115 of the design square), not the whole frame
+                    mound.stroke(
+                        LinearGradient(colors: [Theme.ink(0.20), Theme.ink(0.04)],
+                                       startPoint: UnitPoint(x: 0.5, y: 0.90), endPoint: UnitPoint(x: 0.5, y: 1.15)),
+                        lineWidth: 1)
+                }
+                .frame(width: Self.size, height: Self.size)
+            }
+            // The mound reaches y 115 of the 100-unit square: leave room for it below
+            .padding(.bottom, Self.size * 0.15)
     }
 }

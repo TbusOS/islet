@@ -121,25 +121,30 @@ struct LanguageSection: View {
 
     var body: some View {
         Section {
-            Picker(L("Language"), selection: choice) {
-                Text(L("Follow System")).tag(UILanguage.system)
-                // Language names are written in their own language
-                Text(verbatim: "English").tag(UILanguage.english)
-                Text(verbatim: "简体中文").tag(UILanguage.simplifiedChinese)  // l10n-ignore: a language name written in that language
+            SettingsRow(title: L("Language"), note: L("Follow System shows Chinese when macOS is set to Chinese, English otherwise.")) {
+                Picker("", selection: choice) {
+                    Text(L("Follow System")).tag(UILanguage.system)
+                    // Language names are written in their own language
+                    Text(verbatim: "English").tag(UILanguage.english)
+                    Text(verbatim: "简体中文").tag(UILanguage.simplifiedChinese)  // l10n-ignore: a language name written in that language
+                }
+                .labelsHidden()
+                .fixedSize()
+                .background(DevMarker(id: "language-picker"))
             }
-            .background(DevMarker(id: "language-picker"))
-            Text(L("Follow System shows Chinese when macOS is set to Chinese, English otherwise."))
-                .font(.caption).foregroundStyle(.secondary)
             if LanguagePrefs.needsRelaunch {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L("The standard menu items (About, Hide, Quit, Edit, Window) and system panels switch after islet reopens."))
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(SettingsType.note).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Button(L("Reopen islet")) { LanguagePrefs.relaunch() }
                         .background(DevMarker(id: "language-relaunch"))
                 }
+                .padding(.vertical, 2)
             }
+        } header: {
+            Text(L("Language"))
         }
     }
 }

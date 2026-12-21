@@ -98,9 +98,9 @@ struct StepStrip: View {
             ForEach(steps, id: \.self) { s in
                 HStack(spacing: 3) {
                     Image(systemName: s < failedAt ? "checkmark" : (s == failedAt ? "xmark" : "circle"))
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: Theme.s(8), weight: .bold))
                     Text(s == failedAt && atJump ? L("%@·JUMP", s.tag) : s.tag)
-                        .font(Theme.pixel(10))
+                        .readout(.label)
                 }
                 .foregroundStyle(s < failedAt ? Theme.t3 : (s == failedAt ? Theme.t1 : Theme.t4))
             }
@@ -118,7 +118,7 @@ struct InstallCommandRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(HostScripts.installCommand)
-                .font(Theme.code(11.5))
+                .font(Theme.mono(11.5))
                 .foregroundStyle(Theme.t1)
                 .textSelection(.enabled)
                 .padding(.horizontal, 10)
@@ -206,9 +206,9 @@ struct ScreenCaptureGuideView: View {
         .font(Theme.ui(12.5))
         .fixedSize(horizontal: false, vertical: true)
         .padding(24)
-        .frame(width: 520, alignment: .leading)
+        .frame(width: Theme.s(520), alignment: .leading)
         .background(Theme.solid)
-        .environment(\.colorScheme, .dark)
+        .modifier(IsletDarkScheme())
     }
 
     static func openSettings() {
@@ -230,7 +230,7 @@ struct DemoBanner: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Text("DEMO")
-                    .font(Theme.pixel(11))
+                    .readout(.tag)
                     .foregroundStyle(Theme.amber)
                 Text(L("Demo"))
                     .font(Theme.ui(12.5, .semibold))

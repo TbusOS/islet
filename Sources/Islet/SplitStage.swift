@@ -285,7 +285,7 @@ struct StageView: View {
                     && shift(s.id, viewHeight: term.height, blocked: s.permission != nil || s.question != nil) > 0
                 if barTop {
                     // 顶部 12 pt 渐隐：画面上移后最上面被裁掉的那一行不会切得太硬
-                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [Theme.termSurface, Theme.termSurface.opacity(0)], startPoint: .top, endPoint: .bottom)
                         .frame(width: term.width - 2, height: 12)
                         .position(x: term.midX, y: term.minY + 6)
                         .allowsHitTesting(false)
@@ -347,9 +347,9 @@ struct EmptyPane: View {
                 if !single {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: Theme.s(8), weight: .bold))
                             .foregroundStyle(Theme.t3)
-                            .frame(width: 12, height: 12)
+                            .frame(width: Theme.s(12), height: Theme.s(12))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -361,7 +361,7 @@ struct EmptyPane: View {
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 if let feedback {
-                    Text(feedback).font(Theme.pixel(11)).foregroundStyle(Theme.t2)
+                    Text(feedback).readout(.label).foregroundStyle(Theme.t2)
                 }
             }
             .padding(.horizontal, 16)
@@ -400,14 +400,14 @@ struct PanePicker: View {
                     model.pick(s.id, into: pane)
                 } label: {
                     HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1, style: .continuous).fill(s.mascotColor).frame(width: 5, height: 5)
+                        Circle().fill(s.mascotColor).frame(width: Theme.lampSize, height: Theme.lampSize)
                         Text(s.name).font(Theme.code(12, 600)).foregroundStyle(Theme.t1).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(s.status.label).font(Theme.pixel(11))
+                        Text(s.status.label).readout(.label)
                             .foregroundStyle(s.status == .needsYou ? Theme.amber : Theme.t3)
                     }
                     .padding(.horizontal, 10)
-                    .frame(height: 28)
+                    .frame(height: Theme.s(28))
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(keyboard && i == model.pickIndex ? Theme.ink(0.10) : Color.clear))
                     .contentShape(Rectangle())
@@ -416,19 +416,19 @@ struct PanePicker: View {
             }
             if choices.isEmpty {
                 Text(L("All sessions are already in the split area")).font(Theme.ui(12)).foregroundStyle(Theme.t3)
-                    .frame(height: 28)
+                    .frame(height: Theme.s(28))
             }
             if model.mode == .real {
                 if model.goneSessions[pane] != nil {
                     Button { model.continueGone(pane: pane) } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "arrow.uturn.right").font(.system(size: 10, weight: .medium))
+                            Image(systemName: "arrow.uturn.right").font(.system(size: Theme.s(10), weight: .medium))
                             Text(L("Resume an Earlier Conversation")).font(Theme.ui(12))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(Theme.t1)
                         .padding(.horizontal, 10)
-                        .frame(height: 28)
+                        .frame(height: Theme.s(28))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -436,14 +436,14 @@ struct PanePicker: View {
                 }
                 Button { model.beginNewSession(in: pane) } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "plus").font(.system(size: 10, weight: .medium))
+                        Image(systemName: "plus").font(.system(size: Theme.s(10), weight: .medium))
                         Text(L("New Session")).font(Theme.ui(12))
                         Spacer(minLength: 0)
-                        Text("⌘N").font(Theme.pixel(11)).foregroundStyle(Theme.t3)
+                        Keycap(keys: "⌘N", color: Theme.t3)
                     }
                     .foregroundStyle(Theme.t2)
                     .padding(.horizontal, 10)
-                    .frame(height: 28)
+                    .frame(height: Theme.s(28))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -475,12 +475,12 @@ struct PaneAlertBar: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         HStack(spacing: 10) {
-            PixelIcon(rows: PixelIcon.hand, color: Theme.amber)
+            Symbol.hand.image(Theme.amber)
             if let p = session.permission {
                 Text(L("Waiting for approval")).font(Theme.ui(13, .semibold)).foregroundStyle(Theme.t1).fixedSize()
                 HStack(spacing: 7) {
-                    Text(p.tool).font(Theme.code(12, 600)).foregroundStyle(Theme.t1)
-                    Text(p.command).font(Theme.code(12)).foregroundStyle(Theme.t2)
+                    Text(p.tool).font(Theme.mono(12, 600)).foregroundStyle(Theme.t1)
+                    Text(p.command).font(Theme.mono(12)).foregroundStyle(Theme.t2)
                 }
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -513,9 +513,9 @@ struct PaneAlertBar: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
-        .frame(height: 40)
+        .frame(height: Theme.s(40))
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay {
             LinearGradient(stops: [.init(color: Theme.amber.opacity(0.10), location: 0),
                                    .init(color: Theme.amber.opacity(0), location: 14 / 40)],
@@ -534,11 +534,11 @@ struct DragReadout: View {
 
     var body: some View {
         Text(label.text)
-            .font(Theme.pixel(11))
+            .readout(.label)
             .foregroundStyle(label.atMin ? Theme.t1 : Theme.t2)
             .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(Capsule().fill(Color.black.opacity(0.9)))
+            .frame(height: Theme.s(24))
+            .background(Capsule().fill(Theme.veil(0.9)))
             .overlay(Capsule().strokeBorder(Theme.ink(0.18), lineWidth: 1))
             .fixedSize()
     }

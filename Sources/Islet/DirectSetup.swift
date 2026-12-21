@@ -236,7 +236,7 @@ struct DirectFormFields: View {
     private func section<C: View>(_ n: Int, _ title: String, @ViewBuilder content: () -> C) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(n)")
-                .font(Theme.pixel(11))
+                .readout(.label)
                 .foregroundStyle(Theme.t2)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(Theme.ink(0.08)))
@@ -305,7 +305,7 @@ struct CodeBoxes: View {
     private func box(_ ch: String, active: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return Text(ch)
-            .font(Theme.code(19, 500))
+            .font(Theme.mono(19, 500))
             .foregroundStyle(Theme.t1)
             .frame(width: 32, height: 40)
             .background(shape.fill(Theme.ink(ch.isEmpty ? 0.04 : 0.08)))
@@ -322,7 +322,7 @@ struct CommandBox: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(command)
-                .font(Theme.code(11.5))
+                .font(Theme.mono(11.5))
                 .foregroundStyle(Theme.t1)
                 .textSelection(.enabled)
                 .lineLimit(1)

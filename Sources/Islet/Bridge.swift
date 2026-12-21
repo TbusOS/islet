@@ -21,7 +21,10 @@ struct BridgeOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if split, let c = anchors["card"], let l = anchors["list"] {
+            if Theme.native {
+                // Native style: selection is the accent outline on the card; no bridge across the channel
+                EmptyView()
+            } else if split, let c = anchors["card"], let l = anchors["list"] {
                 let card = proxy[c]
                 let list = proxy[l]
                 let visibleBottom = list.maxY - Theme.dockHeight - Theme.gap / 2
@@ -60,7 +63,9 @@ struct BridgeOverlay: View {
 }
 
 /// continuous 圆角的曲线大约从 1.53 × 半径处开始，桥要从那里接上
-private let cornerExtent: CGFloat = Theme.islandRadius * 1.55
+/// The bridge exists only in the islet style, so it uses islet's radius (18) directly
+private let isletRadius: CGFloat = 18
+private let cornerExtent: CGFloat = isletRadius * 1.55
 private let filletRadius: CGFloat = Theme.filletRadius
 
 typealias BridgeAnimatableData = AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
@@ -98,7 +103,7 @@ struct BridgeShape: Shape {
         // 减掉卡片内部（保留 1pt 描边带），内容就不会被盖住
         let inner = Path(
             roundedRect: card.insetBy(dx: 1, dy: 1),
-            cornerRadius: Theme.islandRadius - 1,
+            cornerRadius: isletRadius - 1,
             style: .continuous)
         return p.subtracting(inner)
     }
@@ -178,7 +183,7 @@ struct StubBridgeShape: Shape {
         p.addQuadCurve(to: CGPoint(x: x1 - r, y: bottom), control: CGPoint(x: x1, y: bottom))
         p.addLine(to: CGPoint(x: x0, y: bottom))
         p.closeSubpath()
-        let inner = Path(roundedRect: card.insetBy(dx: 1, dy: 1), cornerRadius: Theme.islandRadius - 1, style: .continuous)
+        let inner = Path(roundedRect: card.insetBy(dx: 1, dy: 1), cornerRadius: isletRadius - 1, style: .continuous)
         return p.subtracting(inner)
     }
 }

@@ -434,10 +434,7 @@
 "Not connected" = "Not connected";
 " · file transfer and clipboard both work" = " · file transfer and clipboard both work";
 "Sync clipboard between both Macs automatically" = "Sync clipboard between both Macs automatically";
-"Off by default. When on, what you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop." = "Off by default. When on, what you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop.";
 "Or Do It by Hand Any Time" = "Or Do It by Hand Any Time";
-"⌥⌘C  Copy the selected session's last reply" = "⌥⌘C  Copy the selected session's last reply";
-"Type a host path in ⌘K  Fetch a file" = "Type a host path in ⌘K  Fetch a file";
 "Needs you (approvals, questions)" = "Needs you (approvals, questions)";
 "Turn finished" = "Turn finished";
 "Stopped or failed" = "Stopped or failed";
@@ -466,10 +463,6 @@
 "found by islet-hostd" = "found by islet-hostd";
 " · missing %@: run hc update on that Mac" = " · missing %@: run hc update on that Mac";
 ", " = ", ";
-"⌘⇧C  Push this Mac's clipboard to the host" = "⌘⇧C  Push this Mac's clipboard to the host";
-"⌘⇧C  Push this Mac's clipboard to the host (not available on this host now)" = "⌘⇧C  Push this Mac's clipboard to the host (not available on this host now)";
-"⌘⇧V  Pull the clipboard from the host" = "⌘⇧V  Pull the clipboard from the host";
-"⌘⇧V  Pull the clipboard from the host (not available on this host now)" = "⌘⇧V  Pull the clipboard from the host (not available on this host now)";
 
 /* Models.swift */
 "Bash wants to run a command" = "Bash wants to run a command";
@@ -577,3 +570,27 @@
 "Follow System shows Chinese when macOS is set to Chinese, English otherwise." = "Follow System shows Chinese when macOS is set to Chinese, English otherwise.";
 "The standard menu items (About, Hide, Quit, Edit, Window) and system panels switch after islet reopens." = "The standard menu items (About, Hide, Quit, Edit, Window) and system panels switch after islet reopens.";
 "Reopen islet" = "Reopen islet";
+
+/* Appearance settings (Settings.swift, Appearance.swift; DESIGN.md §26) */
+"What you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here." = "What you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here.";
+"Off by default. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop." = "Off by default. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop.";
+"Push this Mac's clipboard to the host" = "Push this Mac's clipboard to the host";
+"Pull the clipboard from the host" = "Pull the clipboard from the host";
+"Copy the selected session's last reply" = "Copy the selected session's last reply";
+"Fetch a file" = "Fetch a file";
+"Type a host path in ⌘K" = "Type a host path in ⌘K";
+"Not available on this host now" = "Not available on this host now";
+"Style" = "Style";
+"Interface style" = "Interface style";
+"Looks like a built-in Mac app: system colours and materials, SF fonts, follows light and dark." = "Looks like a built-in Mac app: system colours and materials, SF fonts, follows light and dark.";
+"islet's own look: dark glass window, black islands, ivory text." = "islet's own look: dark glass window, black islands, ivory text.";
+"macOS Native" = "macOS Native";
+"Light" = "Light";
+"Dark" = "Dark";
+"Text" = "Text";
+"Interface text size" = "Interface text size";
+"Session list, terminal title bar, input box and Settings." = "Session list, terminal title bar, input box and Settings.";
+"Small" = "Small";
+"Standard" = "Standard";
+"Large" = "Large";
+"Extra Large" = "Extra Large";

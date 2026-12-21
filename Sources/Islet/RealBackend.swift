@@ -286,7 +286,7 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         if let v = termView { return v }
         let v = IsletTerminalView(frame: .zero)
         v.address = address
-        v.controller = GhosttyLook.controller
+        v.controller = GhosttyLook.shared()
         v.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
         v.onKey = { [weak self] in self?.markKey() }
         // 第 4 步：OSC 52、⌘ 点路径、读选区都经它自己（RealTerminal.swift）。要在 surface 建出来之前设好

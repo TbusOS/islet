@@ -27,6 +27,13 @@ import SwiftUI
 //   settings-method 名字          设置主机页「方式」选另一种（打开那种方式的修改表单）
 //   mode-dump                    日志里写每个会话输入框右边的模式标签（不显示的写「不显示」）
 //   以及 click-marker、key、snapshot、window、type、quit（没有后端时也能用）
+//   Added for the smooth UI (DESIGN.md §25):
+//   quota-demo normal|ahead|critical|out|stale|default   demo usage rows in one of the dock's states
+//   select ID                    go to a session (demo mode has no backend for `go`)
+//   demo-set ID read|edit|bash|think|needs|done|stopped   put a demo session in that state
+//   islander-sheet PATH          render every pose × colour × sprout offscreen to a PNG (2x)
+//   menubar-snapshot PATH        render the menu bar glyph (idle, and 3 waiting) on light and dark bars, 1x and 2x
+//   blink-dump                   log how many blinks the shared clock has done
 // l10n-ignore-begin: dev script; messages go to the log only
 extension DevScript {
     /// 脚本已经由谁开始跑了（防止空状态和连上主机后各跑一遍）
@@ -203,6 +210,29 @@ extension DevScript {
             SettingsNav.shared.open(SettingsNav.Tab(rawValue: arg) ?? SettingsNav.shared.tab)
         case "settings-close":
             NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("设置") || $0.title.contains("Settings") }?.close()
+        case "style":
+            // Same path as the Style picker in Settings › Appearance: islet | native (DESIGN.md §26)
+            guard let st = UIStyle(rawValue: arg) else { AppLog.write("开发脚本：没有风格 \(arg)"); return true }
+            MainActor.assumeIsolated { ThemeStore.shared.set(style: st) }
+        case "appearance":
+            // Native style light/dark: system | light | dark
+            guard let a = StyleAppearance(rawValue: arg) else { AppLog.write("开发脚本：没有明暗 \(arg)"); return true }
+            MainActor.assumeIsolated { ThemeStore.shared.set(appearance: a) }
+        case "text-size":
+            // small | standard | large | extraLarge
+            guard let t = TextSize(rawValue: arg) else { AppLog.write("开发脚本：没有字号 \(arg)"); return true }
+            MainActor.assumeIsolated { ThemeStore.shared.set(textSize: t) }
+        case "fake-hosts":
+            // Host list with sample entries for Settings screenshots: in memory only, never connected
+            guard KeyStore.ephemeral else { AppLog.write("开发脚本：fake-hosts 只在 --dev-ephemeral 下可用"); return true }
+            let n = Int(arg) ?? 2
+            let a = HostConfig(id: "dev-a", name: "Studio Mac", ssh: SSHTarget(host: "studio.local", user: "dev"),
+                               hcPath: "/usr/local/bin/hc", fingerprint: "SHA256:3q2+7w8X1pYb0dPzK4m6Vt9uRn5sLc2eFg1hJk0aBcD")
+            let b = HostConfig(id: "dev-b", name: "Build Mac", kind: .tailscale, ssh: SSHTarget(host: "build-mac", user: "dev"),
+                               hcPath: "", direct: DirectTarget(host: "build-mac.example.ts.net"), deviceID: "d-7f3a91")
+            model.hosts = Array([a, b].prefix(max(0, n)))
+            SettingsNav.shared.selected = model.hosts.first?.id
+            AppLog.write("开发脚本：主机表换成 \(model.hosts.map(\.name))")
         case "lang":
             // Same path as the language picker in Settings: system | en | zh-Hans
             guard let c = UILanguage(rawValue: arg) else { AppLog.write("开发脚本：没有语言 \(arg)"); return true }
@@ -269,6 +299,19 @@ extension DevScript {
             }
         case "reconnect":
             model.backend?.retryNow()
+        case "quota-demo":
+            model.demoQuota = SmoothDev.quota(arg)
+            AppLog.write("开发脚本：演示额度 \(arg) → \(model.quotaWindows.map { "\($0.label) \(Int($0.used * 100))% elapsed \(Int($0.elapsed * 100))% stale \($0.stale)" })")
+        case "select":
+            model.go(to: arg)
+        case "demo-set":
+            SmoothDev.setDemo(arg, model: model)
+        case "islander-sheet":
+            SmoothDev.islanderSheet(to: arg)
+        case "menubar-snapshot":
+            SmoothDev.menuBarSnapshot(to: arg)
+        case "blink-dump":
+            AppLog.write("开发脚本：眨眼 \(Ticker.blinkCount) 次，减弱动态效果 \(Motion.reduced)")
         case "pb-dump" where model.backend == nil:
             // 空状态（没有后端）也要能看「复制安装命令」复制了什么；只读测试剪贴板
             guard LocalClip.testName != nil else { AppLog.write("开发脚本：没有 --dev-pasteboard，不读系统剪贴板"); return true }

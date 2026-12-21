@@ -1,0 +1,154 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.06667,0.27059,0.35294,1.00000",
+          "srgb:0.23922,0.72157,0.65882,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.02745,0.10980,0.14902,1.00000",
+          "srgb:0.10196,0.43137,0.42353,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "light",
+      "layers": [
+        {
+          "image-name": "glow.svg",
+          "name": "glow",
+          "glass": true,
+          "hidden": false,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "halo.svg",
+          "name": "halo",
+          "glass": false,
+          "hidden": false,
+          "opacity": 0.28
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "water",
+      "layers": [
+        {
+          "image-name": "water.svg",
+          "name": "water",
+          "glass": true,
+          "hidden": false,
+          "opacity": 0.22
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "island",
+      "layers": [
+        {
+          "image-name": "island.svg",
+          "name": "island",
+          "glass": true,
+          "hidden": false,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,0.40000"
+              }
+            }
+          ]
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "islander",
+      "layers": [
+        {
+          "image-name": "highlights.svg",
+          "name": "highlights",
+          "glass": false,
+          "hidden": false
+        },
+        {
+          "image-name": "eyes.svg",
+          "name": "eyes",
+          "glass": false,
+          "hidden": false
+        },
+        {
+          "image-name": "mouth.svg",
+          "name": "mouth",
+          "glass": false,
+          "hidden": false
+        },
+        {
+          "image-name": "sprout.svg",
+          "name": "sprout",
+          "glass": true,
+          "hidden": false
+        },
+        {
+          "image-name": "body.svg",
+          "name": "body",
+          "glass": true,
+          "hidden": false
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

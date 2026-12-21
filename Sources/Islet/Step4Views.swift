@@ -4,7 +4,8 @@ import SwiftUI
 
 // MARK: - 第 4 步的界面：附件条、取回的文件、设置（DESIGN.md 8.3、8.6、14.2、第 20 节）
 
-/// 输入框上面的附件条：每个附件一块 48×48 的像素板，右边名字和状态；下面一行写总数和要紧的那条原因
+/// Attachment strip above the input: a 48 × 48 thumbnail per attachment (fills as it uploads), name and state on the right;
+/// a line below with the count and the one reason that matters
 struct AttachmentStrip: View {
     @ObservedObject var model: AppModel
     let address: String
@@ -29,7 +30,7 @@ struct AttachmentStrip: View {
         }
         .padding(8)
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.ink(0.14), lineWidth: 1))
         .background(DevMarker(id: "attachments-\(address)"))
     }
@@ -56,16 +57,17 @@ struct AttachmentChip: View {
     var body: some View {
         let a = attachment
         HStack(spacing: 8) {
-            PixelBoard(attachment: a, index: index, onRetry: onRetry)
+            AttachmentThumb(attachment: a, index: index, onRetry: onRetry)
             VStack(alignment: .leading, spacing: 3) {
                 Text(a.name)
-                    .font(Theme.code(12))
+                    .font(Theme.mono(12))
                     .foregroundStyle(Theme.t1)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: 150, alignment: .leading)
+                    .frame(maxWidth: Theme.s(150), alignment: .leading)
+                // The failure line is translated (Chinese in Chinese, so PingFang 12 via .word); the others are uppercase readouts
                 Text(stateLine(a))
-                    .font(Theme.pixel(10))
+                    .readout(Self.failed(a) ? .word : .value)
                     .foregroundStyle(a.problem != nil ? Theme.danger : Theme.t3)
                     .lineLimit(1)
             }
@@ -75,10 +77,10 @@ struct AttachmentChip: View {
             if hover {
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: Theme.s(8), weight: .bold))
                         .foregroundStyle(Theme.t1)
-                        .frame(width: 16, height: 16)
-                        .background(Circle().fill(Color.black.opacity(0.8)))
+                        .frame(width: Theme.s(16), height: Theme.s(16))
+                        .background(Circle().fill(Theme.veil(0.8)))
                 }
                 .buttonStyle(.plain)
                 .help(L("Remove this attachment"))
@@ -86,6 +88,11 @@ struct AttachmentChip: View {
         }
         .onHover { hover = $0 }
         .help(a.remotePath.map { L("Path on host: %@", $0) } ?? a.name)
+    }
+
+    private static func failed(_ a: Attachment) -> Bool {
+        if case .failed = a.state { return true }
+        return false
     }
 
     private func stateLine(_ a: Attachment) -> String {
@@ -101,23 +108,21 @@ struct AttachmentChip: View {
     }
 }
 
-/// 48×48 的像素板：8×8 格，点亮格数 = 进度 × 64（DESIGN.md 8.3）。图片：没传到的格子压暗到 45%，传到的格子是原图；
-/// 其他文件：墨色方块。左上角序号对应提示词里的「图1」「文件1」
-struct PixelBoard: View {
+/// 48 × 48 thumbnail that fills up as the upload goes (DESIGN.md 8.3 drew it as an 8 × 8 pixel board; §25 made it smooth).
+/// Images: the not-yet-sent part is dimmed to 45% and the sent part is the full image, revealed from the bottom up
+/// with a straight edge. Other files: an ink tile that fills from the bottom the same way.
+/// The number in the top left matches 图1 / 文件1 in the prompt
+struct AttachmentThumb: View {
     let attachment: Attachment
     let index: Int
     var onRetry: () -> Void = {}
 
     var body: some View {
         let a = attachment
-        let lit = a.remotePath != nil ? 64 : Int((a.progress * 64).rounded(.down))
+        let done = a.remotePath != nil ? 1.0 : min(max(a.progress, 0), 1)
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Canvas { ctx, size in
-            let cell = size.width / 8
-            var litPath = Path()
-            for i in 0 ..< lit {
-                litPath.addRect(CGRect(x: CGFloat(i % 8) * cell, y: CGFloat(i / 8) * cell, width: cell, height: cell))
-            }
+            let sent = CGRect(x: 0, y: size.height * (1 - done), width: size.width, height: size.height * done)
             if a.isImage, let img = a.thumb, img.size.width > 0, img.size.height > 0 {
                 let s = max(size.width / img.size.width, size.height / img.size.height)
                 let w = img.size.width * s, h = img.size.height * s
@@ -126,13 +131,11 @@ struct PixelBoard: View {
                 dim.opacity = 0.45
                 dim.draw(Image(nsImage: img), in: r)
                 var full = ctx
-                full.clip(to: litPath)
+                full.clip(to: Path(sent))
                 full.draw(Image(nsImage: img), in: r)
             } else {
-                for i in 0 ..< 64 {
-                    let rect = CGRect(x: CGFloat(i % 8) * cell, y: CGFloat(i / 8) * cell, width: cell, height: cell).insetBy(dx: 0.5, dy: 0.5)
-                    ctx.fill(Path(rect), with: .color(i < lit ? Theme.ink(0.55) : Theme.ink(0.10)))
-                }
+                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Theme.ink(0.10)))
+                ctx.fill(Path(sent), with: .color(Theme.ink(0.30)))
             }
         }
         .frame(width: 48, height: 48)
@@ -140,23 +143,23 @@ struct PixelBoard: View {
         .overlay(border(a, shape))
         .overlay(alignment: .topLeading) {
             Text("\(index)")
-                .font(Theme.pixel(9))
+                .font(Theme.code(9, 600))
                 .foregroundStyle(Theme.t1)
                 .padding(.horizontal, 3)
-                .background(Color.black.opacity(0.65))
+                .background(Theme.veil(0.65))
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .padding(2)
         }
         .overlay {
             if case .failed = a.state {
                 Button(action: onRetry) {
-                    Text("↻").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.danger)
+                    Text("↻").font(.system(size: Theme.s(18), weight: .semibold)).foregroundStyle(Theme.danger)
                         .frame(width: 48, height: 48).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L("Retry upload"))
             } else if a.state == .tooBig {
-                Text("!").font(Theme.pixel(16)).foregroundStyle(Theme.danger)
+                Image(systemName: "exclamationmark").font(.system(size: Theme.s(16), weight: .bold)).foregroundStyle(Theme.danger)
             }
         }
     }
@@ -184,7 +187,7 @@ struct FetchedPanel: View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
             Text(L("Fetched from Host"))
-                .font(Theme.pixel(10))
+                .font(Theme.ui(12, .medium))
                 .foregroundStyle(Theme.t3)
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
@@ -193,9 +196,9 @@ struct FetchedPanel: View {
             }
         }
         .padding(.bottom, 4)
-        .frame(width: 340, alignment: .leading)
+        .frame(width: Theme.s(340), alignment: .leading)
         .background(shape.fill(Theme.lift))
-        .background(shape.fill(Color.black))
+        .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.ink(0.14), lineWidth: 1))
         .background(DevMarker(id: "fetched-panel"))
     }
@@ -209,12 +212,12 @@ struct FetchedRow: View {
         let f = file
         HStack(spacing: 8) {
             Image(systemName: icon(f))
-                .font(.system(size: 12))
+                .font(.system(size: Theme.s(12)))
                 .foregroundStyle(color(f))
-                .frame(width: 16)
+                .frame(width: Theme.s(16))
             VStack(alignment: .leading, spacing: 2) {
                 Text(f.name)
-                    .font(Theme.code(12))
+                    .font(Theme.mono(12))
                     .foregroundStyle(Theme.t1)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -231,13 +234,13 @@ struct FetchedRow: View {
                 Button(L("Save to This Mac…")) { model.saveFetched(f.id) }.buttonStyle(SecondaryButtonStyle(minWidth: 64))
             }
             Button { model.dismissFetched(f.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.t3).frame(width: 18, height: 18)
+                Image(systemName: "xmark").font(.system(size: Theme.s(9), weight: .bold)).foregroundStyle(Theme.t3).frame(width: Theme.s(18), height: Theme.s(18))
             }
             .buttonStyle(.plain)
             .help(L("Remove from list (the local temp file stays until the app quits)"))
         }
         .padding(.horizontal, 10)
-        .frame(height: 40)
+        .frame(height: Theme.s(40))
         .contentShape(Rectangle())
         // 拖到访达：交出本机临时文件的地址，访达会复制一份
         .onDrag {

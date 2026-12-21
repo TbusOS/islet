@@ -35,6 +35,22 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var nav = SettingsNav.shared
 
+    /// Width stays 720 (grows with the larger text sizes); height follows the tab so no pane scrolls by default
+    /// in either language (checked with screenshots, DESIGN.md §26)
+    private var size: CGSize {
+        let k = ThemeStore.shared.scale
+        let h: CGFloat
+        switch nav.tab {
+        case .hosts: h = 560
+        case .clipboard: h = 450
+        case .notifications: h = 640
+        case .appearance: h = 540
+        }
+        // The host form opens as a sheet on this window: make room for it
+        let sheet: CGFloat = nav.sheet == nil ? 0 : 680
+        return CGSize(width: 720 * max(1, k), height: max(h, sheet) * k)
+    }
+
     var body: some View {
         TabView(selection: $nav.tab) {
             HostsPane(model: model, nav: nav)
@@ -50,7 +66,9 @@ struct SettingsView: View {
                 .tabItem { Label { Text(L("Appearance")) } icon: { Image(nsImage: localizedSymbol("textformat.size")) } }
                 .tag(SettingsNav.Tab.appearance)
         }
-        .frame(width: 720, height: 500)
+        // Row text 13 pt (scaled with the interface text size); rows set their own fonts for descriptions
+        .font(SettingsType.title)
+        .frame(width: size.width, height: size.height)
         .sheet(item: $nav.sheet) { s in
             HostSetupView(setup: s)
                 .onAppear { if s.model == nil { s.model = model } }
@@ -78,12 +96,13 @@ struct HostsPane: View {
                             Circle()
                                 .fill(lampColor(h))
                                 .frame(width: 7, height: 7)
-                            Text(h.name).lineLimit(1)
+                            Text(h.name).font(SettingsType.title).lineLimit(1)
                             Spacer()
                             Text(h.kind == .ssh ? "SSH" : "DIRECT")
-                                .font(.caption.monospaced())
+                                .font(.system(size: 10 * SettingsType.k, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 4)
                         .tag(h.id)
                     }
                 }
@@ -100,7 +119,7 @@ struct HostsPane: View {
                 .buttonStyle(.borderless)
                 .padding(6)
             }
-            .frame(width: 200)
+            .frame(width: 200 * max(1, SettingsType.k))
             Divider()
             Group {
                 if let h = current {
@@ -166,7 +185,7 @@ struct HostsPane: View {
                     LabeledContent(L("Address"), value: L("%@  port %@", h.directTarget.host, h.directTarget.port))
                     LabeledContent(L("Token"), value: L("Long-lived token, in Keychain"))
                     LabeledContent(L("Device ID")) {
-                        Text(h.deviceID ?? "?").font(.caption.monospaced()).textSelection(.enabled)
+                        Text(h.deviceID ?? "?").font(.system(size: 11 * SettingsType.k, design: .monospaced)).textSelection(.enabled)
                     }
                     if active, let v = model.hostCaps.hostdVersion {
                         LabeledContent("islet-hostd", value: v)
@@ -177,7 +196,7 @@ struct HostsPane: View {
                     LabeledContent(L("Private key"), value: h.keySource == .islet ? L("islet's own key, in Keychain") : L("The private key file you chose, in Keychain"))
                     LabeledContent(L("Jump host"), value: h.jump.map { "\($0.ssh.user)@\($0.ssh.host)\($0.ssh.port == 22 ? "" : ":\($0.ssh.port)")" } ?? L("None"))
                     LabeledContent(L("Fingerprint")) {
-                        Text(h.fingerprint ?? L("Not connected yet")).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(h.fingerprint ?? L("Not connected yet")).font(.system(size: 11 * SettingsType.k, design: .monospaced)).textSelection(.enabled)
                     }
                 }
             } header: {
@@ -185,7 +204,7 @@ struct HostsPane: View {
                     Text(h.name)
                     Spacer()
                     Text(statusLine(h, active: active))
-                        .font(.caption.monospaced())
+                        .font(.system(size: 11 * SettingsType.k, design: .monospaced))
                         .foregroundStyle(active && model.hostProblem != nil ? .red : .secondary)
                 }
             }
@@ -203,9 +222,9 @@ struct HostsPane: View {
                 }
                 if active, let p = model.hostProblem {
                     LabeledContent(L("Problem")) {
-                        VStack(alignment: .trailing, spacing: 2) {
+                        VStack(alignment: .trailing, spacing: SettingsType.lineGap) {
                             Text(p.title).foregroundStyle(.red)
-                            Text(p.fix).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                            Text(p.fix).font(SettingsType.note).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                         }
                     }
                 }
@@ -257,37 +276,48 @@ struct ClipboardPane: View {
         let block = model.mode == .real ? model.hostCaps.clipboardBlock : nil
         Form {
             Section {
-                Toggle(isOn: Binding(get: { model.clipAutoSync }, set: { model.setClipAutoSync($0) })) {
-                    // Form 里禁用的开关文字不会自己变淡，用不了时手动淡掉，免得看起来还能开
-                    Text(L("Sync clipboard between both Macs automatically")).foregroundStyle(block == nil ? .primary : .tertiary)
+                SettingsRow(title: L("Sync clipboard between both Macs automatically"),
+                            note: L("What you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here.")) {
+                    Toggle("", isOn: Binding(get: { model.clipAutoSync }, set: { model.setClipAutoSync($0) }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(block != nil)
+                        .background(DevMarker(id: "settings-clip-auto"))
                 }
-                    .toggleStyle(.switch)
-                    .disabled(block != nil)
-                    .background(DevMarker(id: "settings-clip-auto"))
+                // Form 里禁用的开关文字不会自己变淡，用不了时手动淡掉，免得看起来还能开
+                .opacity(block == nil ? 1 : 0.5)
                 if let block {
                     Label(block, systemImage: "exclamationmark.triangle")
+                        .font(SettingsType.note)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 2)
                 }
-                Text(L("Off by default. When on, what you copy on this Mac is pushed to the host, and what you copy on the host is pulled back here. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop.", TransferLimits.size(TransferLimits.maxBytes)))
-                    .font(.callout)
+            } footer: {
+                Text(L("Off by default. Content a password manager marks as concealed or transient isn't synced (the nspasteboard.org markers and 1Password's). Each item can be up to %@. Push and pull need the host to be a Mac with someone signed in to the desktop.", TransferLimits.size(TransferLimits.maxBytes)))
+                    .font(SettingsType.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section(L("Or Do It by Hand Any Time")) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(block == nil ? L("⌘⇧C  Push this Mac's clipboard to the host") : L("⌘⇧C  Push this Mac's clipboard to the host (not available on this host now)"))
-                        .opacity(block == nil ? 1 : 0.5)
-                    Text(block == nil ? L("⌘⇧V  Pull the clipboard from the host") : L("⌘⇧V  Pull the clipboard from the host (not available on this host now)"))
-                        .opacity(block == nil ? 1 : 0.5)
-                    Text(L("⌥⌘C  Copy the selected session's last reply"))
-                    Text(L("Type a host path in ⌘K  Fetch a file"))
-                }
-                .font(.callout.monospaced())
-                .foregroundStyle(.secondary)
+                shortcut(L("Push this Mac's clipboard to the host"), "⌘⇧C", available: block == nil)
+                shortcut(L("Pull the clipboard from the host"), "⌘⇧V", available: block == nil)
+                shortcut(L("Copy the selected session's last reply"), "⌥⌘C", available: true)
+                shortcut(L("Fetch a file"), L("Type a host path in ⌘K"), available: true)
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// One shortcut row: what it does on the left, the keys on the right
+    private func shortcut(_ what: String, _ keys: String, available: Bool) -> some View {
+        SettingsRow(title: what, note: available ? nil : L("Not available on this host now")) {
+            // Plain system font like System Settings' keyboard shortcuts; the last row is a sentence
+            Text(keys)
+                .font(SettingsType.title)
+                .foregroundStyle(.secondary)
+        }
+        .opacity(available ? 1 : 0.6)
     }
 }
 
@@ -350,48 +380,63 @@ struct NotifyPane: View {
     /// 只为了刷新界面；值存在 NotifyPrefs（UserDefaults）
     @State private var tick = 0
 
+    /// Width of the Banner and Sound columns: header labels and switches are centred in the same width, so they line up
+    private var column: CGFloat { 64 * SettingsType.k }
+
     var body: some View {
         let _ = tick
         Form {
             Section {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
-                    GridRow {
-                        Text(L("Event")).foregroundStyle(.secondary)
-                        Text(L("Banner")).foregroundStyle(.secondary)
-                        Text(L("Sound")).foregroundStyle(.secondary)
+                // Column headers as the first row: same geometry as the rows below (text, 16 gap, two columns)
+                HStack(spacing: 16) {
+                    Text(L("Event")).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 0) {
+                        Text(L("Banner")).frame(width: column)
+                        Text(L("Sound")).frame(width: column)
                     }
-                    .font(.caption)
-                    ForEach(NotifyPrefs.Event.allCases) { e in
-                        GridRow {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(e.title)
-                                Text(e.note).font(.caption).foregroundStyle(.secondary)
-                            }
+                }
+                .font(SettingsType.caption)
+                .foregroundStyle(.secondary)
+                ForEach(NotifyPrefs.Event.allCases) { e in
+                    SettingsRow(title: e.title, note: e.note) {
+                        HStack(spacing: 0) {
                             Toggle("", isOn: Binding(get: { NotifyPrefs.banner(e) }, set: { NotifyPrefs.setBanner(e, $0); tick += 1 }))
                                 .labelsHidden()
+                                .toggleStyle(.switch)
+                                .frame(width: column)
                             Toggle("", isOn: Binding(get: { NotifyPrefs.sound(e) }, set: { NotifyPrefs.setSound(e, $0); tick += 1 }))
                                 .labelsHidden()
+                                .toggleStyle(.switch)
+                                .frame(width: column)
                         }
                     }
                 }
             } footer: {
                 Text(L("No notifications for the session you're looking at. If islet is turned off under Notifications in System Settings, nothing shows even if it's on here."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(SettingsType.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Stepper(value: Binding(get: { NotifyPrefs.doneMinSeconds }, set: { NotifyPrefs.doneMinSeconds = $0; tick += 1 }),
-                        in: 0 ... 600, step: 10) {
-                    Text(L("Notify only when a turn took over %@ seconds", Int(NotifyPrefs.doneMinSeconds)))
+                SettingsRow(title: L("Notify only when a turn took over %@ seconds", Int(NotifyPrefs.doneMinSeconds))) {
+                    Stepper("", value: Binding(get: { NotifyPrefs.doneMinSeconds }, set: { NotifyPrefs.doneMinSeconds = $0; tick += 1 }),
+                            in: 0 ... 600, step: 10)
+                        .labelsHidden()
                 }
-                Stepper(value: Binding(get: { NotifyPrefs.softDelay }, set: { NotifyPrefs.softDelay = $0; tick += 1 }),
-                        in: 1 ... 30, step: 1) {
-                    Text(L("When you're looking at another session, sound softly only after it has waited %@ seconds", Int(NotifyPrefs.softDelay)))
+                SettingsRow(title: L("When you're looking at another session, sound softly only after it has waited %@ seconds", Int(NotifyPrefs.softDelay))) {
+                    Stepper("", value: Binding(get: { NotifyPrefs.softDelay }, set: { NotifyPrefs.softDelay = $0; tick += 1 }),
+                            in: 1 ... 30, step: 1)
+                        .labelsHidden()
                 }
-                Toggle(L("Show the number of sessions that need you on the Dock icon"), isOn: Binding(get: { NotifyPrefs.badge }, set: {
-                    NotifyPrefs.badge = $0
-                    tick += 1
-                    if !$0 { NSApp.dockTile.badgeLabel = nil }
-                }))
+                SettingsRow(title: L("Show the number of sessions that need you on the Dock icon")) {
+                    Toggle("", isOn: Binding(get: { NotifyPrefs.badge }, set: {
+                        NotifyPrefs.badge = $0
+                        tick += 1
+                        if !$0 { NSApp.dockTile.badgeLabel = nil }
+                    }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
             }
         }
         .formStyle(.grouped)
@@ -414,20 +459,74 @@ struct AppearancePane: View {
     @AppStorage(AppearancePrefs.fontKey) private var size = 13.0
     private let atLaunch = TerminalPalette.fontSize
 
+    private var store: ThemeStore { ThemeStore.shared }
+
     var body: some View {
         Form {
-            LanguageSection()
+            // 1. Style
+            Section(L("Style")) {
+                SettingsRow(title: L("Interface style"),
+                            note: store.native
+                                ? L("Looks like a built-in Mac app: system colours and materials, SF fonts, follows light and dark.")
+                                : L("islet's own look: dark glass window, black islands, ivory text.")) {
+                    Picker("", selection: Binding(get: { store.style }, set: { store.set(style: $0) })) {
+                        Text(verbatim: "islet").tag(UIStyle.islet)
+                        Text(L("macOS Native")).tag(UIStyle.native)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .background(DevMarker(id: "style-picker"))
+                }
+                if store.native {
+                    SettingsRow(title: L("Appearance")) {
+                        Picker("", selection: Binding(get: { store.appearance }, set: { store.set(appearance: $0) })) {
+                            Text(L("Follow System")).tag(StyleAppearance.system)
+                            Text(L("Light")).tag(StyleAppearance.light)
+                            Text(L("Dark")).tag(StyleAppearance.dark)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .background(DevMarker(id: "appearance-picker"))
+                    }
+                }
+            }
+            // 2. Text
             Section {
-                Stepper(value: $size, in: AppearancePrefs.range, step: 1) {
-                    Text(L("Terminal font size %@ pt", Int(size)))
+                SettingsRow(title: L("Interface text size"), note: L("Session list, terminal title bar, input box and Settings.")) {
+                    Picker("", selection: Binding(get: { store.textSize }, set: { store.set(textSize: $0) })) {
+                        Text(L("Small")).tag(TextSize.small)
+                        Text(L("Standard")).tag(TextSize.standard)
+                        Text(L("Large")).tag(TextSize.large)
+                        Text(L("Extra Large")).tag(TextSize.extraLarge)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .background(DevMarker(id: "text-size-picker"))
+                }
+                SettingsRow(title: L("Terminal font size %@ pt", Int(size)),
+                            note: L("Each split pane needs at least 60 columns × 12 rows: the larger the font, the fewer panes fit in the same window.")) {
+                    Stepper("", value: $size, in: AppearancePrefs.range, step: 1)
+                        .labelsHidden()
                 }
                 if Int(size) != Int(atLaunch) {
-                    Text(L("Takes effect next time you open islet (currently %@ pt).", Int(atLaunch)))
-                        .font(.caption).foregroundStyle(.orange)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(L("Takes effect next time you open islet (currently %@ pt).", Int(atLaunch)))
+                            .font(SettingsType.note)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(L("Reopen islet")) { LanguagePrefs.relaunch() }
+                    }
+                    .padding(.vertical, 2)
                 }
-                Text(L("Each split pane needs at least 60 columns × 12 rows: the larger the font, the fewer panes fit in the same window."))
-                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text(L("Text"))
             }
+            // 3. Language
+            LanguageSection()
         }
         .formStyle(.grouped)
     }

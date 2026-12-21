@@ -42,18 +42,54 @@ enum GhosttyLook {
             // islet 自己写本机剪贴板（开发时写测试剪贴板，不冲掉正在用的那个）。默认是 allow：libghostty 会直接写 NSPasteboard.general
             b.withCustom("clipboard-write", "ask")
         }
-        let colors = TerminalConfiguration { b in
-            b.withBackground(hex(TerminalPalette.background))
-            b.withForeground(hex(TerminalPalette.foreground))
-            b.withCursorColor(hex(TerminalPalette.cursor))
-            b.withCursorText(hex(TerminalPalette.cursorText))
-            b.withSelectionBackground(hex(TerminalPalette.selection))
-            for (i, c) in TerminalPalette.ansi.enumerated() { b.withPalette(i, color: "#" + hex(c)) }
-        }
-        let c = TerminalController(configuration: base, theme: TerminalTheme(light: colors, dark: colors))
+        let c = TerminalController(configuration: base, theme: theme(native: ThemeStore.shared.native))
         if let issue = c.lastConfigurationIssue { AppLog.write("ghostty 配置问题：\(issue)") }
         return c
     }()
+
+    private static func colors(_ p: TerminalPalette.Colors) -> TerminalConfiguration {
+        TerminalConfiguration { b in
+            b.withBackground(hex(p.background))
+            b.withForeground(hex(p.foreground))
+            b.withCursorColor(hex(p.cursor))
+            b.withCursorText(hex(p.cursorText))
+            b.withSelectionBackground(hex(p.selection))
+            for (i, c) in p.ansi.enumerated() { b.withPalette(i, color: "#" + hex(c)) }
+        }
+    }
+
+    /// islet: the same colours for light and dark (its window is always dark).
+    /// Native: light and dark palettes; each terminal view picks one from its effective appearance
+    /// (AppTerminalView.viewDidChangeEffectiveAppearance → controller.setColorScheme)
+    static func theme(native: Bool) -> TerminalTheme {
+        native
+            ? TerminalTheme(light: colors(TerminalPalette.nativeLight), dark: colors(TerminalPalette.nativeDark))
+            : TerminalTheme(light: colors(TerminalPalette.islet), dark: colors(TerminalPalette.islet))
+    }
+
+    /// Whether the shared controller has been built (building it starts libghostty; don't do that just to restyle)
+    private(set) static var built = false
+    private static var appliedNative: Bool?
+
+    /// Style switched: hand libghostty the new theme. `setTheme` renders a new config and calls
+    /// `ghostty_app_update_config`, which every live surface picks up, so open terminals change colour at once
+    static func applyTheme() {
+        let native = ThemeStore.shared.native
+        guard built, appliedNative != native else { return }
+        appliedNative = native
+        let changed = controller.setTheme(theme(native: native))
+        AppLog.write("终端配色：换成 \(native ? "macOS 原生（浅/深两套）" : "islet")，setTheme \(changed)\(controller.lastConfigurationIssue.map { "，配置问题 \($0)" } ?? "")")
+    }
+
+    /// Call where the controller is first handed to a view
+    static func shared() -> TerminalController {
+        let c = controller
+        if !built {
+            built = true
+            appliedNative = ThemeStore.shared.native
+        }
+        return c
+    }
 }
 
 /// 一个会话的终端视图。只在键盘直通时接收焦点；记下真按键的时刻，好把按键字节标成「人敲的」。
@@ -354,7 +390,7 @@ enum FontSample {
     static func run(path: String) {
         let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
         let v = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 200))
-        v.controller = GhosttyLook.controller
+        v.controller = GhosttyLook.shared()
         v.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
         let w = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         w.title = "font sample \(GhosttyLook.fontVariant)"
@@ -369,6 +405,57 @@ enum FontSample {
             }
             NSApp.terminate(nil)
         }
+    }
+}
+
+/// Dev: `--dev-term-theme <prefix>` opens one libghostty view on an in-memory session, prints the 16 ANSI colours,
+/// and saves three snapshots of the same live surface: islet, native light, native dark (`<prefix>-islet.png` …).
+/// Proves that a style switch recolours an open terminal without reopening it. Restores the saved style and quits
+@MainActor
+enum TermThemeSample {
+    static func run(prefix: String) {
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        let v = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 220))
+        v.controller = GhosttyLook.shared()
+        v.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+        let w = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 220), styleMask: [.titled], backing: .buffered, defer: false)
+        w.title = "terminal theme sample"
+        w.contentView = v
+        w.makeKeyAndOrderFront(nil)
+        var text = "plain text  The quick brown fox 0123456789\r\n"
+        for row in 0 ..< 2 {
+            for i in 0 ..< 8 { text += "\u{1b}[\(row == 0 ? 30 + i : 90 + i)m color\(row * 8 + i) " }
+            text += "\u{1b}[0m\r\n"
+        }
+        text += "\u{1b}[1mbold\u{1b}[0m  \u{1b}[7mreverse\u{1b}[0m  done\r\n"
+        session.receive(Data(text.utf8))
+        let saved = ThemeStore.shared.style
+        let savedLook = ThemeStore.shared.appearance
+        let steps: [(String, UIStyle, NSAppearance.Name)] = [("islet", .islet, .darkAqua), ("native-light", .native, .aqua), ("native-dark", .native, .darkAqua)]
+        func shoot(_ i: Int) {
+            guard i < steps.count else {
+                ThemeStore.shared.set(style: saved)
+                ThemeStore.shared.set(appearance: savedLook)
+                NSApp.terminate(nil)
+                return
+            }
+            let (name, style, look) = steps[i]
+            ThemeStore.shared.set(style: style)
+            GhosttyLook.applyTheme()
+            w.appearance = NSAppearance(named: look)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                let path = "\(prefix)-\(name).png"
+                if let img = v.snapshotImage(), let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: path))
+                    AppLog.write("终端配色样张 \(name) → \(path)")
+                } else {
+                    AppLog.write("终端配色样张 \(name)：截不到")
+                }
+                shoot(i + 1)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { shoot(0) }
     }
 }
 // l10n-ignore-end
@@ -429,7 +516,7 @@ struct RealStage: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text(L("New Session"))
-                            Keycap(keys: "⌘N", color: Color.black.opacity(0.5))
+                            Keycap(keys: "⌘N", color: Theme.onFill(0.5))
                         }
                     }
                     .buttonStyle(PrimaryButtonStyle())
