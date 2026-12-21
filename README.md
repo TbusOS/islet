@@ -7,8 +7,11 @@ another Mac. The sessions keep running on that Mac (the "host"); islet shows
 their live terminal screens, lets you type into them, and tells you when one
 needs you. Close the laptop, open it again, and the sessions are still there.
 
-It is an early version (0.1). There are no prebuilt downloads yet: build it from
-source (see [Build from source](#build-from-source)).
+It is an early version (0.1). A demo build is on the
+[Releases](https://github.com/TbusOS/islet/releases) page: it runs on Apple
+silicon Macs with macOS 26, shows made-up sessions, and connects to nothing. To
+use islet with a real host, build it from source (see
+[Build from source](#build-from-source)).
 
 islet is an independent project. It is not affiliated with, endorsed by, or
 sponsored by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC.
@@ -21,8 +24,23 @@ main area with the session's real terminal screen, rendered by
 [Ghostty](https://ghostty.org)'s terminal engine. Below the terminal is an input
 box. You can split the main area to watch several sessions side by side.
 
-Screenshots will be added later. To look around without a host, start islet and
-choose **Try the Demo First**: it fills the window with made-up sessions.
+![islet style: sessions on the left, a session waiting for approval on the right](screenshots/en-main-islet.png)
+
+islet has two styles. **islet** (above) is a dark glass window. **macOS Native**
+uses the system look and follows Light or Dark mode:
+
+| macOS Native, Light | macOS Native, Dark |
+|---|---|
+| ![macOS Native style in Light mode](screenshots/en-main-native-light.png) | ![macOS Native style in Dark mode](screenshots/en-main-native-dark.png) |
+
+Settings > Appearance chooses the style, Light or Dark, the interface text size
+(Small to Extra Large), the terminal font size and the language:
+
+![Settings, Appearance pane](screenshots/en-settings-appearance.png)
+
+All screenshots show the built-in demo. To look around without a host, start
+islet and choose **Try the Demo First**: it fills the window with made-up
+sessions.
 
 ## Features
 

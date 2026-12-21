@@ -4,7 +4,7 @@
 
 islet 是原生 macOS App，用来操作另一台 Mac 上的 Claude Code 会话。会话一直在那台 Mac 上跑，下文叫它「主机」。islet 显示会话实时的终端画面，你可以直接往里打字。哪个会话在等你，islet 就提醒你。合上笔记本再打开，会话还在。
 
-现在是早期版本（0.1），还没有现成的安装包，要从源码编译（见[从源码编译](#从源码编译)）。
+现在是早期版本（0.1）。[Releases](https://github.com/TbusOS/islet/releases) 页面有演示版下载：要 Apple 芯片的 Mac、macOS 26，里面是编出来的会话，不连接任何电脑。要连真实的主机，从源码编译（见[从源码编译](#从源码编译)）。
 
 islet 是独立项目，与 Anthropic 没有关联。它没有得到 Anthropic 的认可或赞助。Claude 和 Claude Code 是 Anthropic, PBC 的商标。
 
@@ -12,7 +12,19 @@ islet 是独立项目，与 Anthropic 没有关联。它没有得到 Anthropic �
 
 窗口左边是侧栏，每个会话一张卡片，写着名字、工作目录、模型和状态（在干活、等你批准、做完、停了）。右边是会话真实的终端画面，用 [Ghostty](https://ghostty.org) 的终端引擎画出来，下面是输入框。右边可以分屏，同时看几个会话。
 
-截图以后补。没有主机也想先看看：打开 islet，选「先看演示」，窗口里会出现几个编出来的会话。
+![islet 风格：左边是会话，右边是一个等你批准的会话](screenshots/zh-main-islet.png)
+
+islet 有两种风格。上图是 **islet** 风格，深色玻璃窗口。**macOS 原生**风格用系统的外观，跟着浅色、深色变：
+
+| macOS 原生 · 浅色 | macOS 原生 · 深色 |
+|---|---|
+| ![macOS 原生风格，浅色](screenshots/zh-main-native-light.png) | ![macOS 原生风格，深色](screenshots/zh-main-native-dark.png) |
+
+在「设置 → 外观」里选风格、浅色或深色、界面字号（小到特大）、终端字号和语言：
+
+![设置的外观页](screenshots/zh-settings-appearance.png)
+
+截图都是内置的演示。没有主机也想先看看：打开 islet，选「先看演示」，窗口里会出现几个编出来的会话。
 
 ## 功能
 
