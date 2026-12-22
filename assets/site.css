@@ -235,7 +235,7 @@ kbd { display: inline-grid; place-items: center; min-width: 36px; height: 36px; 
   radial-gradient(1.5px 1.5px at 58% 15%, #fff9, transparent), radial-gradient(1.5px 1.5px at 73% 5%, #fff, transparent), radial-gradient(2px 2px at 86% 19%, #fffb, transparent),
   radial-gradient(1.5px 1.5px at 94% 8%, #fff8, transparent), radial-gradient(2px 2px at 19% 14%, #fffc, transparent), radial-gradient(1.5px 1.5px at 34% 33%, #fffa, transparent), radial-gradient(2px 2px at 66% 27%, #fffb, transparent), radial-gradient(1.5px 1.5px at 80% 31%, #fff9, transparent), radial-gradient(2.5px 2.5px at 50% 12%, #fff, transparent), radial-gradient(1.5px 1.5px at 3% 17%, #fffa, transparent), radial-gradient(1.5px 1.5px at 97% 26%, #fffa, transparent), radial-gradient(1.5px 1.5px at 6% 31%, #fff8, transparent), radial-gradient(1.5px 1.5px at 50% 29%, #fff7, transparent),
   linear-gradient(#050f14, #081d25 46%, transparent 66%); }
-.night .stars { opacity: 1; }
+.night .stars { opacity: 1; } .cable > .wrap { position: relative; z-index: 1; }
 .strait { --unit: 1.3; position: relative; height: 560px; margin-top: 30px; }
 .deep { position: absolute; inset: 48% 0 -40px; background: linear-gradient(rgba(94, 160, 153, .52), rgba(20, 78, 90, .42) 34%, rgba(7, 24, 31, 0)); border-top: 1px solid rgba(244, 240, 231, .34); }
 .shore { position: absolute; top: 0; width: min(440px, 45vw); height: 48%; display: flex; flex-direction: column; justify-content: flex-end; }
@@ -248,7 +248,7 @@ kbd { display: inline-grid; place-items: center; min-width: 36px; height: 36px; 
 .seat { width: calc(76px * var(--unit)); height: 1px; margin-bottom: 4px; }
 .tag { position: absolute; bottom: 4px; left: 0; right: 0; z-index: 2; text-align: center; font-size: 16px; line-height: 1.5; color: var(--ink); }
 #lid { position: absolute; left: 50%; top: calc(100% + 40px); z-index: 2; transform: translateX(-50%); min-height: 46px; padding: 0 20px; font-size: 16px; white-space: nowrap; }
-.away { position: absolute; left: 0; right: 0; top: calc(100% + 40px); z-index: 2; text-align: center; font-size: 16px; line-height: 1.5; color: var(--ink); text-wrap: balance; padding: 0 12%; }
+.away { position: absolute; left: 0; right: 0; top: calc(100% + 40px); z-index: 2; text-align: center; font-size: 16px; line-height: 1.5; color: var(--ink); text-wrap: balance; padding: 0 4% 0 27%; }
 .laptop { position: relative; width: 158px; height: 108px; margin-bottom: 4px; perspective: 520px; }
 .lid { position: absolute; left: 12px; right: 12px; bottom: 7px; height: 92px; border-radius: 9px 9px 3px 3px; background: #c9ccc8; padding: 4px; transform-origin: 50% 100%; transition: transform .7s cubic-bezier(.5, 0, .2, 1); }
 .screen { position: relative; display: block; height: 100%; border-radius: 6px 6px 2px 2px; background: linear-gradient(135deg, #14424f, #0a1f29); overflow: hidden; transition: filter .4s; }
@@ -378,7 +378,7 @@ html:not(.js) :is(#islander, #poke, .christen, .school, .window, .keys, .on-sea,
   .laptop { width: 88px; height: 62px; margin-bottom: 4px; } .lid { left: 6px; right: 6px; bottom: 4px; height: 54px; padding: 3px; border-radius: 6px 6px 2px 2px; } .deck { height: 5px; }
   .screen i { width: 17px; height: 9px; left: 3px; border-radius: 2px; } .screen i:nth-of-type(1) { width: 20px; top: 4px; } .screen i:nth-of-type(2) { top: 15px; } .screen i:nth-of-type(3) { top: 26px; } .screen::before { inset: 4px 3px 4px 22px; border-radius: 3px; } .screen b { left: 26px; height: 2px; width: 28px; } .screen b:nth-of-type(1) { top: 10px; } .screen b:nth-of-type(2) { top: 17px; width: 20px; } .screen b:nth-of-type(3) { top: 24px; width: 32px; } .screen b:nth-of-type(4) { top: 31px; width: 16px; }
   .here .things { padding: 0 5% 0 4%; } .there .mini { width: 38px; height: 38px; } .there .box { width: 50px; height: 18px; border-radius: 6px; margin: 0 2px 5px; } .there .things { gap: 1px; } .seat { margin-bottom: 4px; }
-  .log { font-size: 11px; line-height: 18px; height: 72px; padding: 8px 11px; border-radius: 12px; } .tag { font-size: 14px; bottom: 6px; } #lid, .away { top: calc(100% + 26px); } #lid { padding: 0 14px; font-size: 15px; } .away { font-size: 14px; padding: 0; }
+  .log { font-size: 11px; line-height: 18px; height: 72px; padding: 8px 11px; border-radius: 12px; } .tag { font-size: 14px; bottom: 6px; } #lid, .away { top: calc(100% + 26px); } #lid { padding: 0 14px; font-size: 15px; } .away { font-size: 14px; padding: 0 0 0 26%; }
   .finder { --unit: 1.3; margin-top: 150px; }
   .stage { --unit: 1.22; height: 560px; border-radius: 26px; } .stage-isle { left: 73%; width: 190px; height: 40px; bottom: 112px; } .stage-hint { bottom: 22px; font-size: 15px; }
   .things-list { grid-template-columns: 1fr; gap: 40px; margin-top: 54px; }

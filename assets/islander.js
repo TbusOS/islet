@@ -612,7 +612,7 @@ class Puppet {
   /* While it thinks: two half-hearted tries between an open hand and the real thing... */
   attempt(open, sign, share) { return mixHands(open, sign, this.calm ? 0.3 : 0.62 * Math.pow(Math.sin(clamp(share, 0, 1) * 2 * PI), 2)); }
   /* ...and the chin rests on the free fist, which taps it */
-  chin(s) { return [1, 50 + s * 20, 100 - (this.calm ? 0 : Math.max(0, Math.sin(this.clock * 11)) * 2.4), makeHand([], { side: s, turned: s * -14 })]; }
+  chin(s) { return [1, 50 + s * 22, 103 - (this.calm ? 0 : Math.max(0, Math.sin(this.clock * 11)) * 2.4), makeHand([], { side: s, turned: s * -14 })]; }
 
   /* The person's hand: an open one is copied at once, a new sign has to be worked out first */
   watch(h, s, a, dt) {
