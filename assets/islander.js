@@ -173,7 +173,7 @@ function drawFace(c, pose, C) {
     const e = onHead(s * 13, 64, pose), q = e.q;
     if (q <= 0.12) continue;
     let lid = s < 0 ? pose.eyeLeft : pose.eyeRight;
-    const m = pose.mood;
+    const m = pose.think > 0.3 ? 'calm' : pose.mood;   // a puzzled face goes before any mood
     if (m === 'happy') { c.beginPath(); c.moveTo(e.x - 6 * q, e.y + 2.5); c.quadraticCurveTo(e.x, e.y - 8, e.x + 6 * q, e.y + 2.5); line(); continue; }
     if (m === 'sleepy' || (m === 'wink' && s > 0)) { closed(e.x, e.y, q); continue; }
     if (m === 'squeezed') { c.beginPath(); c.moveTo(e.x + s * 5 * q, e.y - 5); c.lineTo(e.x - s * 4 * q, e.y); c.lineTo(e.x + s * 5 * q, e.y + 5); line(); continue; }
@@ -195,6 +195,14 @@ function drawFace(c, pose, C) {
   }
   // Mouth
   const p = onHead(0, 78, pose), sad = pose.mood === 'sad' || pose.mood === 'dizzy';
+  if (pose.think > 0.3) {
+    // A small mouth pulled to one side, a little wavy: "hm"
+    const x = p.x + pose.ponder * 4 * pose.think;
+    c.beginPath(); c.moveTo(x - 4.6 * p.q, p.y + 1.2);
+    c.bezierCurveTo(x - 1.6 * p.q, p.y - 3.4, x + 1.2 * p.q, p.y + 3.6, x + 4.6 * p.q, p.y - 0.6);
+    c.lineWidth = 2.3; c.lineCap = 'round'; c.strokeStyle = alpha(C.ink, 0.85); c.stroke();
+    return;
+  }
   const o = pose.mood === 'surprised' ? Math.max(0.35, pose.mouthOpen) : pose.mouthOpen, s = pose.smile, w = (3.2 + 3 * s + 2.2 * o) * p.q;
   if (o < 0.07) {
     const y = p.y - (sad ? -1.5 : 0.5);
@@ -211,6 +219,23 @@ function drawFace(c, pose, C) {
   };
   jaw(); c.fillStyle = C.ink; c.fill();
   if (o > 0.25) { c.save(); jaw(); c.clip(); c.fillStyle = C.tongue; ell(c, p.x, top + h * 1.02, w * 0.75, h * 0.4); c.restore(); }
+}
+
+/* What head and body turn around when it leans */
+const HINGE = { x: 50, y: 80 };
+
+/* The body, stretched and bent: everything from the cheeks up turns, the bottom stays where it sits */
+function bodyOutline(c, pose) {
+  const wide = 1 / Math.sqrt(Math.max(0.3, pose.stretch));
+  const P = (x, y) => {
+    const p = { x: 50 + (x - 50) * wide, y: GROUND - (GROUND - y) * pose.stretch }, t = clamp((94 - y) / 8, 0, 1);
+    const bent = t * t * (3 - 2 * t), k = bent + (1 - bent) * pose.stiff, r = rotated(p, pose.tilt, HINGE);
+    return [p.x + (r.x - p.x) * k, p.y + (r.y - p.y) * k];
+  };
+  c.beginPath(); c.moveTo(...P(50, 24));
+  c.bezierCurveTo(...P(71, 24), ...P(86, 45), ...P(86, 70)); c.bezierCurveTo(...P(86, 86), ...P(76, 94), ...P(50, 94));
+  c.bezierCurveTo(...P(24, 94), ...P(14, 86), ...P(14, 70)); c.bezierCurveTo(...P(14, 45), ...P(29, 24), ...P(50, 24));
+  c.closePath();
 }
 
 /* Draws one pose. The context's origin is the design space's; y 90 is the edge it sits behind.
@@ -247,19 +272,25 @@ function drawPuppet(c, pose, C, edge = () => 0, shadow = true) {
     c.lineTo(500, y); c.lineTo(500, -600); c.clip();
   }
   for (const s of SIDES) drawArm(c, pose, s, C, true);
-  c.save();
-  c.translate(50, 88); c.rotate(pose.tilt * PI / 180); c.translate(-50, -88);
-  c.translate(50, GROUND); c.scale(1 / Math.sqrt(Math.max(0.3, pose.stretch)), pose.stretch); c.translate(-50, -GROUND);
+  const lean = () => {
+    c.save();
+    c.translate(HINGE.x, HINGE.y); c.rotate(pose.tilt * PI / 180); c.translate(-HINGE.x, -HINGE.y);
+    c.translate(50, GROUND); c.scale(1 / Math.sqrt(Math.max(0.3, pose.stretch)), pose.stretch); c.translate(-50, -GROUND);
+  };
+  lean();
   // Sprout
   c.save();
   c.translate(50 + pose.yaw * 0.10, 25); c.rotate((pose.sprout + pose.yaw * 0.12) * PI / 180);
   c.scale(1 - Math.abs(pose.yaw) / 160, 1 - pose.asleep * 0.12); c.translate(-50, -25);
   c.fillStyle = C.sprout; c.fill(stemPath); c.fill(sproutPath);
   c.restore();
-  if (C.rim) { c.lineWidth = 2; c.strokeStyle = C.rim; c.stroke(bodyPath); }
-  const g = c.createRadialGradient(40, 40, 6, 50, 62, 52);
+  c.restore();
+  bodyOutline(c, pose);
+  if (C.rim) { c.lineWidth = 2; c.strokeStyle = C.rim; c.stroke(); }
+  const lit = rotated({ x: 40, y: 40 }, pose.tilt * 0.5, HINGE), g = c.createRadialGradient(lit.x, lit.y, 6, 50, 62, 52);
   g.addColorStop(0, C.bodyLight); g.addColorStop(0.55, C.body); g.addColorStop(1, C.bodyDeep);
-  c.fillStyle = g; c.fill(bodyPath);
+  c.fillStyle = g; c.fill();
+  lean();
   drawFace(c, pose, C);
   c.restore();
   c.restore();
@@ -273,7 +304,7 @@ function drawArm(c, pose, s, C, behind) {
   const a = s < 0 ? pose.left : pose.right;
   if (a.out <= 0.03) return;
   const st = pose.stretch;
-  const root = rotated({ x: 50 + s * 31 / Math.sqrt(Math.max(0.4, st)), y: GROUND - (GROUND - 72) * st }, pose.tilt, { x: 50, y: 88 });
+  const root = rotated({ x: 50 + s * 31 / Math.sqrt(Math.max(0.4, st)), y: GROUND - (GROUND - 72) * st }, pose.tilt, HINGE);
   const wrist = { x: root.x + (a.x - root.x) * a.out, y: root.y + (a.y - root.y) * a.out };
   const d = len(sub(wrist, root)), slack = Math.max(0, 46 - d) * 0.75;
   const elbow = { x: (root.x + wrist.x) / 2 + s * slack * 0.8, y: (root.y + wrist.y) / 2 + 5 + slack * 0.45 };
@@ -287,9 +318,18 @@ function drawArm(c, pose, s, C, behind) {
 function drawNotes(c, pose, C) {
   if (pose.think > 0.02) {
     for (let i = 0; i < 3; i++) {
-      const beat = Math.max(0, Math.sin(pose.clock * 9 - i * 0.9)), r = (1.7 + 0.35 * i) * pose.think;
-      c.fillStyle = alpha(C.note, (0.45 + 0.55 * beat) * pose.think);
-      ell(c, 44 + i * 6, -1 - i * 3.4 - beat * 2.4, r, r);
+      // Growing dots, up and away from the head
+      const beat = Math.max(0, Math.sin(pose.clock * 8 - i * 1.1)), r = (2.1 + i) * pose.think * (0.85 + 0.25 * beat);
+      c.fillStyle = alpha(C.note, (0.6 + 0.4 * beat) * pose.think);
+      ell(c, 57 + i * 9.5, 1 - i * 5.5 - beat * 1.8, r, r);
+    }
+  }
+  if (pose.idea > 0.02) {
+    // Got it: rays that shoot out and thin away
+    const near = 5 + 9 * Math.sqrt(1 - pose.idea), far = near + 7 * pose.idea;
+    for (let i = 0; i < 5; i++) {
+      const a = (-150 + i * 30) * PI / 180, at = (r) => ({ x: 50 + Math.cos(a) * r * 1.5, y: 2 + Math.sin(a) * r });
+      strokePts(c, [at(near), at(far)], 2.6 * pose.idea + 0.6, alpha(C.sprout, Math.min(1, pose.idea * 1.6)));
     }
   }
   if (pose.asleep > 0.02) {
@@ -308,6 +348,8 @@ function drawNotes(c, pose, C) {
 
 /* ------------------------------------------------------------------ motion */
 
+const STUDY = 1.3;   // how long it thinks about a sign it has never seen; the app takes 0.95 s, but there the hand is already up
+
 const newArm = (side) => ({ out: 0, x: 50, y: 74, shape: openHand(side), pop: 0 });
 
 class Puppet {
@@ -315,7 +357,7 @@ class Puppet {
     this.pose = {
       x: 0, lift: 0, tilt: 0, stretch: 1, yaw: 0, pitch: 0, gazeX: 0, gazeY: 0, eyeLeft: 1, eyeRight: 1, mouthOpen: 0, smile: 0,
       mood: 'calm', blush: 0, sprout: 0, left: newArm(-1), right: newArm(1), legs: 0, leanLift: 0, stride: 0, walking: 0,
-      think: 0, asleep: 0, clock: 0, lamp: 0, offEdge: false,
+      think: 0, ponder: 0, idea: 0, stiff: 0, asleep: 0, clock: 0, lamp: 0, offEdge: false,
     };
     this.calm = false;                 // Reduce Motion: it answers, but nothing moves by itself
     this.range = 90;                   // how far its ground reaches to each side
@@ -328,11 +370,11 @@ class Puppet {
     this.rise = new Spring(); this.legs = 0; this.gravity = 900;
     this.pressedAt = 0; this.pressPoint = { x: 0, y: 0 }; this.grab = { x: 0, y: 0 }; this.clicks = []; this.pointerMoved = 0;
     this.mood = 'calm'; this.moodUntil = 0; this.blinkAt = 2; this.glanceAt = 5; this.glance = { x: 0, y: 0 };
-    this.asleep = false; this.hello = null; this.act = null; this.tricks = 0; this.shrugAt = -9;
+    this.asleep = false; this.hello = null; this.act = null; this.tricks = 0; this.shrugAt = -9; this.ideaAt = -9;
     this.arms = { '-1': this.freshArm(), '1': this.freshArm() };
     this.on = () => {};                // events for the page: thinking, learned, knew, landed, fell
   }
-  freshArm() { return { x: new Spring(50), y: new Spring(74), pop: new Spring(), out: 0, puzzling: 0, solvedAt: 0, target: null, shown: 0 }; }
+  freshArm() { return { x: new Spring(50), y: new Spring(74), pop: new Spring(), out: 0, puzzling: 0, studied: 0, shown: 0 }; }
 
   /* What the page asks of it at this spot */
   reset() {
@@ -380,11 +422,12 @@ class Puppet {
   }
   shrug() { this.shrugAt = this.clock; }
 
-  /* Someone shows it a hand sign. New: it looks up at its hand and thinks. Known: there it is */
+  /* Someone shows it a hand sign. New: it looks at its hand, then away, chin on its fist, and thinks. Known: there it is */
   teach(lesson, side) {
     const known = this.learned.has(lesson);
     this.asleep = false; this.hello = null; this.pointerMoved = this.clock;
-    this.act = { lesson, side, from: this.clock, solve: this.clock + (known ? 0.12 : 1.25), known, hold: known ? 1.9 : 2.5 };
+    if (!known) this.mood = 'calm';   // thinking looks like thinking, whatever it felt a moment ago
+    this.act = { lesson, side, from: this.clock, solve: this.clock + (known ? 0.12 : STUDY), known, hold: known ? 1.9 : 2.5 };
     this.on(known ? 'knows' : 'thinking', lesson);
   }
 
@@ -475,13 +518,14 @@ class Puppet {
       const k = 1 - Math.exp(-dt / 0.03);
       tilt.x += (clamp(seen.roll, -55, 55) - tilt.x) * k; tilt.v = 0;
     } else tilt.step(tiltGoal, calm ? 5 : 2.6, calm ? 1 : 0.38, dt);
-    pose.tilt = tilt.x;
+    pose.tilt = tilt.x - (calm ? 0 : pose.ponder * pose.think * 6);
 
     pose.x = x.x;
     pose.legs = this.legs;
     pose.stretch = clamp(stretch.x, 0.55, 1.45);
     // Leaning over an edge lifts the middle a little, or the face would sink into the island
-    pose.leanLift = Math.abs(Math.sin(pose.tilt * PI / 180)) * 9 * (1 - this.legs);
+    pose.leanLift = Math.abs(Math.sin(pose.tilt * PI / 180)) * 3 * (1 - this.legs);
+    this.ease(pose, 'stiff', this.body === 'held' || this.body === 'flying' || this.body === 'falling' && lift.x > 14 ? 1 : 0, 0.10, dt);
     pose.lift = lift.x + this.rise.x * 13 + (calm ? 0 : Math.abs(Math.sin(pose.stride * PI)) * 2.2 * pose.walking) + pose.leanLift;
     // The sprout lags behind everything the head does
     this.sprout.step(calm ? 0 : clamp(-(x.v * 0.10) - tilt.v * 0.03 - pose.tilt * 0.25, -45, 45), 2.3, 0.25, dt);
@@ -508,15 +552,14 @@ class Puppet {
           out = 1; gx = 50 + s * 50; gy = 47;
           if (!act.known) {
             thinking = true;
-            const k = calm ? 0 : 0.16 + 0.16 * Math.sin(t * 11);
-            shape = mixHands(openHand(s, calm ? 0 : Math.sin(t * 5) * 7), rememberedHand(act.lesson, s), k);
+            shape = this.attempt(openHand(s), rememberedHand(act.lesson, s), t / STUDY);
           }
         } else if (clock < act.solve + act.hold) {
           if (!act.shown) {
             act.shown = true;
             if (!act.quiet) this.learned.add(act.lesson);
             if (!calm) { a.pop.v += act.known ? 2.5 : 6; if (!act.known) this.hop(); }
-            if (!act.known) this.feel('happy', 1.3);
+            if (!act.known) { this.feel('happy', 1.3); this.ideaAt = clock; }
             if (!act.quiet) this.on(act.known ? 'knew' : 'learned', act.lesson);
           }
           out = 1; gx = 50 + s * 52; gy = 50 + (calm ? 0 : Math.sin((clock - act.solve) * 2 * PI * 1.6) * 2.5);
@@ -526,9 +569,14 @@ class Puppet {
         const h = s < 0 ? seen.left : seen.right;
         if (h) {
           out = 1; quick = true; gx = h.x; gy = h.y;
-          shape = this.watch(h, s, a);
+          shape = this.watch(h, s, a, dt);
           if (a.puzzling) thinking = true;
-        } else { a.puzzling = 0; a.shown = 0; a.target = null; }
+        } else {
+          a.puzzling = 0; a.shown = 0;
+          if (this.arms[-s].puzzling) [out, gx, gy, shape] = this.chin(s);
+        }
+      } else if (this.act && free && !this.act.known && clock < this.act.solve) {
+        [out, gx, gy, shape] = this.chin(s);
       } else if (this.hold) {
         out = 1; gx = 50 + s * this.hold.x; gy = this.hold.y;
         shape = openHand(s, 6);
@@ -561,16 +609,22 @@ class Puppet {
     this.thinking = thinking;
   }
 
+  /* While it thinks: two half-hearted tries between an open hand and the real thing... */
+  attempt(open, sign, share) { return mixHands(open, sign, this.calm ? 0.3 : 0.62 * Math.pow(Math.sin(clamp(share, 0, 1) * 2 * PI), 2)); }
+  /* ...and the chin rests on the free fist, which taps it */
+  chin(s) { return [1, 50 + s * 20, 100 - (this.calm ? 0 : Math.max(0, Math.sin(this.clock * 11)) * 2.4), makeHand([], { side: s, turned: s * -14 })]; }
+
   /* The person's hand: an open one is copied at once, a new sign has to be worked out first */
-  watch(h, s, a) {
+  watch(h, s, a, dt) {
     if (!h.lesson) { a.puzzling = 0; a.shown = 0; return openHand(s, h.turn || 0); }
     const want = rememberedHand(h.lesson, s, h.turn || 0);
     if (a.shown === h.lesson) return want;
     const known = this.learned.has(h.lesson);
     if (!known) {
-      if (a.puzzling !== h.lesson) { a.puzzling = h.lesson; a.solvedAt = this.clock + 0.9; }
-      if (this.clock < a.solvedAt) return openHand(s, h.turn || 0);
-      this.learned.add(h.lesson); this.feel('happy', 1.1); this.on('learned', h.lesson);
+      if (a.puzzling !== h.lesson) { a.puzzling = h.lesson; a.studied = 0; }
+      a.studied += dt;
+      if (a.studied < STUDY) return this.attempt(openHand(s, h.turn || 0), want, a.studied / STUDY);
+      this.learned.add(h.lesson); this.feel('happy', 1.2); this.ideaAt = this.clock; this.on('learned', h.lesson);
       if (!this.calm) { a.pop.v += 6; this.hop(); }
     } else if (!this.calm) a.pop.v += 2.5;
     a.puzzling = 0; a.shown = h.lesson;
@@ -587,10 +641,17 @@ class Puppet {
       f.yaw = seen.yaw; f.pitch = seen.pitch; f.gx = seen.gazeX; f.gy = seen.gazeY;
       left = seen.eyeLeft; right = seen.eyeRight; open = seen.mouthOpen; smile = seen.smile;
     } else this.faceAlone(f);
+    if (this.thinking) {
+      // It looks up at the hand, then away to the other side
+      const s = this.act ? this.act.side : this.arms[1].puzzling ? 1 : -1, spent = this.act ? clock - this.act.from : Math.max(this.arms[1].studied, this.arms[-1].studied);
+      this.ease(pose, 'ponder', spent < STUDY * 0.55 ? s : -s, 0.05, dt);
+    }
+    pose.idea = clamp(1 - (clock - this.ideaAt) / 0.9, 0, 1);
     if (pose.think > 0.05) {
-      const s = this.act ? this.act.side : this.arms[1].puzzling ? 1 : -1;
-      f.gx = s * 0.9; f.gy = -0.8; f.yaw = s * 12; f.pitch = -7;
-      left = right = 1; open = Math.max(open, 0.10);
+      // One eye narrowed, the other wide, the mouth pulled aside
+      f.gx = pose.ponder * 0.95; f.gy = -0.95; f.pitch = seen ? f.pitch - 5 : -7; if (!seen) f.yaw = pose.ponder * 12;
+      if (left > 0.4) [left, right] = pose.ponder > 0 ? [0.55, 1.18] : [1.18, 0.55];
+      open = 0;
     } else if (this.act && this.act.shown && clock < this.act.solve + 0.5) { f.gx = this.act.side * 0.7; f.gy = -0.4; }
     if (!seen || !seen.blinks) {
       if (clock > this.blinkAt + 0.13) this.blinkAt = clock + 2 + this.random() * 3.5;

@@ -13,7 +13,6 @@ const zh = () => root.lang.startsWith('zh');
 const t = (en, cn) => (zh() ? cn : en);
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-$$('[data-mini]').forEach((el) => { const [color, sprout, state] = el.dataset.mini.split(' '); el.innerHTML = miniIslander({ color, sprout, state }); });
 
 /* ================================================================== the islander's travels */
 
@@ -98,7 +97,7 @@ const directors = {
   faces: { enter() { puppet.lampOn = true; puppet.wide = 1.12; puppet.sleepAfter = 1e9; } },
   looks: { enter() { puppet.speed = 900; puppet.eager = 11; puppet.standing = true; looks.enter(); } },
   cable: { enter() { puppet.mustSleep = cable.night; } },
-  empty: { enter() { puppet.look = { x: -0.2, y: 1 }; puppet.wide = 0.86; setTimeout(() => here === places.empty && puppet.shrug(), 1900); } },
+  empty: { enter() { puppet.look = { x: -0.2, y: 1 }; puppet.wide = 0.86; setTimeout(() => here === places.empty && !puppet.calm && puppet.shrug(), 1900); } },
   key: {},
   mirror: { enter() { puppet.mirror = person.seen; } },
   get: { enter() { puppet.standing = true; puppet.smiling = 0.8; puppet.hold = { x: 41, y: 60 }; puppet.sleepAfter = 1e9; }, leave() { trophy.up = false; } },
@@ -141,6 +140,7 @@ function frame(ms) {
 function draw() {
   const pose = puppet.pose, u = unit, x = puppet.body === 'gone' ? -9e3 : here.x + pose.x * here.u, hill = pose.offEdge ? here.hill(here.range) : here.hill(pose.x);
   const y = here.y - (pose.lift - hill) * here.u;
+  canvas.style.zIndex = ['held', 'falling', 'flying'].includes(puppet.body) ? 8 : '';   // off its island it passes in front of everything
   canvas.style.transform = `translate3d(${x + (BOX.x0 - 50) * sized}px,${y + (BOX.y0 - 90) * sized}px,0)`;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (puppet.body === 'gone') return;
@@ -234,7 +234,7 @@ puppet.on = (what, lesson) => {
   if (what === 'landed') {
     if (here === places.key && !puppet.calm) dent(120);
     if (pending) { const [l, i] = pending; pending = null; puppet.teach(l, i < 3 ? -1 : 1); }
-    else if (here === places.hero && !greeted) { greeted = true; setTimeout(() => here === places.hero && puppet.body === 'seated' && !puppet.act && puppet.greet(1), 350); }
+    else if (here === places.hero && !greeted && !puppet.calm) { greeted = true; setTimeout(() => here === places.hero && puppet.body === 'seated' && !puppet.act && puppet.greet(1), 350); }
   }
 };
 
@@ -388,6 +388,7 @@ const demo = (() => {
     jump(false);
     if (h.act) split = !split; else on = h.s.id;
     paint();
+    (h.act ? $('[data-do="split"]', keys) : $(`.card[data-id="${on}"]`))?.focus({ preventScroll: true });
   }
   const acts = { allow: () => answer(true), deny: () => answer(false), again: reset, palette: () => jump(), split: () => { if (open) jump(false); split = !split; paint(); }, send };
   document.addEventListener('click', (e) => {
@@ -473,7 +474,7 @@ const cable = (() => {
     $$('button', $('#route')).forEach((x) => x.setAttribute('aria-pressed', x === b));
     $$('#routes [data-for]').forEach((p) => { p.hidden = p.dataset.for !== b.dataset.route; });
   });
-  new IntersectionObserver((e) => { visible = e[0].isIntersecting; clearInterval(timer); if (visible) timer = setInterval(add, 1900); }).observe(strait);
+  new IntersectionObserver((e) => { visible = e[0].isIntersecting; clearInterval(timer); if (visible) timer = setInterval(() => (night || !puppet.calm) && add(), 1900); }).observe(strait);
   function lay() {
     const s = strait.getBoundingClientRect(), a = $('.here .mound', strait).getBoundingClientRect(), b = $('.there .mound', strait).getBoundingClientRect(), r = $('#route').getBoundingClientRect();
     const ax = a.left - s.left + a.width * 0.78, bx = b.left - s.left + b.width * 0.22, y = a.bottom - s.top - 8, bed = r.top - s.top + r.height / 2, d = (bx - ax) * 0.3;
