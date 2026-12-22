@@ -1,6 +1,6 @@
 # islet
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://tbusos.github.io/islet/)
 
 islet is a native macOS app for working with Claude Code sessions that run on
 another Mac. The sessions keep running on that Mac (the "host"); islet shows

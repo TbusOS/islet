@@ -1,6 +1,6 @@
 # islet
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [网站](https://tbusos.github.io/islet/)
 
 islet 是原生 macOS App，用来操作另一台 Mac 上的 Claude Code 会话。会话一直在那台 Mac 上跑，下文叫它「主机」。islet 显示会话实时的终端画面，你可以直接往里打字。哪个会话在等你，islet 就提醒你。合上笔记本再打开，会话还在。
 
