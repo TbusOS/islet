@@ -67,7 +67,7 @@ struct Opts {
 }
 
 func usage() -> Never {
-    print("usage: islet-probe selftest|list|badfp|e2e|reconnect|cleanup|stats|attachmodes --host H --user U --key PATH [--port P] [--fp FP] [--hc PATH，默认 /Users/U/.local/bin/hc 或 $ISLET_PROBE_HC] [--name N] [--cwd D] [--claude PATH，默认同上或 $ISLET_PROBE_CLAUDE] [--keep] [--log-dir D]")
+    print("usage: islet-probe selftest|selftest-play|list|badfp|e2e|reconnect|cleanup|stats|attachmodes --host H --user U --key PATH [--port P] [--fp FP] [--hc PATH，默认 /Users/U/.local/bin/hc 或 $ISLET_PROBE_HC] [--name N] [--cwd D] [--claude PATH，默认同上或 $ISLET_PROBE_CLAUDE] [--keep] [--log-dir D]")
     exit(64)
 }
 
@@ -1039,7 +1039,8 @@ let opts = parseOpts()
 Task.detached {
     do {
         switch opts.cmd {
-        case "selftest": selftest()
+        case "selftest": selftest(); selfTestPlay()
+        case "selftest-play": selfTestPlay()
         case "list": try await cmdList(opts)
         case "badfp": await cmdBadFP(opts)
         case "e2e": try await cmdE2E(opts)

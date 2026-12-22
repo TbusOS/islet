@@ -43,7 +43,7 @@ struct SidebarColumn: View {
             }
 
             VStack(spacing: Theme.gap) {
-                // Step 5: after “Try the Demo First” in the empty state, an info card above the dock (here it doesn't cover the terminal's title strip)
+                // Step 5: after “See a Demo” on the home page, an info card above the dock (here it doesn't cover the terminal's title strip)
                 if model.demoTour {
                     DemoBanner(model: model)
                 }
@@ -205,13 +205,18 @@ struct FilterBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(SessionFilter.allCases) { f in
+            ForEach(shown) { f in
                 segment(f)
             }
         }
         .padding(.horizontal, 3)
         .frame(height: Theme.s(28))
         .islandGlass(Capsule(), interactive: true)
+    }
+
+    /// Only states that some session is in (and the one being looked at): a row of zeros says nothing
+    private var shown: [SessionFilter] {
+        SessionFilter.allCases.filter { f in f == .all || f == model.filter || model.sessions.contains(where: f.matches) }
     }
 
     @ViewBuilder

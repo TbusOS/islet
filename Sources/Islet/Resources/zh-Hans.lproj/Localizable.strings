@@ -36,17 +36,44 @@
 "Interrupt (Esc)" = "中断（Esc）";
 
 /* EmptyStage.swift */
-"Connect islet to the Mac running Claude Code" = "把 islet 接到跑 Claude Code 的那台 Mac";
-"Sessions keep running on that Mac; here you just watch, type and approve" = "会话一直在那台 Mac 上跑；这里只负责看、打字和批准";
-"Address + Login" = "地址 + 登录";
-"Needs Remote Login on that Mac" = "那台 Mac 开着「远程登录」就行";
-"Gives an install command if needed" = "没装主机服务的，给你一条安装命令";
-"Enter the address and user, then pick a private key or use a password once" = "填地址和用户，选一把私钥或用一次密码";
-"Address + Pairing Code" = "地址 + 6 位配对码";
-"Tailscale installed on both Macs" = "两台 Mac 都装好 Tailscale";
-"Run one command on that Mac" = "在那台 Mac 上跑一条命令";
-"Run one install command on that Mac; it prints the address and a pairing code" = "在那台 Mac 上运行一条安装命令，它会打出地址和配对码";
-"Try the Demo First" = "先看演示";
+"Connect Your Other Mac" = "连上你的另一台 Mac";
+"Get Started" = "开始连接";
+"Use Tailscale" = "用 Tailscale";
+"See a Demo" = "先看演示";
+"Play with It" = "和它玩";
+"Turns the camera on: it copies your head, eyes, mouth and hands" = "会打开摄像头：它学你的头、眼睛、嘴和手";
+"The islander" = "小岛民";
+
+/* Play.swift */
+"Camera off: nobody was there" = "镜头前没有人，摄像头已关";
+"Recognised on this Mac only. No picture is saved or sent." = "只在这台 Mac 上识别，画面不保存、不上传";
+"Turning the camera on…" = "正在打开摄像头…";
+"Where are you? Sit in front of the camera" = "你在哪？坐到摄像头前面来";
+"Tilt your head, wave, show it a gesture, or stand up and walk" = "歪歪头、挥挥手、比个手势，或者站起来走走";
+"It has learned 1 gesture. Show it another" = "它学会了 1 个手势，再教它一个";
+"It has learned %@ gestures. Show it another" = "它学会了 %@ 个手势，再教它一个";
+"Give me a name?" = "给我起个名字吧";
+"Forget the gesture it learned?" = "忘掉学过的这个手势？";
+"Forget the %@ gestures it learned?" = "忘掉学过的 %@ 个手势？";
+"It will have to work them out again. Its name stays." = "以后要重新学。名字会留着。";
+"Forget" = "忘掉";
+"Its name" = "名字";
+"Later" = "以后再说";
+"OK" = "好";
+"I'm %@. Nice to meet you!" = "我叫%@，认识你真高兴！";
+"Play with %@" = "和%@玩";
+"Give It a Name…" = "给它起个名字…";
+"Change Its Name…" = "给它改名字…";
+"Can you do this one?" = "这个你会吗？跟着做";
+"%@ has learned 1 gesture. Show another" = "%@学会了 1 个手势，再教一个";
+"%@ has learned %@ gestures. Show another" = "%@学会了 %@ 个手势，再教一个";
+"islet may not use the camera. Allow it in System Settings, under Privacy & Security" = "islet 没有摄像头权限。请在「系统设置 → 隐私与安全性 → 摄像头」里打开";
+"No camera found on this Mac" = "这台 Mac 上没有找到摄像头";
+"The camera couldn't be turned on" = "摄像头打不开";
+"%@ (iPhone: lock it and stand it up)" = "%@（iPhone：先锁屏、架好）";
+"Stop Playing" = "不玩了";
+"Forget What It Learned" = "忘掉学过的手势";
+"Camera" = "摄像头";
 
 /* SessionCard.swift */
 "Context %@%%" = "上下文 %@%%";

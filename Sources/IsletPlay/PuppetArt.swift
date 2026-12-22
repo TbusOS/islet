@@ -1,0 +1,359 @@
+import SwiftUI
+
+/// Colours of the character and its island; the app fills them from its theme
+public struct PuppetColors {
+    public var body: Color
+    /// Outline between a hand and the body behind it, feet, folded fingers
+    public var shade: Color
+    public var ink: Color
+    public var glint: Color
+    public var sprout: Color
+    /// A thin edge around the body, for a light background
+    public var rim: Color = .clear
+    public var blush: Color
+    public var tongue: Color
+    /// The island: fill, then the light on its top edge
+    public var island: Color
+    public var edge: Color
+    /// Thinking dots and sleep letters, on the stage's own background
+    public var note: Color
+
+    public init(body: Color, shade: Color, ink: Color, glint: Color, sprout: Color, blush: Color, tongue: Color, island: Color, edge: Color, note: Color) {
+        self.body = body; self.shade = shade; self.ink = ink; self.glint = glint; self.sprout = sprout
+        self.blush = blush; self.tongue = tongue; self.island = island; self.edge = edge; self.note = note
+    }
+
+    /// The app icon's colours on black
+    public static let icon = PuppetColors(
+        body: rgb(0xD8D2C4), shade: rgb(0x948B78), ink: rgb(0x0F1C22), glint: rgb(0xF4F0E7), sprout: rgb(0x6EDEA2),
+        blush: rgb(0xD98E78), tongue: rgb(0xC9776A), island: rgb(0x191918), edge: rgb(0x3A3936), note: rgb(0xB9B4A8))
+
+    private static func rgb(_ v: UInt32) -> Color {
+        Color(.sRGB, red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
+    }
+}
+
+/// Outline of the character at rest in its 100 × 100 square; the session cards draw the same one
+public enum IslanderOutline {
+    /// `M 50 24 C 71 24 86 45 86 70 C 86 86 76 94 50 94 C 24 94 14 86 14 70 C 14 45 29 24 50 24 Z`
+    public static let body: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 50, y: 24))
+        p.addCurve(to: CGPoint(x: 86, y: 70), control1: CGPoint(x: 71, y: 24), control2: CGPoint(x: 86, y: 45))
+        p.addCurve(to: CGPoint(x: 50, y: 94), control1: CGPoint(x: 86, y: 86), control2: CGPoint(x: 76, y: 94))
+        p.addCurve(to: CGPoint(x: 14, y: 70), control1: CGPoint(x: 24, y: 94), control2: CGPoint(x: 14, y: 86))
+        p.addCurve(to: CGPoint(x: 50, y: 24), control1: CGPoint(x: 14, y: 45), control2: CGPoint(x: 29, y: 24))
+        p.closeSubpath()
+        return p
+    }()
+
+    /// The two-leaf sprout of the icon. Stem and leaves are joined: drawn as one path of overlapping parts that run in
+    /// opposite directions, the overlap would stay empty
+    public static let sprout: Path = {
+        let stem = Path(roundedRect: CGRect(x: 48, y: 17, width: 4, height: 10), cornerRadius: 2)
+        var p = Path()
+        p.move(to: CGPoint(x: 50, y: 19))
+        p.addQuadCurve(to: CGPoint(x: 29, y: 6), control: CGPoint(x: 46, y: 2))
+        p.addQuadCurve(to: CGPoint(x: 50, y: 19), control: CGPoint(x: 33, y: 23))
+        p.closeSubpath()
+        p.move(to: CGPoint(x: 50, y: 19))
+        p.addQuadCurve(to: CGPoint(x: 66, y: 9), control: CGPoint(x: 53, y: 6))
+        p.addQuadCurve(to: CGPoint(x: 50, y: 19), control: CGPoint(x: 63, y: 22))
+        p.closeSubpath()
+        return p.union(stem)
+    }()
+}
+
+/// Draws one pose. `ground` = the middle of the island's top on the canvas, `unit` = points per design unit
+public enum PuppetArt {
+    /// Where the body touches the ground
+    static let ground: CGFloat = 92
+    static let palm: CGFloat = 16.5
+
+    public static func draw(_ pose: PuppetPose, _ colors: PuppetColors, in canvas: GraphicsContext, ground at: CGPoint, unit: CGFloat, walk: CGFloat = 90) {
+        var c = canvas
+        c.translateBy(x: at.x, y: at.y)
+        c.scaleBy(x: unit, y: unit)
+        c.translateBy(x: -50, y: -ground)
+
+        // Feet first, then the body, the island in front of a sitting body, hands on top of everything
+        var me = c
+        me.translateBy(x: pose.x, y: -pose.lift)
+        if pose.legs > 0.02 {
+            island(pose, colors, c, walk: walk, front: false)
+            legs(pose, colors, me)
+        }
+        var lean = me
+        lean.translateBy(x: 50, y: 88)
+        lean.rotate(by: .degrees(pose.tilt))
+        lean.translateBy(x: -50, y: -88)
+        var b = lean
+        b.translateBy(x: 50, y: ground)
+        b.scaleBy(x: 1 / sqrt(max(0.3, pose.stretch)), y: pose.stretch)
+        b.translateBy(x: -50, y: -ground)
+        for side in ScreenSide.allCases { arm(pose, side, colors, me, behind: true) }
+        sprout(pose, colors, b)
+        b.stroke(IslanderOutline.body, with: .color(colors.rim), lineWidth: 2)
+        b.fill(IslanderOutline.body, with: .color(colors.body))
+        face(pose, colors, b)
+        if pose.legs <= 0.98 {
+            // Sitting: the island hides the body's bottom. It fades out of the way while the feet come out
+            var f = c
+            f.opacity = Double(1 - clamp(pose.legs * 1.6 + max(0, pose.lift - pose.leanLift - 1) * 0.12, 0, 1))
+            island(pose, colors, f, walk: walk, front: true)
+        }
+        for side in ScreenSide.allCases { arm(pose, side, colors, me, behind: false) }
+        notes(pose, colors, me)
+    }
+
+    // MARK: Island
+
+    /// `M -17 115 C -11 99 18 90 50 90 C 82 90 111 99 117 115 Z`, pulled wider when there is walking to do
+    private static func island(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext, walk: CGFloat, front: Bool) {
+        let w = pose.island * walk
+        var p = Path()
+        p.move(to: CGPoint(x: -17 - w, y: 115))
+        p.addCurve(to: CGPoint(x: 50 - w * 0.75, y: 90), control1: CGPoint(x: -11 - w, y: 99), control2: CGPoint(x: 18 - w, y: 90))
+        p.addLine(to: CGPoint(x: 50 + w * 0.75, y: 90))
+        p.addCurve(to: CGPoint(x: 117 + w, y: 115), control1: CGPoint(x: 82 + w, y: 90), control2: CGPoint(x: 111 + w, y: 99))
+        p.closeSubpath()
+        c.fill(p, with: .color(colors.island))
+        c.stroke(p, with: .linearGradient(Gradient(colors: [colors.edge, colors.edge.opacity(0.15)]),
+                                          startPoint: CGPoint(x: 50, y: 90), endPoint: CGPoint(x: 50, y: 115)), lineWidth: 0.7)
+        // Its own small shadow, smaller the higher it is
+        if !front {
+            let r = 26 * (1 - clamp(pose.lift / 160, 0, 0.7))
+            c.fill(Path(ellipseIn: CGRect(x: 50 + pose.x - r, y: 92.5, width: 2 * r, height: 4.5)), with: .color(.black.opacity(0.35)))
+        }
+    }
+
+    // MARK: Legs
+
+    private static func legs(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        let k = pose.legs
+        for side in ScreenSide.allCases {
+            // Feet go round one after the other: forwards on the ground, back through the air
+            let phase = pose.stride * .pi + (side == .left ? 0 : .pi)
+            let step = cos(phase) * 8 * pose.walking, up = max(0, sin(phase)) * 6 * pose.walking
+            let hip = CGPoint(x: 50 + side.sign * 13, y: 86)
+            let foot = CGPoint(x: 50 + side.sign * 14 + step, y: 90 + 13 * k - up)
+            var p = Path()
+            p.move(to: hip)
+            p.addQuadCurve(to: foot, control: CGPoint(x: (hip.x + foot.x) / 2 + step * 0.3, y: (hip.y + foot.y) / 2))
+            c.stroke(p, with: .color(colors.body), style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
+            let shoe = CGRect(x: foot.x - 7 + side.sign * 2, y: foot.y - 3.6, width: 14, height: 7.6)
+            c.fill(Path(roundedRect: shoe, cornerRadius: 3.8, style: .continuous), with: .color(colors.shade))
+        }
+    }
+
+    // MARK: Sprout
+
+    private static func sprout(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        var s = c
+        s.translateBy(x: 50 + pose.yaw * 0.10, y: 25)
+        s.rotate(by: .degrees(pose.sprout + pose.yaw * 0.12))
+        s.scaleBy(x: 1 - abs(pose.yaw) / 160, y: 1 - pose.asleep * 0.12)
+        s.translateBy(x: -50, y: -25)
+        s.fill(IslanderOutline.sprout, with: .color(colors.sprout))
+    }
+
+    // MARK: Face
+
+    /// A point on the front of the head, `dx` beside and `y` level with the middle, after turning and nodding: like dots on a ball
+    private static func onHead(_ dx: CGFloat, _ y: CGFloat, _ pose: PuppetPose) -> (p: CGPoint, squeeze: CGFloat) {
+        let r: CGFloat = 35, a = asin(clamp(dx / r, -1, 1)), t = a + pose.yaw * 0.85 * .pi / 180
+        return (CGPoint(x: 50 + r * sin(t), y: y + 26 * sin(pose.pitch * .pi / 180)), max(0, cos(t)) / max(0.2, cos(a)))
+    }
+
+    private static func face(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        let line = StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+        if pose.blush > 0.02 {
+            for side in ScreenSide.allCases {
+                let (p, q) = onHead(side.sign * 23.5, 74, pose)
+                c.fill(Path(ellipseIn: CGRect(x: p.x - 5.5 * q, y: p.y - 3, width: 11 * q, height: 6)), with: .color(colors.blush.opacity(0.42 * Double(pose.blush))))
+            }
+        }
+        for side in ScreenSide.allCases {
+            let (e, q) = onHead(side.sign * 13, 64, pose)
+            guard q > 0.12 else { continue }
+            let lid = side == .left ? pose.eyeLeft : pose.eyeRight
+            var arc = Path()
+            switch pose.mood {
+            case .happy:
+                arc.move(to: CGPoint(x: e.x - 6 * q, y: e.y + 2.5))
+                arc.addQuadCurve(to: CGPoint(x: e.x + 6 * q, y: e.y + 2.5), control: CGPoint(x: e.x, y: e.y - 8))
+                c.stroke(arc, with: .color(colors.ink), style: line)
+            case .sleepy:
+                closed(&arc, e, q)
+                c.stroke(arc, with: .color(colors.ink), style: line)
+            case .squeezed:
+                let s = side.sign
+                arc.move(to: CGPoint(x: e.x + s * 5 * q, y: e.y - 5))
+                arc.addLine(to: CGPoint(x: e.x - s * 4 * q, y: e.y))
+                arc.addLine(to: CGPoint(x: e.x + s * 5 * q, y: e.y + 5))
+                c.stroke(arc, with: .color(colors.ink), style: line)
+            case .dizzy:
+                let turn = pose.clock * 7 * Double(side.sign)
+                for i in 0 ... 40 {
+                    let a = Double(i) / 40 * 4.2 * .pi, r = 0.6 + Double(i) / 40 * 7
+                    let p = CGPoint(x: e.x + CGFloat(cos(a + turn) * r) * q, y: e.y + CGFloat(sin(a + turn) * r))
+                    if i == 0 { arc.move(to: p) } else { arc.addLine(to: p) }
+                }
+                c.stroke(arc, with: .color(colors.ink), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+            case .wink where side == .right:
+                closed(&arc, e, q)
+                c.stroke(arc, with: .color(colors.ink), style: line)
+            default:
+                let big: CGFloat = pose.mood == .surprised ? 1.18 : 1
+                eye(e, q, lid * big, pose, colors, c)
+            }
+        }
+        mouth(pose, colors, c)
+    }
+
+    private static func closed(_ p: inout Path, _ e: CGPoint, _ q: CGFloat) {
+        p.move(to: CGPoint(x: e.x - 6 * q, y: e.y))
+        p.addQuadCurve(to: CGPoint(x: e.x + 6 * q, y: e.y), control: CGPoint(x: e.x, y: e.y + 5))
+    }
+
+    private static func eye(_ e: CGPoint, _ q: CGFloat, _ lid: CGFloat, _ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        let at = CGPoint(x: e.x + pose.gaze.x * 3.4 * q, y: e.y + pose.gaze.y * 3.2)
+        guard lid > 0.16 else {
+            var arc = Path()
+            closed(&arc, CGPoint(x: at.x, y: at.y + 1), q)
+            c.stroke(arc, with: .color(colors.ink), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+            return
+        }
+        let ry = 8.6 * lid, rx = 6.5 * (lid > 1 ? 1 + (lid - 1) * 0.5 : 1) * q
+        // The lid comes down from above: the lower edge stays nearly where it is
+        let cy = at.y + (8.6 - min(8.6, ry)) * 0.55
+        c.fill(Path(ellipseIn: CGRect(x: at.x - rx, y: cy - ry, width: 2 * rx, height: 2 * ry)), with: .color(colors.ink))
+        if lid > 0.45 {
+            let g = CGPoint(x: at.x - 2.2 * q + pose.gaze.x * 0.8, y: cy - ry * 0.40)
+            c.fill(Path(ellipseIn: CGRect(x: g.x - 2.2 * q, y: g.y - 2.2, width: 4.4 * q, height: 4.4)), with: .color(colors.glint))
+        }
+    }
+
+    private static func mouth(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        let (m, q) = onHead(0, 78, pose)
+        let sad = pose.mood == .sad || pose.mood == .dizzy
+        let o = pose.mood == .surprised ? max(0.35, pose.mouthOpen) : pose.mouthOpen
+        let s = pose.smile, w = (3.2 + 3.0 * s + 2.2 * o) * q
+        if o < 0.07 {
+            var p = Path()
+            p.move(to: CGPoint(x: m.x - w, y: m.y - (sad ? -1.5 : 0.5)))
+            p.addQuadCurve(to: CGPoint(x: m.x + w, y: m.y - (sad ? -1.5 : 0.5)), control: CGPoint(x: m.x, y: m.y + (sad ? -2.5 : 3.6 + 2.6 * s)))
+            c.stroke(p, with: .color(colors.ink.opacity(0.85)), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
+            return
+        }
+        // Open: the top edge stays, the jaw goes down as far as the person's
+        let h = 2.4 + 12.5 * o, top = m.y - 1.5 - 1.5 * o
+        var p = Path()
+        p.move(to: CGPoint(x: m.x - w, y: top + 1.2 * (1 - s)))
+        p.addQuadCurve(to: CGPoint(x: m.x + w, y: top + 1.2 * (1 - s)), control: CGPoint(x: m.x, y: top - 1.8 * (1 - s) + 0.8 * s))
+        p.addCurve(to: CGPoint(x: m.x - w, y: top + 1.2 * (1 - s)), control1: CGPoint(x: m.x + w * 1.05, y: top + h * 1.25), control2: CGPoint(x: m.x - w * 1.05, y: top + h * 1.25))
+        p.closeSubpath()
+        c.fill(p, with: .color(colors.ink))
+        if o > 0.25 {
+            var t = c
+            t.clip(to: p)
+            t.fill(Path(ellipseIn: CGRect(x: m.x - w * 0.75, y: top + h * 0.62, width: w * 1.5, height: h * 0.8)), with: .color(colors.tongue))
+        }
+    }
+
+    // MARK: Arms and hands
+
+    private static func arm(_ pose: PuppetPose, _ side: ScreenSide, _ colors: PuppetColors, _ c: GraphicsContext, behind: Bool) {
+        let a = pose.arm(side)
+        guard a.out > 0.03 else { return }
+        let s = side.sign
+        // The root sits on the leaning body
+        let root = CGPoint(x: 50 + s * 31 / sqrt(max(0.4, pose.stretch)), y: ground - (ground - 72) * pose.stretch).rotated(pose.tilt, around: CGPoint(x: 50, y: 88))
+        let wrist = CGPoint(x: root.x + (a.hand.x - root.x) * a.out, y: root.y + (a.hand.y - root.y) * a.out)
+        // The elbow hangs outwards and down, more so the nearer the hand is
+        let d = wrist - root, slack = max(0, 46 - d.length) * 0.75
+        let elbow = CGPoint(x: (root.x + wrist.x) / 2 + s * slack * 0.8, y: (root.y + wrist.y) / 2 + 5 + slack * 0.45)
+        var p = Path()
+        p.move(to: root)
+        p.addQuadCurve(to: wrist, control: elbow)
+        if behind {
+            // Under the body, so the shoulder grows out of it without a seam
+            c.stroke(p, with: .color(colors.body), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+            return
+        }
+        // In front of the body the arm needs an edge to be seen; it starts a bit away from the shoulder
+        let front = p.trimmedPath(from: 0.22, to: 1)
+        c.stroke(front, with: .color(colors.shade), style: StrokeStyle(lineWidth: 9.4, lineCap: .round))
+        c.stroke(p.trimmedPath(from: 0.05, to: 1), with: .color(colors.body), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+        hand(a.shape, at: wrist, size: palm * min(1, a.out * 1.5) * (1 + a.pop * 0.7), colors, c)
+    }
+
+    /// Five fingers from the joints: straight ones behind the palm, folded ones over it
+    static func hand(_ h: HandShape, at wrist: CGPoint, size k: CGFloat, _ colors: PuppetColors, _ c: GraphicsContext) {
+        guard k > 0.5 else { return }
+        func P(_ i: Int) -> CGPoint { CGPoint(x: wrist.x + h.points[i].x * k, y: wrist.y + h.points[i].y * k) }
+        let w = k * 0.36, edge = k * 0.085
+        func finger(_ f: Int) -> Path {
+            let j = (0 ..< 4).map { P(1 + f * 4 + $0) }
+            var p = Path()
+            p.move(to: j[0])
+            p.addLine(to: CGPoint(x: (j[0].x + j[1].x) / 2, y: (j[0].y + j[1].y) / 2))
+            p.addQuadCurve(to: CGPoint(x: (j[1].x + j[2].x) / 2, y: (j[1].y + j[2].y) / 2), control: j[1])
+            p.addQuadCurve(to: j[3], control: j[2])
+            return p
+        }
+        func stroke(_ f: Int) {
+            let p = finger(f), width = w * (f == 0 ? 1.12 : f == 4 ? 0.88 : 1)
+            c.stroke(p, with: .color(colors.shade), style: StrokeStyle(lineWidth: width + 2 * edge, lineCap: .round, lineJoin: .round))
+            c.stroke(p, with: .color(colors.body), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+        }
+        let sign = (1 ... 4).map { h.reach($0) > 1.1 && h.straightness($0) > 0.9 }
+        // Straight fingers, little one first, so the index finger lies on top
+        for f in (1 ... 4).reversed() where sign[f - 1] { stroke(f) }
+        // The palm, slightly smaller than the joints because of its thick round edge
+        var palm = Path()
+        let ring = [0, 1, 5, 9, 13, 17].map(P), mid = CGPoint(x: ring.map(\.x).reduce(0, +) / 6, y: ring.map(\.y).reduce(0, +) / 6)
+        for (i, p) in ring.enumerated() {
+            let q = CGPoint(x: mid.x + (p.x - mid.x) * 0.86, y: mid.y + (p.y - mid.y) * 0.86)
+            if i == 0 { palm.move(to: q) } else { palm.addLine(to: q) }
+        }
+        palm.closeSubpath()
+        let round = StrokeStyle(lineWidth: w * 1.05, lineCap: .round, lineJoin: .round)
+        c.stroke(palm, with: .color(colors.shade), style: StrokeStyle(lineWidth: w * 1.05 + 2 * edge, lineCap: .round, lineJoin: .round))
+        // Finger bases again over the palm's outline: no line across them
+        for f in 1 ... 4 where sign[f - 1] {
+            c.stroke(finger(f).trimmedPath(from: 0, to: 0.55), with: .color(colors.body), style: StrokeStyle(lineWidth: w * 0.96, lineCap: .round))
+        }
+        c.stroke(palm, with: .color(colors.body), style: round)
+        c.fill(palm, with: .color(colors.body))
+        for f in 1 ... 4 where !sign[f - 1] { stroke(f) }
+        stroke(0)
+        // The thumb's root melts into the palm
+        c.stroke(finger(0).trimmedPath(from: 0, to: 0.4), with: .color(colors.body), style: StrokeStyle(lineWidth: w * 1.1, lineCap: .round))
+    }
+
+    // MARK: Dots and letters
+
+    private static func notes(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
+        if pose.think > 0.02 {
+            for i in 0 ..< 3 {
+                let beat = max(0, sin(pose.clock * 9 - Double(i) * 0.9))
+                let r = (1.7 + 0.35 * CGFloat(i)) * pose.think, y = 4 - CGFloat(i) * 3.4 - CGFloat(beat) * 2.4
+                c.fill(Path(ellipseIn: CGRect(x: 44 + CGFloat(i) * 6 - r, y: y - r - 5, width: 2 * r, height: 2 * r)),
+                       with: .color(colors.note.opacity((0.45 + 0.55 * beat) * Double(pose.think))))
+            }
+        }
+        if pose.asleep > 0.02 {
+            for i in 0 ..< 3 {
+                let t = (pose.clock * 0.32 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                let s = 3 + 4.5 * CGFloat(t), at = CGPoint(x: 74 + CGFloat(t) * 17 + CGFloat(sin(t * 6)) * 2, y: 26 - CGFloat(t) * 26)
+                var z = Path()
+                z.move(to: at)
+                z.addLine(to: CGPoint(x: at.x + s, y: at.y))
+                z.addLine(to: CGPoint(x: at.x, y: at.y + s))
+                z.addLine(to: CGPoint(x: at.x + s, y: at.y + s))
+                c.stroke(z, with: .color(colors.note.opacity(sin(t * .pi) * 0.8 * Double(pose.asleep))), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            }
+        }
+    }
+}

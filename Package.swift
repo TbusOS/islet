@@ -1,9 +1,10 @@
 // swift-tools-version:6.0
 import PackageDescription
 
-// Five targets:
+// Six targets:
 // - IsletKit: connections, protocol, state (only Foundation / NIO / CryptoKit; shared by the Mac app and a later iPhone version)
 // - IsletWire: islet-hostd's wire format and which addresses it may listen on (only Foundation); shared by the app and the host service
+// - IsletPlay: the islander as a puppet and what the camera sees (SwiftUI drawing, Vision); shared by the Mac app and a later iPhone version (DESIGN.md §28)
 // - Islet: the Mac app (SwiftUI + libghostty-spm terminal)
 // - islet-probe: test program without a UI, connects to a host with IsletKit for automated checks
 // - islet-hostd: small service on the host for direct connections over Tailscale (second half of step 5, DESIGN.md §22).
@@ -54,10 +55,16 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .target(
+            name: "IsletPlay",
+            path: "Sources/IsletPlay",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .executableTarget(
             name: "Islet",
             dependencies: [
                 "IsletKit",
+                "IsletPlay",
                 .product(name: "GhosttyTerminal", package: "libghostty-spm"),
                 .product(name: "GhosttyKit", package: "libghostty-spm"),
             ],
@@ -71,6 +78,7 @@ let package = Package(
             dependencies: [
                 "IsletKit",
                 "IsletWire",
+                "IsletPlay",
                 // Only for a local relay in the test program (simulates a network cut)
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),

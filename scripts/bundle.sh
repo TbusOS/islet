@@ -83,6 +83,8 @@ for l in en zh-Hans; do
     mkdir -p "$APP/Contents/Resources/$l.lproj"
     cp "$APP/Contents/Resources/Islet_Islet.bundle/Contents/Resources/$l.lproj/Localizable.strings" "$APP/Contents/Resources/$l.lproj/"
 done
+# The system's camera question in Chinese (English is in Info.plist itself)
+cp Support/zh-Hans-InfoPlist.strings "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 
 if [ "${ISLET_NO_SANDBOX:-}" = "1" ]; then
     codesign --force --sign - "$APP"

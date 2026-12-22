@@ -212,7 +212,7 @@ struct ScreenCaptureGuideView: View {
 
 // MARK: - Demo banner
 
-/// After “Try the Demo First” in the empty state: a card low in the sidebar, above the dock. The data is fake; add a host or exit (UI-PLAN-v5 H1).
+/// After “See a Demo” on the home page: a card low in the sidebar, above the dock. The data is fake; add a host or exit (UI-PLAN-v5 H1).
 /// It was first on the right of the toolbar, where it covered the terminal island's title strip (session name, branch), so it moved to the sidebar
 struct DemoBanner: View {
     @ObservedObject var model: AppModel

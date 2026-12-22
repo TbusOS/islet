@@ -152,17 +152,21 @@ struct SidebarMaterialView: NSViewRepresentable {
 /// Native style backdrop: sidebar material under the session column, window background under the rest.
 /// Snapshots can't capture behind-window materials, so review mode paints an approximation of the sidebar
 struct NativeBackdrop: View {
+    var sidebar = true
+
     var body: some View {
         HStack(spacing: 0) {
-            Group {
-                if ReviewMode.isOn {
-                    Color.dynamic(light: 0xE8E8EA, dark: 0x2A2A2D)
-                } else {
-                    SidebarMaterialView()
+            if sidebar {
+                Group {
+                    if ReviewMode.isOn {
+                        Color.dynamic(light: 0xE8E8EA, dark: 0x2A2A2D)
+                    } else {
+                        SidebarMaterialView()
+                    }
                 }
+                .frame(width: Theme.gap + Theme.sidebarWidth + Theme.channel / 2)
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             }
-            .frame(width: Theme.gap + Theme.sidebarWidth + Theme.channel / 2)
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             Color(nsColor: .windowBackgroundColor)
         }
         // Under the translucent separator line: without it, snapshots have a see-through line there

@@ -36,17 +36,44 @@
 "Interrupt (Esc)" = "Interrupt (Esc)";
 
 /* EmptyStage.swift */
-"Connect islet to the Mac running Claude Code" = "Connect islet to the Mac running Claude Code";
-"Sessions keep running on that Mac; here you just watch, type and approve" = "Sessions keep running on that Mac; here you just watch, type and approve";
-"Address + Login" = "Address + Login";
-"Needs Remote Login on that Mac" = "Needs Remote Login on that Mac";
-"Gives an install command if needed" = "Gives an install command if needed";
-"Enter the address and user, then pick a private key or use a password once" = "Enter the address and user, then pick a private key or use a password once";
-"Address + Pairing Code" = "Address + Pairing Code";
-"Tailscale installed on both Macs" = "Tailscale installed on both Macs";
-"Run one command on that Mac" = "Run one command on that Mac";
-"Run one install command on that Mac; it prints the address and a pairing code" = "Run one install command on that Mac; it prints the address and a pairing code";
-"Try the Demo First" = "Try the Demo First";
+"Connect Your Other Mac" = "Connect Your Other Mac";
+"Get Started" = "Get Started";
+"Use Tailscale" = "Use Tailscale";
+"See a Demo" = "See a Demo";
+"Play with It" = "Play with It";
+"Turns the camera on: it copies your head, eyes, mouth and hands" = "Turns the camera on: it copies your head, eyes, mouth and hands";
+"The islander" = "The islander";
+
+/* Play.swift */
+"Camera off: nobody was there" = "Camera off: nobody was there";
+"Recognised on this Mac only. No picture is saved or sent." = "Recognised on this Mac only. No picture is saved or sent.";
+"Turning the camera on…" = "Turning the camera on…";
+"Where are you? Sit in front of the camera" = "Where are you? Sit in front of the camera";
+"Tilt your head, wave, show it a gesture, or stand up and walk" = "Tilt your head, wave, show it a gesture, or stand up and walk";
+"It has learned 1 gesture. Show it another" = "It has learned 1 gesture. Show it another";
+"It has learned %@ gestures. Show it another" = "It has learned %@ gestures. Show it another";
+"Give me a name?" = "Give me a name?";
+"Forget the gesture it learned?" = "Forget the gesture it learned?";
+"Forget the %@ gestures it learned?" = "Forget the %@ gestures it learned?";
+"It will have to work them out again. Its name stays." = "It will have to work them out again. Its name stays.";
+"Forget" = "Forget";
+"Its name" = "Its name";
+"Later" = "Later";
+"OK" = "OK";
+"I'm %@. Nice to meet you!" = "I'm %@. Nice to meet you!";
+"Play with %@" = "Play with %@";
+"Give It a Name…" = "Give It a Name…";
+"Change Its Name…" = "Change Its Name…";
+"Can you do this one?" = "Can you do this one?";
+"%@ has learned 1 gesture. Show another" = "%@ has learned 1 gesture. Show another";
+"%@ has learned %@ gestures. Show another" = "%@ has learned %@ gestures. Show another";
+"islet may not use the camera. Allow it in System Settings, under Privacy & Security" = "islet may not use the camera. Allow it in System Settings, under Privacy & Security";
+"No camera found on this Mac" = "No camera found on this Mac";
+"The camera couldn't be turned on" = "The camera couldn't be turned on";
+"%@ (iPhone: lock it and stand it up)" = "%@ (iPhone: lock it and stand it up)";
+"Stop Playing" = "Stop Playing";
+"Forget What It Learned" = "Forget What It Learned";
+"Camera" = "Camera";
 
 /* SessionCard.swift */
 "Context %@%%" = "Context %@%%";

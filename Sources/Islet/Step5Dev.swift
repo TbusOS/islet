@@ -100,6 +100,9 @@ extension DevScript {
                 return true
             }
             tv.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "play-film", "play-pointer", "play-drag", "play-drop", "play-stop", "play-hide", "play-name", "play-click", "play-dump":
+            // Scripts run on the main thread
+            MainActor.assumeIsolated { play(action, arg) }
         case "layout":
             AppLog.write("开发脚本：布局 \(AppModel.describe(model.layout)) 模式 \(model.mode) 会话 \(model.sessions.map(\.id))")
         case "quit":
@@ -108,6 +111,25 @@ extension DevScript {
             return false
         }
         return true
+    }
+
+    /// Home page (DESIGN.md §28): a film instead of the camera (“[strict] [loop] PATH”; strict = with the camera's own rules, so a covered window ends it) and the mouse, in points from the page's top left
+    @MainActor private static func play(_ action: String, _ arg: String) {
+        guard let brain = PlayBrain.current else { return AppLog.write("开发脚本：首页的小人不在") }
+        let p = arg.split(separator: " ").compactMap { Double($0) }
+        switch action {
+        case "play-film":
+            let words = arg.split(separator: " ").map(String.init)
+            brain.play(film: words.last ?? "", loop: words.contains("loop"), strict: words.contains("strict"))
+        case "play-pointer": if p.count == 2 { brain.pointer(CGPoint(x: p[0], y: p[1])) }
+        case "play-drag": if p.count == 2 { brain.drag(CGPoint(x: p[0], y: p[1])) }
+        case "play-drop": brain.drop()
+        case "play-stop": brain.stop(why: nil)
+        case "play-hide": brain.hide()
+        case "play-name": arg.isEmpty ? brain.askName() : brain.call(arg)
+        case "play-click": brain.click()
+        default: AppLog.write("开发脚本：小人 \(brain.summary)")
+        }
     }
 
     /// Step 5 actions. Returns false if the action isn't known

@@ -1,3 +1,4 @@
+import IsletPlay
 import SwiftUI
 
 /// The islander: the character on the app icon (DESIGN.md §24), smooth and flat, at any size.
@@ -202,42 +203,56 @@ private struct DesignPath {
 /// Teardrop body: `M 50 24 C 71 24 86 45 86 70 C 86 86 76 94 50 94 C 24 94 14 86 14 70 C 14 45 29 24 50 24 Z`
 struct IslanderBody: Shape {
     func path(in rect: CGRect) -> Path {
-        var d = DesignPath()
-        d.move(50, 24)
-        d.cubic(71, 24, 86, 45, 86, 70)
-        d.cubic(86, 86, 76, 94, 50, 94)
-        d.cubic(24, 94, 14, 86, 14, 70)
-        d.cubic(14, 45, 29, 24, 50, 24)
-        d.close()
-        return d.placed(in: rect)
+        IslanderOutline.body.applying(DesignSpace(rect).transform)
     }
 }
 
-/// The sprout on its head, one path (filled once, so a translucent grey has no darker overlaps).
+/// The sprout on its head, one joined outline (filled once, so a translucent grey has no darker overlaps, and
+/// overlapping parts never cancel out into a hole).
 /// Stopped: the whole sprout droops 35° around where it meets the head (50, 24)
 struct SproutShape: Shape {
     let kind: Sprout
     var droop = false
 
+    private static let single = joined([{ d in
+        d.roundedRect(48, 17, 4, 10, 2)
+    }, { d in
+        d.move(50, 19); d.quad(48, 3, 64, 3); d.quad(66, 19, 50, 19); d.close()
+    }])
+
+    private static let triple = joined([{ d in
+        d.roundedRect(48, 17, 4, 10, 2)
+    }, { d in
+        d.move(50, 19); d.quad(43, 9, 50, 1); d.quad(57, 9, 50, 19); d.close()
+    }, { d in
+        d.move(50, 19); d.quad(45, 7, 32, 11); d.quad(37, 23, 50, 19); d.close()
+    }, { d in
+        d.move(50, 19); d.quad(55, 7, 68, 11); d.quad(63, 23, 50, 19); d.close()
+    }])
+
+    private static let bud = joined([{ d in
+        d.roundedRect(48, 10, 4, 17, 2)
+    }, { d in
+        d.circle(50, 8, 6)
+    }, { d in
+        d.move(50, 21); d.quad(52, 13, 61, 14); d.quad(59, 22, 50, 21); d.close()
+    }])
+
+    private static func joined(_ parts: [(inout DesignPath) -> Void]) -> Path {
+        parts.reduce(Path()) { all, draw in
+            var d = DesignPath()
+            draw(&d)
+            return all.union(d.path)
+        }
+    }
+
     func path(in rect: CGRect) -> Path {
         var d = DesignPath()
-        switch kind {
-        case .pair:
-            d.roundedRect(48, 17, 4, 10, 2)
-            d.move(50, 19); d.quad(46, 2, 29, 6); d.quad(33, 23, 50, 19); d.close()
-            d.move(50, 19); d.quad(53, 6, 66, 9); d.quad(63, 22, 50, 19); d.close()
-        case .single:
-            d.roundedRect(48, 17, 4, 10, 2)
-            d.move(50, 19); d.quad(48, 3, 64, 3); d.quad(66, 19, 50, 19); d.close()
-        case .triple:
-            d.roundedRect(48, 17, 4, 10, 2)
-            d.move(50, 19); d.quad(43, 9, 50, 1); d.quad(57, 9, 50, 19); d.close()
-            d.move(50, 19); d.quad(45, 7, 32, 11); d.quad(37, 23, 50, 19); d.close()
-            d.move(50, 19); d.quad(55, 7, 68, 11); d.quad(63, 23, 50, 19); d.close()
-        case .bud:
-            d.roundedRect(48, 10, 4, 17, 2)
-            d.circle(50, 8, 6)
-            d.move(50, 21); d.quad(52, 13, 61, 14); d.quad(59, 22, 50, 21); d.close()
+        d.path = switch kind {
+        case .pair: IslanderOutline.sprout
+        case .single: Self.single
+        case .triple: Self.triple
+        case .bud: Self.bud
         }
         let tilt = droop
             ? CGAffineTransform(translationX: 50, y: 24).rotated(by: 35 * .pi / 180).translatedBy(x: -50, y: -24)
@@ -324,19 +339,6 @@ struct DesignCircle: Shape {
     func path(in rect: CGRect) -> Path {
         var d = DesignPath()
         d.circle(x, y, r)
-        return d.placed(in: rect)
-    }
-}
-
-/// The island mound the islander sits on in the empty state:
-/// `M -17 115 C -11 99 18 90 50 90 C 82 90 111 99 117 115 Z` (wider and lower than the 100 × 100 square)
-struct IslandMound: Shape {
-    func path(in rect: CGRect) -> Path {
-        var d = DesignPath()
-        d.move(-17, 115)
-        d.cubic(-11, 99, 18, 90, 50, 90)
-        d.cubic(82, 90, 111, 99, 117, 115)
-        d.close()
         return d.placed(in: rect)
     }
 }

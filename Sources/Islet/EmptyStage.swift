@@ -1,25 +1,17 @@
 import IsletKit
 import SwiftUI
 
-/// First launch (no host, no sessions): the terminal island is the stage. The island already stands for what is on the host Mac,
-/// and without sessions it is empty, so using it changes no terminal's columns. No sessions means no composer.
-/// Each of the two option cards says in one sentence what the host Mac needs; the app doesn't include Tailscale.
-/// Step 5: the SSH card turns the island into a form + 5-step check (HostSetup.swift); the Tailscale card is the direct connection form + 4-step check
-/// (DirectSetup.swift, second half of step 5); “Try the Demo First” works.
+/// Home page (no host yet): the islander, one sentence, one button. Everything else waits until there is a host:
+/// the sidebar, the filter bar and + slide in then (RootView). The big button opens the SSH form, the first small
+/// link the direct Tailscale form; what each needs on the host Mac is explained there (HostForm.swift, DirectSetup.swift).
+/// The islander reacts to the mouse, and to a person in front of the camera after “Play with It” (Play.swift, DESIGN.md §28)
 struct EmptyStage: View {
     @ObservedObject var model: AppModel
+    @StateObject private var brain = PlayBrain()
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Theme.islandRadius, style: .continuous)
     }
-
-    /// The oat islander from the icon, eyes closed (the done pose), no amber glow
-    private static let sleeper: Session = {
-        var s = Session(id: "empty", name: "", branch: "", status: .done, elapsed: "", prompt: "")
-        s.colorIndex = Theme.oatIndex
-        s.sprout = .pair
-        return s
-    }()
 
     var body: some View {
         Group {
@@ -30,12 +22,13 @@ struct EmptyStage: View {
                 })
                 .onAppear { setup.model = model }
             } else {
-                chooser
+                home
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(shape.fill(Theme.solid))
         .overlay(shape.strokeBorder(Theme.edgeSolid, lineWidth: 1))
+        .clipShape(shape)
     }
 
     private func open(_ kind: HostConfig.Kind) {
@@ -43,112 +36,62 @@ struct EmptyStage: View {
         AppLog.write("空状态：点了 \(kind == .tailscale ? "Tailscale 直连" : "SSH")")
     }
 
-    private var chooser: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            VStack(spacing: 22) {
-                SleepingIslander(session: Self.sleeper)
-                VStack(spacing: 8) {
-                    Text(L("Connect islet to the Mac running Claude Code"))
-                        .font(Theme.ui(17, .semibold))
-                        .foregroundStyle(Theme.t1)
-                    Text(L("Sessions keep running on that Mac; here you just watch, type and approve"))
-                        .font(Theme.ui(13))
-                        .foregroundStyle(Theme.t3)
+    private var home: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                PuppetView(brain: brain)
+                    .background(DevMarker(id: "islander"))
+                if let bubble = brain.bubble {
+                    let seat = PlayBrain.seat(geo.size, brain.camera == .off ? 0 : 1)
+                    let at = CGPoint(x: seat.ground.x + 56 * seat.unit, y: seat.ground.y - 62 * seat.unit)
+                    NameBubble(brain: brain, bubble: bubble, at: CGPoint(x: at.x + 100, y: at.y))
+                        .id(bubble)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .offset(x: at.x, y: at.y - 40)
+                        .transition(Motion.reduced ? .opacity : .scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
                 }
-                HStack(spacing: 14) {
-                    OptionCard(
-                        tag: "SSH", title: L("Address + Login"),
-                        lines: [L("Needs Remote Login on that Mac"), L("Gives an install command if needed")],
-                        hint: L("Enter the address and user, then pick a private key or use a password once")) { open(.ssh) }
-                        .background(DevMarker(id: "option-ssh"))
-                    OptionCard(
-                        tag: "TAILSCALE DIRECT", title: L("Address + Pairing Code"),
-                        lines: [L("Tailscale installed on both Macs"), L("Run one command on that Mac")],
-                        hint: L("Run one install command on that Mac; it prints the address and a pairing code")) { open(.tailscale) }
-                        .background(DevMarker(id: "option-ts"))
+                if brain.camera == .off {
+                    words
+                        .padding(.top, geo.size.height * 0.60)
+                        .transition(.opacity)
+                } else {
+                    PlayBar(brain: brain)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, geo.size.height * 0.84)
+                        .transition(.opacity)
                 }
-                .padding(.top, 6)
-                Button(L("Try the Demo First")) { model.loadDemo() }
-                    .buttonStyle(PlainTextButtonStyle())
-                    .padding(.top, 4)
-                    .background(DevMarker(id: "empty-demo"))
             }
-            .padding(.horizontal, 40)
-            Spacer(minLength: 0)
+            .animation(Motion.reduced ? nil : .easeInOut(duration: 0.3), value: brain.camera == .off)
+            .animation(Motion.reduced ? nil : .spring(duration: 0.35), value: brain.bubble)
         }
-    }
-}
-
-/// Option card for a connection type: one layer of ink on the black island, no glass (glass doesn't go on a black island)
-private struct OptionCard: View {
-    let tag: String
-    let title: String
-    let lines: [String]
-    var hint = ""
-    var onTap: () -> Void = {}
-    @State private var hovered = false
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .onDisappear { brain.leave() }
     }
 
-    var body: some View {
-        // A button, not a tap gesture: works from the keyboard (Tab, Space) and with clicks synthesized by the dev script (step 5)
-        Button(action: onTap) { card }
-            .buttonStyle(.plain)
-            .onHover { hovered = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovered)
-            .help(hint)
-    }
-
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(tag)
-                .readout(.tag)
-                .foregroundStyle(Theme.t2)
-            Text(title)
-                .font(Theme.ui(14, .semibold))
+    private var words: some View {
+        VStack(spacing: 22) {
+            Text(L("Connect Your Other Mac"))
+                .font(Theme.ui(20, .semibold))
                 .foregroundStyle(Theme.t1)
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(lines, id: \.self) { l in
-                    Text(l)
-                        .font(Theme.ui(12))
-                        .foregroundStyle(Theme.t3)
-                }
+            Button { open(.ssh) } label: {
+                Text(L("Get Started")).font(Theme.ui(14, .semibold)).padding(.horizontal, 10).padding(.vertical, 4)
+            }
+            .buttonStyle(PrimaryButtonStyle(minWidth: 132))
+            .background(DevMarker(id: "option-ssh"))
+            HStack(spacing: 22) {
+                Button(L("Use Tailscale")) { open(.tailscale) }
+                    .background(DevMarker(id: "option-ts"))
+                Button(L("See a Demo")) { model.loadDemo() }
+                    .background(DevMarker(id: "empty-demo"))
+                Button(brain.name.map { L("Play with %@", $0) } ?? L("Play with It")) { brain.play() }
+                    .help(L("Turns the camera on: it copies your head, eyes, mouth and hands"))
+                    .background(DevMarker(id: "play"))
+            }
+            .buttonStyle(PlainTextButtonStyle())
+            if let note = brain.note {
+                Text(note).font(Theme.ui(12)).foregroundStyle(Theme.t3).transition(.opacity)
             }
         }
-        .padding(16)
-        .frame(width: Theme.s(236), height: Theme.s(128), alignment: .topLeading)
-        .background(shape.fill(Theme.ink(hovered ? 0.10 : 0.06)))
-        .overlay(shape.strokeBorder(hovered ? Theme.edgeHover : Theme.edgeSolid, lineWidth: 1))
-        .contentShape(shape)
-    }
-}
-
-/// Empty state: the islander (88 pt) sitting on an island mound drawn in the same design space.
-/// The stage is solid black, so the mound is ink 0.10 over black (opaque, so it hides the body's bottom)
-/// with the usual light-top, dark-bottom edge
-private struct SleepingIslander: View {
-    let session: Session
-    private static let size: CGFloat = 88
-
-    var body: some View {
-        let mound = IslandMound()
-        Islander(session: session, size: Self.size)
-            .overlay {
-                ZStack {
-                    mound.fill(Theme.solid)
-                    mound.fill(Theme.ink(0.10))
-                    // Light top, dark bottom over the mound itself (y 90...115 of the design square), not the whole frame
-                    mound.stroke(
-                        LinearGradient(colors: [Theme.ink(0.20), Theme.ink(0.04)],
-                                       startPoint: UnitPoint(x: 0.5, y: 0.90), endPoint: UnitPoint(x: 0.5, y: 1.15)),
-                        lineWidth: 1)
-                }
-                .frame(width: Self.size, height: Self.size)
-            }
-            // The mound reaches y 115 of the 100-unit square: leave room for it below
-            .padding(.bottom, Self.size * 0.15)
+        .frame(maxWidth: .infinity)
+        .multilineTextAlignment(.center)
     }
 }

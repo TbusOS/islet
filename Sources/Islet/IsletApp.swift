@@ -142,18 +142,25 @@ struct RootView: View {
             content(topInset: geo.safeAreaInsets.top)
                 .ignoresSafeArea()
         }
-        .background(Backdrop().ignoresSafeArea())
+        .background(Backdrop(sidebar: model.mode != .empty).ignoresSafeArea())
         .background(WindowConfigurator(minContent: model.minWindowSize, native: Theme.native, appearance: ThemeStore.shared.appAppearance))
         .containerBackground(.clear, for: .window)
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                FilterBar(model: model)
+            // The home page has neither: there is nothing to filter and nowhere to start a session yet.
+            // An empty item keeps the toolbar, and with it the place of the three window buttons
+            if model.mode == .empty {
+                ToolbarItem(placement: .navigation) { Color.clear.frame(width: 1, height: 28).accessibilityHidden(true) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .navigation) {
+                    FilterBar(model: model)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .navigation) {
+                    NewSessionButton(model: model)
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .navigation) {
-                NewSessionButton(model: model)
-            }
-            .sharedBackgroundVisibility(.hidden)
         }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -180,7 +187,10 @@ struct RootView: View {
 
     private func content(topInset: CGFloat) -> some View {
         HStack(alignment: .top, spacing: Theme.channel) {
-            SidebarColumn(model: model, topInset: topInset)
+            if model.mode != .empty {
+                SidebarColumn(model: model, topInset: topInset)
+                    .transition(Motion.reduced ? .opacity : .move(edge: .leading).combined(with: .opacity))
+            }
             // Right side. One pane: terminal island + one composer below, as before; split: composer at the bottom of the focused pane (SplitStage.swift)
             StageView(model: model)
         }

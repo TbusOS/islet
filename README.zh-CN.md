@@ -4,7 +4,7 @@
 
 islet 是原生 macOS App，用来操作另一台 Mac 上的 Claude Code 会话。会话一直在那台 Mac 上跑，下文叫它「主机」。islet 显示会话实时的终端画面，你可以直接往里打字。哪个会话在等你，islet 就提醒你。合上笔记本再打开，会话还在。
 
-现在是早期版本（0.2）。[Releases](https://github.com/TbusOS/islet/releases) 页面有演示版下载：要 Apple 芯片的 Mac、macOS 26，里面是编出来的会话，不连接任何电脑。要连真实的主机，从源码编译（见[从源码编译](#从源码编译)）。
+现在是早期版本（0.3）。从 [Releases](https://github.com/TbusOS/islet/releases) 页面下载（要 Apple 芯片的 Mac、macOS 26）。可以先看里面的演示会话，也可以直接连自己的 Mac。也能[从源码编译](#从源码编译)。
 
 islet 是独立项目，与 Anthropic 没有关联。它没有得到 Anthropic 的认可或赞助。Claude 和 Claude Code 是 Anthropic, PBC 的商标。
 
@@ -25,6 +25,18 @@ islet 有两种风格。上图是 **islet** 风格，深色玻璃窗口。**macO
 ![设置的外观页](screenshots/zh-settings-appearance.png)
 
 截图都是内置的演示。没有主机也想先看看：打开 islet，选「先看演示」，窗口里会出现几个编出来的会话。
+
+### 可以一起玩的小人
+
+还没添加主机时，首页是一个小人的地盘。可以戳它、拖它、扔它，点一下它会耍个小把戏，
+还可以给它起名字。
+
+![首页：空窗口中间站着小人](screenshots/zh-home.png)
+
+点「和它玩」会打开 Mac 的摄像头，它会学你：歪头、转头、眨眼、看哪边、张嘴、挥手，还有
+五根手指的手势。第一次见到的手势它要想一下，学会以后马上就能做出来。想玩多久都行。
+不点这个按钮，摄像头不会打开。画面只在你的 Mac 上用苹果的 Vision 分析，不保存，也不
+发到任何地方。镜头前一分钟没人、离开这一页、或者锁屏时，摄像头会自动关掉。
 
 ## 功能
 

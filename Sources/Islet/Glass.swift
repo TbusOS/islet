@@ -33,11 +33,13 @@ enum ReviewMode {
 
 /// Backdrop + scrim; becomes opaque dark when "Reduce transparency" is on.
 struct Backdrop: View {
+    /// False on the home page: no sidebar there, so no sidebar material either (native style)
+    var sidebar = true
     private let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
     var body: some View {
         if Theme.native {
-            NativeBackdrop()
+            NativeBackdrop(sidebar: sidebar)
         } else if ReviewMode.isOn {
             // Approximates a fake wallpaper + dark HUD material; acceptance: backdrop at least #131313 on dark wallpaper, at most #4A4A4E on light
             ZStack {

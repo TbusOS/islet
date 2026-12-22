@@ -197,7 +197,7 @@ enum MockData {
 
 /// UI state
 final class AppModel: ObservableObject {
-    /// demo: fake data (“Try the Demo First”, --demo, screenshots); empty: no host set up yet; real: connected to a real host
+    /// demo: fake data (“See a Demo”, --demo, screenshots); empty: no host set up yet; real: connected to a real host
     enum Mode { case demo, empty, real }
 
     @Published private(set) var mode: Mode = .demo
@@ -265,7 +265,7 @@ final class AppModel: ObservableObject {
     /// The host list from Settings; the connected one is `activeHostID`
     @Published var hosts: [HostConfig] = []
     @Published var activeHostID: String?
-    /// Entered with “Try the Demo First” from the empty state: a card at the bottom of the sidebar says the data is fake, with buttons to leave or to add a host
+    /// Entered with “See a Demo” from the home page: a card at the bottom of the sidebar says the data is fake, with buttons to leave or to add a host
     @Published var demoTour = false
     /// The “fix host” check shown in the main window (“Fix…” in the dock or on the disconnected page)
     @Published var fixSetup: HostSetupModel? {
@@ -1105,7 +1105,7 @@ final class AppModel: ObservableObject {
         return sessions.first { $0.id == selection } ?? sessions.first
     }
 
-    /// “Try the Demo First” in the empty state: loads the demo sessions (for people without a host yet and for App Review, UI-PLAN-v5 H1).
+    /// “See a Demo” on the home page: loads the demo sessions (for people without a host yet and for App Review, UI-PLAN-v5 H1).
     /// Connects to no host: sessions, split view, approval bar and quota are fake, one status changes every 7 s; a card in the sidebar can exit or add a host
     func loadDemo() {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
