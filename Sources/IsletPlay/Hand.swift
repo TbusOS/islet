@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import simd
 
 // MARK: - A hand with five fingers (DESIGN.md §28)
 //
@@ -29,26 +30,6 @@ public struct HandShape: Equatable, Sendable {
     }
 
     func joint(_ finger: Int, _ n: Int) -> CGPoint { points[1 + finger * 4 + n] }
-
-    /// How straight a finger is: base to tip ÷ the length along its joints
-    func straightness(_ f: Int) -> CGFloat {
-        let a = joint(f, 0), b = joint(f, 1), c = joint(f, 2), d = joint(f, 3)
-        return (d - a).length / max(0.001, (b - a).length + (c - b).length + (d - c).length)
-    }
-
-    /// How far the tip is from the wrist compared with the middle joint: below 1 = folded back
-    func reach(_ f: Int) -> CGFloat { (joint(f, 3) - points[0]).length / max(0.001, (joint(f, 1) - points[0]).length) }
-
-    /// Is the thumb out? Either its tip is far from the index finger's lower half, or it is at least a bit away and
-    /// clearly beside the palm (not across it). Values measured on sign-alphabet clips of two people
-    func thumbOut(_ was: Bool) -> Bool {
-        let tip = joint(0, 3), base = joint(1, 0), little = joint(4, 0)
-        let gap = min((tip - base).length, (tip - joint(1, 1)).length)
-        let across = base - little, n = max(0.01, across.length)
-        let beside = ((tip - base).x * across.x + (tip - base).y * across.y) / n
-        guard straightness(0) > 0.85 else { return false }
-        return gap > (was ? 0.62 : 0.76) || (gap > (was ? 0.24 : 0.30) && beside > (was ? 0.18 : 0.30))
-    }
 
     var mirrored: HandShape { HandShape(points: points.map { CGPoint(x: -$0.x, y: $0.y) }) }
 
@@ -124,6 +105,48 @@ public struct HandShape: Equatable, Sendable {
     }
 }
 
+/// How clearly each finger is out, 0...1 (0.5 = can't say), and whether thumb and index finger make a ring.
+/// The limits were measured on 1980 photos of 1351 people showing 18 gestures (HaGRID; none of them is included here)
+public struct FingerReading: Equatable, Sendable {
+    public var out: [CGFloat]
+    public var ring: CGFloat
+
+    /// `world` = the same joints in space, if known
+    public init(_ h: HandShape, world: [SIMD3<Float>] = []) {
+        let p = h.points, k = max(0.01, HandShape.palm(p))
+        func unit(_ v: CGPoint) -> CGPoint { v * (1 / max(0.0001, v.length)) }
+        func along(_ v: CGPoint, _ way: CGPoint) -> CGFloat { v.x * way.x + v.y * way.y }
+        func sure(_ s: CGFloat) -> CGFloat { clamp(0.5 + s * 0.5, 0, 1) }
+        // The thumb: away from the ring finger's middle joint, where it lies when folded, and beside the palm, not across it
+        let across = unit(p[5] - p[17])
+        out = [sure(((p[4] - p[14]).length / k - 0.90) / 0.7 + (along(p[4] - p[5], across) / k - 0.24) / 0.7)]
+        // The others: the tip further from the wrist than the middle joint, and well beyond the knuckle
+        let further: [CGFloat] = [0.10, 0.22, 0.18, 0.25], beyond: [CGFloat] = [0.38, 0.50, 0.48, 0.48]
+        for f in 1 ... 4 {
+            let base = h.joint(f, 0), tip = h.joint(f, 3)
+            let a = ((tip - p[0]).length - (h.joint(f, 1) - p[0]).length) / k - further[f - 1]
+            let b = along(tip - base, unit(base - p[0])) / k - beyond[f - 1]
+            var s = a / 0.5 + b / 0.7
+            // A finger that points at the camera is short in the picture and looks folded. In space the tip is 1.4 to 1.8
+            // times as far from the wrist as the knuckle; folded fingers stay under 1.2
+            if world.count == HandShape.count {
+                let q = f * 4 + 1, far = distance(world[q + 3], world[0]) / max(0.001, distance(world[q], world[0]))
+                let way = world[q + 3] - world[q]
+                if -way.z > 0.72 * length(way) { s = max(s, CGFloat(far - 1.34) / 0.2) }
+            }
+            out.append(sure(s))
+        }
+        ring = clamp(0.5 + (0.42 - (p[4] - p[8]).length / k) / 0.3, 0, 1)
+    }
+
+    func mixed(_ b: FingerReading, _ k: CGFloat) -> FingerReading {
+        var r = self
+        for i in 0 ..< 5 { r.out[i] += (b.out[i] - r.out[i]) * k }
+        r.ring += (b.ring - r.ring) * k
+        return r
+    }
+}
+
 /// Which fingers are out, whether thumb and index finger touch, and which way a lone finger points
 public struct HandSign: Equatable, Hashable, Sendable {
     /// Bit 0 thumb ... bit 4 little finger
@@ -136,25 +159,24 @@ public struct HandSign: Equatable, Hashable, Sendable {
 
     init(fingers: UInt8, pinch: Bool, way: Int?) { self.fingers = fingers; self.pinch = pinch; self.way = way }
 
+    public init(_ h: HandShape) { self.init(FingerReading(h), h) }
+
     /// `before` = what this hand was a moment ago: a finger has to move clearly before it counts as changed
-    public init(_ h: HandShape, before: HandSign? = nil) {
+    init(_ f: FingerReading, _ h: HandShape, before: HandSign? = nil) {
         var bits: UInt8 = 0
-        func was(_ f: Int) -> Bool { before.map { $0.fingers & (1 << UInt8(f)) != 0 } ?? false }
-        for f in 1 ... 4 {
-            let reach = h.reach(f), straight = h.straightness(f)
-            if was(f) ? (reach > 1.06 && straight > 0.88) : (reach > 1.14 && straight > 0.93) { bits |= 1 << UInt8(f) }
+        for i in 0 ..< 5 {
+            let was = before.map { $0.fingers & (1 << UInt8(i)) != 0 }
+            if f.out[i] > (was == nil ? 0.5 : was! ? 0.40 : 0.60) { bits |= 1 << UInt8(i) }
         }
-        if h.thumbOut(was(0)) { bits |= 1 }
-        let gap = (h.joint(0, 3) - h.joint(1, 3)).length
-        // Touching tips count as a ring only when the index finger is bent and others are out: a fist has them close too
-        let ring = gap < (before?.pinch == true ? 0.46 : 0.34) && bits & 0b00010 == 0 && bits & 0b11000 != 0
-        if ring { bits &= ~UInt8(1) }
+        // Touching tips are a ring only with the other three fingers out: a fist has them close too
+        let ring = f.ring > (before?.pinch == true ? 0.35 : 0.5) && bits & 0b11100 == 0b11100
+        if ring { bits &= ~UInt8(0b00011) }
         fingers = bits
         pinch = ring
         way = nil
         if bits == 0b00001 || bits == 0b00010 {
-            let f = bits == 1 ? 0 : 1
-            let d = h.joint(f, 3) - (f == 0 ? h.joint(0, 1) : h.joint(1, 0))
+            let i = bits == 1 ? 0 : 1
+            let d = h.joint(i, 3) - (i == 0 ? h.joint(0, 1) : h.joint(1, 0))
             way = abs(d.x) > abs(d.y) * (before?.way.map { $0 % 2 == 0 } == true ? 1.4 : 0.9) ? (d.x > 0 ? 1 : 3) : (d.y > 0 ? 2 : 0)
         }
     }

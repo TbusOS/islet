@@ -25,17 +25,20 @@ public struct BodyFrame: Sendable {
         public var pitch: CGFloat
         /// Where the pupils are inside the eyes, -1...1 (x right, y down)
         public var gaze: CGPoint?
-        /// Eyelid height ÷ eye width, by screen side
-        public var eyeLeft: CGFloat
-        public var eyeRight: CGFloat
-        /// Mouth width ÷ face width, and mouth opening ÷ mouth width
-        public var mouthWidth: CGFloat
+        /// How closed each eye is, by screen side: about 0.1 open, 0.5 and more closed; 0...1 like the next ones
+        public var blinkLeft: CGFloat
+        public var blinkRight: CGFloat
+        /// Eyes wide open or eyebrows up
+        public var wide: CGFloat = 0
+        public var smiling: CGFloat
+        public var pucker: CGFloat = 0
+        /// Mouth opening ÷ mouth width
         public var mouthOpen: CGFloat
 
         public init(center: CGPoint, height: CGFloat, roll: CGFloat = 0, yaw: CGFloat = 0, pitch: CGFloat = 0, gaze: CGPoint? = nil,
-                    eyeLeft: CGFloat = 0.3, eyeRight: CGFloat = 0.3, mouthWidth: CGFloat = 0.36, mouthOpen: CGFloat = 0) {
+                    blinkLeft: CGFloat = 0.1, blinkRight: CGFloat = 0.1, smiling: CGFloat = 0, mouthOpen: CGFloat = 0) {
             self.center = center; self.height = height; self.roll = roll; self.yaw = yaw; self.pitch = pitch; self.gaze = gaze
-            self.eyeLeft = eyeLeft; self.eyeRight = eyeRight; self.mouthWidth = mouthWidth; self.mouthOpen = mouthOpen
+            self.blinkLeft = blinkLeft; self.blinkRight = blinkRight; self.smiling = smiling; self.mouthOpen = mouthOpen
         }
     }
 
@@ -43,8 +46,10 @@ public struct BodyFrame: Sendable {
         public var shoulder: CGPoint?
         public var elbow: CGPoint?
         public var wrist: CGPoint?
-        public init(shoulder: CGPoint? = nil, elbow: CGPoint? = nil, wrist: CGPoint? = nil) {
-            self.shoulder = shoulder; self.elbow = elbow; self.wrist = wrist
+        /// How sure the detector is of the wrist, 0...1
+        public var sure: CGFloat
+        public init(shoulder: CGPoint? = nil, elbow: CGPoint? = nil, wrist: CGPoint? = nil, sure: CGFloat = 1) {
+            self.shoulder = shoulder; self.elbow = elbow; self.wrist = wrist; self.sure = sure
         }
     }
 
@@ -53,7 +58,15 @@ public struct BodyFrame: Sendable {
         public var points: [CGPoint]
         /// The person's own right hand is on the mirror's right; nil = the detector can't tell
         public var side: ScreenSide?
-        public init(points: [CGPoint], side: ScreenSide?) { self.points = points; self.side = side }
+        /// The joints in space, metres around the middle of the hand; empty = only the picture is known
+        public var world: [SIMD3<Float>] = []
+        /// The same number as long as it is followed without a gap; 0 = not followed
+        public var id: Int
+        /// How sure `side` is, 0...1
+        public var sure: CGFloat
+        public init(points: [CGPoint], side: ScreenSide?, id: Int = 0, sure: CGFloat = 1) {
+            self.points = points; self.side = side; self.id = id; self.sure = sure
+        }
     }
 
     public var time: Double
@@ -99,9 +112,13 @@ public struct MirrorState: Sendable {
     public var mouthOpen: CGFloat = 0
     /// 0 usual ... 1 broad smile
     public var smile: CGFloat = 0
+    /// 0 usual ... 1 lips pushed forward
+    public var pucker: CGFloat = 0
     public var left: Hand?
     public var right: Hand?
     public var standing = false
+    /// What the last change of `standing` was based on, for the log
+    public var why = ""
     /// Where the body is, -1...1
     public var x = Track()
     /// Walked out of the picture on this side
@@ -139,6 +156,8 @@ public struct MirrorReader: Sendable {
     private var pitches: [(t: Double, v: CGFloat)] = []
     private var gazes: [(t: Double, v: CGFloat)] = []
     private var closed = false
+    /// For how many frames one eye has been closed and the other open
+    private var winking = 0
     private var roll = OneEuro(steady: 1.6, quick: 0.12)
     private var yaw = OneEuro(steady: 1.2, quick: 0.10)
     private var pitch = OneEuro(steady: 1.2, quick: 0.10)
@@ -148,6 +167,8 @@ public struct MirrorReader: Sendable {
     private var samples: [(y: CGFloat, h: CGFloat, shoulder: CGFloat?)] = []
     private var sitting: (y: CGFloat, h: CGFloat, shoulder: CGFloat?)?
     private var riseSince: Double?
+    /// The head's height over the last second
+    private var climb: [(t: Double, y: CGFloat)] = []
     private var lastSeen: Double?
     private var lastFaceTop: CGFloat = 1
     private var lastFace: Double?
@@ -158,6 +179,10 @@ public struct MirrorReader: Sendable {
         var x = OneEuro(steady: 2.0, quick: 1.6)
         var y = OneEuro(steady: 2.0, quick: 1.6)
         var seen: Double = -1
+        var id = 0
+        /// The wrist in the picture
+        var at = CGPoint.zero
+        var fingers: FingerReading?
         var shape: HandShape?
         var shapeSeen: Double = -1
         var sign: HandSign?
@@ -220,7 +245,7 @@ public struct MirrorReader: Sendable {
             state.hasFace = false
             if let t = lastFace, f.time - t > 0.5 {
                 (state.eyeLeft, state.eyeRight, closed) = (1, 1, false)
-                (state.mouthOpen, state.smile, state.gaze) = (0, 0, .zero)
+                (state.mouthOpen, state.smile, state.pucker, state.gaze) = (0, 0, 0, .zero)
                 (state.roll, state.yaw, state.pitch) = (Track(), Track(), Track())
                 roll.reset(); yaw.reset(); pitch.reset()
             }
@@ -237,30 +262,34 @@ public struct MirrorReader: Sendable {
         // Lowered eyelids pull the measured nod down for a moment: a blink is not a nod
         if !closed { state.pitch = pitch.add(clamp(face.pitch - Self.percentile(pitches, 0.5), -45, 45), f.time) }
 
-        // Eyelids: compared with this person's own open eyes (the 70th percentile of the last 3 s).
-        // Measured on real clips: open 0.23–0.33, closed 0.08–0.17
-        let mean = (face.eyeLeft + face.eyeRight) / 2
+        // Eyelids: how much more closed than this person's usual (some eyes read 0.05 when open, narrow ones 0.3)
+        let mean = (face.blinkLeft + face.blinkRight) / 2
         Self.remember(&eyes, mean, f.time, 3)
-        let open = max(0.01, Self.percentile(eyes, 0.7))
-        // Too far away the eyes are only a few pixels and the ratio is noise; turned far to the side one of them is hidden
-        if face.height > 0.09, eyes.count > 5, abs(face.yaw) < 50 {
-            let r = mean / open
-            if !closed, r < 0.70 {
-                closed = true
-                state.blinks += 1
-            } else if closed, r > 0.80 {
+        let open = eyes.count > 5 ? min(0.35, Self.percentile(eyes, 0.3)) : min(0.2, mean)
+        // Too far away the eyes are only a few pixels; turned far to the side one of them is hidden
+        if face.height > 0.07, abs(face.yaw) < 45 {
+            func lid(_ v: CGFloat) -> CGFloat { 1 - clamp((v - open - 0.12) / 0.26, 0, 1) }
+            var l = lid(face.blinkLeft), r = lid(face.blinkRight)
+            let apart = face.blinkLeft - face.blinkRight, other = min(face.blinkLeft, face.blinkRight)
+            // In a blink one lid can run ahead for a frame; a wink lasts
+            winking = abs(apart) > 0.17 && max(face.blinkLeft, face.blinkRight) > 0.28 && (other < 0.3 || abs(apart) > 0.25) ? winking + 1 : 0
+            if winking > 1 {
+                // One eye closed. The other one is always squeezed a little as well: that isn't what is meant
+                if apart > 0 { (l, r) = (0, max(r, 0.8)) } else { (l, r) = (max(l, 0.8), 0) }
                 closed = false
+            } else {
+                // Both together: small differences between the two are only noise
+                let both = lid(mean)
+                if !closed, both < 0.25 {
+                    closed = true
+                    state.blinks += 1
+                } else if closed, both > 0.6 {
+                    closed = false
+                }
+                (l, r) = closed && both < 0.5 ? (0, 0) : (both, both)
+                if both > 0.95 { (l, r) = (1 + 0.3 * clamp((face.wide - 0.25) / 0.4, 0, 1), 1 + 0.3 * clamp((face.wide - 0.25) / 0.4, 0, 1)) }
             }
-            func lid(_ v: CGFloat) -> CGFloat {
-                let r = v / open
-                // 0.62 of the usual height is what a landmark fit gives for closed lids
-                return r < 1 ? clamp((r - 0.62) / 0.26, 0, 1) : min(1.3, 1 + max(0, r - 1.12) * 1.5)
-            }
-            var l = lid(face.eyeLeft), r2 = lid(face.eyeRight)
-            // Both eyes nearly always move together: the two readings are only taken apart for a clear wink
-            if abs(face.eyeLeft - face.eyeRight) / open < 0.30 { (l, r2) = (lid(mean), lid(mean)) }
-            if closed, abs(l - r2) < 0.5 { (l, r2) = (0, 0) }
-            (state.eyeLeft, state.eyeRight) = (l, r2)
+            (state.eyeLeft, state.eyeRight) = (l, r)
         } else {
             (state.eyeLeft, state.eyeRight, closed) = (1, 1, false)
         }
@@ -271,15 +300,13 @@ public struct MirrorReader: Sendable {
             state.gaze = state.gaze + (CGPoint(x: clamp(g.x * 2.2, -1, 1), y: clamp(y * 2.2, -1, 1)) - state.gaze) * 0.45
         }
 
-        // The mouth: opening as it is, smile against this person's usual width
-        let o = clamp((face.mouthOpen - 0.10) / 0.60, 0, 1)
-        state.mouthOpen += (o - state.mouthOpen) * 0.75
-        Self.remember(&mouths, face.mouthWidth, f.time, 10)
-        if mouths.count > 15 {
-            let usual = max(0.01, Self.percentile(mouths, 0.35))
-            let s = clamp((face.mouthWidth / usual - 1.06) / 0.16, 0, 1)
-            state.smile += (s - state.smile) * 0.35
-        }
+        // The mouth: opening as it is, smile against this person's usual (some faces smile at rest)
+        let o = clamp((face.mouthOpen - 0.06) / 0.60, 0, 1)
+        state.mouthOpen += (o - state.mouthOpen) * 0.8
+        Self.remember(&mouths, face.smiling, f.time, 10)
+        let usual = mouths.count > 15 ? min(0.4, Self.percentile(mouths, 0.3)) : 0
+        state.smile += (clamp((face.smiling - usual - 0.12) / 0.45, 0, 1) - state.smile) * 0.4
+        state.pucker += (clamp((face.pucker - 0.35) / 0.45, 0, 1) - state.pucker) * 0.5
     }
 
     // MARK: Hands
@@ -298,13 +325,16 @@ public struct MirrorReader: Sendable {
             return
         }
 
-        // Which hand belongs to which arm: the nearer wrist; without wrists the detector's word, then the side it is on
+        // Left or right: the detector knows a left hand from a right one (right in more than 99% of 1296 test pictures).
+        // Where the hand was a moment ago and where the arm ends only decide when it isn't sure
         var mine: [ScreenSide: BodyFrame.Hand] = [:]
         func cost(_ h: BodyFrame.Hand, _ s: ScreenSide) -> CGFloat {
             let p = h.points[0]
-            if let w = f.arm(s).wrist { return CGPoint(x: (p.x - w.x) * f.aspect, y: p.y - w.y).length }
-            let hint: CGFloat = h.side == nil ? 0 : (h.side == s ? -0.1 : 0.1)
-            return 0.25 + hint - (p.x - middle.x) * s.sign * 0.5
+            func away(_ q: CGPoint) -> CGFloat { min(1, CGPoint(x: (p.x - q.x) * f.aspect, y: p.y - q.y).length / width) }
+            var c: CGFloat = h.side.map { $0 == s ? 0 : h.sure } ?? 0.5
+            if let t = hands[s], f.time - t.seen < 0.3 { c += h.id != 0 && t.id == h.id ? 0 : 0.35 * away(t.at) + 0.1 }
+            if let w = f.arm(s).wrist { c += 0.25 * f.arm(s).sure * away(w) } else { c += 0.12 - clamp((p.x - middle.x) * f.aspect / width * s.sign, -1, 1) * 0.12 }
+            return c
         }
         if f.hands.count == 1, let h = f.hands.first {
             mine[cost(h, .left) < cost(h, .right) ? .left : .right] = h
@@ -313,7 +343,7 @@ public struct MirrorReader: Sendable {
             let straight = cost(a, .left) + cost(b, .right), swapped = cost(b, .left) + cost(a, .right)
             (mine[.left], mine[.right]) = straight < swapped ? (a, b) : (b, a)
         }
-        for side in ScreenSide.allCases { readHand(side, mine[side], f, width: width, middle: middle) }
+        for side in ScreenSide.allCases { readHand(side, mine[side], mine[side == .left ? .right : .left], f, width: width, middle: middle) }
     }
 
     private mutating func dropHand(_ side: ScreenSide, _ t: Double) {
@@ -322,9 +352,22 @@ public struct MirrorReader: Sendable {
         hands[side] = nil
     }
 
-    private mutating func readHand(_ side: ScreenSide, _ hand: BodyFrame.Hand?, _ f: BodyFrame, width: CGFloat, middle: CGPoint) {
-        guard let wrist = hand?.points[0] ?? f.arm(side).wrist else { return dropHand(side, f.time) }
+    /// A wrist without a hand to it. The body search likes to put both wrists on the one raised hand, or to guess one at the
+    /// picture's edge: those would raise the islander's other arm for nothing
+    private func bareWrist(_ side: ScreenSide, _ other: BodyFrame.Hand?, _ f: BodyFrame, _ width: CGFloat) -> CGPoint? {
+        let arm = f.arm(side)
+        guard let w = arm.wrist, let e = arm.elbow, arm.sure > 0.5, w.x > 0.03, w.x < 0.97, w.y > 0.03, w.y < 0.97 else { return nil }
+        func away(_ q: CGPoint) -> CGFloat { CGPoint(x: (w.x - q.x) * f.aspect, y: w.y - q.y).length }
+        if let other, other.points.contains(where: { away($0) < width * 0.35 }) { return nil }
+        return away(e) > width * 0.2 ? w : nil
+    }
+
+    private mutating func readHand(_ side: ScreenSide, _ hand: BodyFrame.Hand?, _ other: BodyFrame.Hand?, _ f: BodyFrame, width: CGFloat, middle: CGPoint) {
+        guard let wrist = hand?.points[0] ?? bareWrist(side, other, f, width) else { return dropHand(side, f.time) }
         var h = hands[side] ?? HandTrack()
+        // Another hand than a moment ago: nothing of the old one's movement or fingers is left
+        if let hand, h.id != hand.id { (h.shape, h.fingers, h.sign, h.guess) = (nil, nil, nil, nil) }
+        (h.id, h.at) = (hand?.id ?? h.id, wrist)
         let rel = CGPoint(x: (wrist.x - middle.x) * f.aspect / width, y: (wrist.y - middle.y) / width)
         // Raised: anywhere above the belly. Down again only when clearly lower, so a hand at that height doesn't flicker.
         // A hand whose fingers can be seen may be lower than a bare wrist
@@ -345,13 +388,16 @@ public struct MirrorReader: Sendable {
                 h.shape = raw
             }
             h.shapeSeen = f.time
+            // Each finger is judged on its own and evened out over a few frames: one bad frame changes nothing
+            let read = FingerReading(raw, world: hand.world)
+            h.fingers = h.fingers?.mixed(read, 0.4) ?? read
             // A gesture counts once the same fingers have been out for a moment
-            let now = HandSign(h.shape!, before: h.sign)
+            let now = HandSign(h.fingers!, h.shape!, before: h.sign)
             if now != h.guess { (h.guess, h.guessSince) = (now, f.time) }
-            if f.time - h.guessSince >= 0.13 { h.sign = now } else if now != h.sign { out.sign = nil }
+            if f.time - h.guessSince >= 0.10 { h.sign = now }
             out.sign = h.sign == now ? now : nil
         } else if f.time - h.shapeSeen > 0.5 {
-            (h.shape, h.sign, h.guess) = (nil, nil, nil)
+            (h.shape, h.sign, h.guess, h.fingers) = (nil, nil, nil, nil)
         }
         out.shape = h.shape
 
@@ -374,11 +420,13 @@ public struct MirrorReader: Sendable {
 
     // MARK: Sitting or standing
 
+    /// Standing up = head and shoulders both go up by most of a head's height. The head alone isn't enough: it moves when
+    /// someone tilts it, leans back or stretches, and it is the first thing lost at the picture's edge
     private mutating func readPosture(_ f: BodyFrame) {
         guard state.present else {
             // Whoever comes back is measured again
             if let last = lastSeen, f.time - last > 4 {
-                firstSeen = nil; samples = []; sitting = nil
+                firstSeen = nil; samples = []; sitting = nil; climb = []
                 riseSince = nil
             }
             return
@@ -387,45 +435,73 @@ public struct MirrorReader: Sendable {
             guard let a = f.left.shoulder, let b = f.right.shoulder else { return nil }
             return (a.y + b.y) / 2
         }()
-
-        // The whole body in the picture settles it: standing thighs hang down, sitting ones point at the camera
-        if let hip = f.hip, let knee = f.knee, let sh = shoulder, hip.y - sh > 0.05 {
-            hold(knee.y - hip.y > (hip.y - sh) * 0.55, f.time)
-            return
+        if let face = f.face {
+            climb.removeAll { f.time - $0.t > 1 }
+            climb.append((f.time, face.center.y))
         }
 
-        guard let base = sitting else {
+        // The legs, when they can be seen: standing thighs hang down, sitting ones point at the camera
+        var legs: Bool?
+        if let hip = f.hip, let knee = f.knee, let sh = shoulder, hip.y - sh > 0.08, knee.y < 0.98 {
+            let k = (knee.y - hip.y) / (hip.y - sh)
+            legs = k > 0.68 ? true : k < 0.5 ? false : nil
+        }
+
+        guard var base = sitting else {
+            if let legs { hold(legs, f.time, "legs") }
             guard let face = f.face, let first = firstSeen else { return }
             samples.append((face.center.y, face.height, shoulder))
-            if f.time - first > 1.2, samples.count >= 5 {
+            if f.time - first > 1.2, samples.count >= 5, !state.standing {
                 func mid(_ v: [CGFloat]) -> CGFloat { v.sorted()[v.count / 2] }
                 let sh = samples.compactMap(\.shoulder)
-                sitting = (mid(samples.map(\.y)), mid(samples.map(\.h)), sh.isEmpty ? nil : mid(sh))
+                sitting = (mid(samples.map(\.y)), mid(samples.map(\.h)), sh.count * 2 < samples.count ? nil : mid(sh))
             }
             return
         }
-        // How far the head went up, in head heights. Head above the picture: ask the shoulders
-        let rise: CGFloat
-        if let face = f.face {
-            rise = (base.y - face.center.y) / base.h
-        } else if let sh = shoulder, let b = base.shoulder {
-            rise = (b - sh) / base.h
-        } else {
-            // Nothing to measure, but the head was last seen leaving through the top
-            if lastFaceTop < 0.06, let t = lastFace, f.time - t > 0.2 { hold(true, f.time) }
+
+        // How far they went up, in head heights
+        let head = f.face.map { (base.y - $0.center.y) / base.h }
+        var body: CGFloat?
+        if let sh = shoulder, let b = base.shoulder { body = (b - sh) / base.h }
+        let tilted = abs(state.roll.value) > 14
+        var rise: CGFloat
+        switch (head, body) {
+        case let (h?, b?): rise = min(h, b + 0.15)
+        // Without shoulders a tilted head says nothing, and a straight one has to go up further
+        case let (h?, nil): if tilted, !state.standing { return hold(false, f.time, "tilted") }; rise = h - (state.standing ? 0 : 0.3)
+        case let (nil, b?): rise = b
+        case (nil, nil):
+            // Nothing left to measure. The head left through the top, and it was on its way up: they stand right at the screen
+            if lastFaceTop < 0.05, let t = lastFace, f.time - t > 0.2, let low = climb.map(\.y).max(), let end = climb.last?.y, low - end > base.h * 0.45 {
+                hold(true, f.time, "over the top")
+            }
             return
         }
+        // Knees in the picture have a say: clearly sitting ones keep it down
+        if legs == false { rise = min(rise, 0.3) }
+        // Leaning over sideways moves everything as well, but the shoulders are no longer level
+        if !state.standing, let a = f.left.shoulder, let b = f.right.shoulder, abs(a.y - b.y) > 0.4 * abs(a.x - b.x) * f.aspect { rise = min(rise, 0.3) }
         if rise < -0.9 {
             // Was standing when first measured, and has sat down now
             sitting = nil; samples = []; firstSeen = f.time
-            hold(false, f.time)
+            hold(false, f.time, "sat down")
             return
         }
-        hold(rise > (state.standing ? 0.4 : 0.75), f.time)
+        hold(rise > (state.standing ? 0.4 : 0.75), f.time, "head \(Self.tenths(head)) shoulders \(Self.tenths(body))")
+        // Shifting on the chair moves the zero along slowly; standing up is much quicker than that
+        if !state.standing, riseSince == nil, let face = f.face, !tilted {
+            let k: CGFloat = 0.004
+            base.y += (face.center.y - base.y) * k
+            base.h += (face.height - base.h) * k
+            if let sh = shoulder { base.shoulder = base.shoulder.map { $0 + (sh - $0) * k } ?? sh }
+            sitting = base
+        }
     }
 
+    private static func tenths(_ v: CGFloat?) -> String { v.map { String(format: "%+.1f", Double($0)) } ?? "?" }
+
     /// Changes only after a quarter of a second
-    private mutating func hold(_ up: Bool, _ t: Double) {
+    private mutating func hold(_ up: Bool, _ t: Double, _ why: String) {
         if up == state.standing {
             riseSince = nil
             return
@@ -436,6 +512,7 @@ public struct MirrorReader: Sendable {
         }
         if t - since > 0.25 {
             state.standing = up
+            state.why = why
             riseSince = nil
         }
     }

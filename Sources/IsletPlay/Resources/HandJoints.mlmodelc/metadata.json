@@ -1,0 +1,103 @@
+[
+  {
+    "shortDescription" : "21 joints of one hand in a 224 x 224 crop, turned upright",
+    "metadataOutputVersion" : "3.0",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 63)",
+        "shortDescription" : "",
+        "shape" : "[1, 63]",
+        "name" : "joints",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 1)",
+        "shortDescription" : "",
+        "shape" : "[1, 1]",
+        "name" : "presence",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 1)",
+        "shortDescription" : "",
+        "shape" : "[1, 1]",
+        "name" : "handed",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 63)",
+        "shortDescription" : "",
+        "shape" : "[1, 63]",
+        "name" : "world",
+        "type" : "MultiArray"
+      }
+    ],
+    "version" : "float16\/1",
+    "modelParameters" : [
+
+    ],
+    "author" : "Google (MediaPipe Hand Landmarker, hand_landmarks_detector), converted to Core ML",
+    "specificationVersion" : 7,
+    "storagePrecision" : "Float16",
+    "license" : "Apache License 2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios16.cast" : 5,
+      "Ios16.add" : 9,
+      "Ios16.mul" : 1,
+      "Ios16.sigmoid" : 2,
+      "Ios16.relu6" : 32,
+      "Ios16.linear" : 4,
+      "Ios16.reduceMean" : 1,
+      "Ios16.conv" : 47
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "stateSchema" : [
+
+    ],
+    "isUpdatable" : "0",
+    "availability" : {
+      "macOS" : "13.0",
+      "tvOS" : "16.0",
+      "visionOS" : "1.0",
+      "watchOS" : "9.0",
+      "iOS" : "16.0",
+      "macCatalyst" : "16.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "height" : "224",
+        "colorspace" : "RGB",
+        "isOptional" : "0",
+        "width" : "224",
+        "isColor" : "1",
+        "formattedType" : "Image (Color 224 × 224)",
+        "hasSizeFlexibility" : "0",
+        "type" : "Image",
+        "shortDescription" : "",
+        "name" : "image"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source" : "milinternal",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-23"
+    },
+    "generatedClassName" : "HandJoints",
+    "method" : "predict"
+  }
+]

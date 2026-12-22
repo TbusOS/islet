@@ -2,50 +2,74 @@ import CoreVideo
 import Foundation
 import Vision
 
-/// Finds the face, the body and the hands in one camera frame with Apple's Vision framework, on this device.
-/// The frame is dropped right after; only the points in `BodyFrame` leave this class.
+/// Finds the body in one camera frame with Apple's Vision framework, which also says where faces and hands are; the models
+/// in `FacePoints` and `HandJoints` then read those closely. All of it on this device. The frame is dropped right after; only the points in `BodyFrame` leave this class.
 /// The three searches run side by side, so a frame costs about as much as the slowest one. Use it from one queue
 public final class BodyReader {
     private let handlers = (0 ..< 3).map { _ in VNSequenceRequestHandler() }
-    private let boxes = VNSequenceRequestHandler()
     /// How many bodies the last frame had: with company in the picture more hands are looked for, to pick the right ones
     private var company = 1
+    private let hands: HandTracker?
+    private let face: FaceTracker?
+    private var count = 0
 
-    public init() {}
+    public init() {
+        hands = HandTracker()
+        face = FaceTracker()
+    }
+
+    /// Whether the models could be loaded
+    public var ready: Bool { hands != nil && face != nil }
 
     public func read(_ image: CVPixelBuffer, time: Double) -> BodyFrame {
         let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         var frame = BodyFrame(time: time, aspect: size.width / max(1, size.height))
-        let faces = VNDetectFaceLandmarksRequest()
+        let faces = VNDetectFaceRectanglesRequest()
         let bodies = VNDetectHumanBodyPoseRequest()
-        let hands = VNDetectHumanHandPoseRequest()
-        hands.maximumHandCount = company > 1 ? 6 : 2
-        let handlers = handlers, boxes = boxes
-        DispatchQueue.concurrentPerform(iterations: 3) { i in
+        let search = VNDetectHumanHandPoseRequest()
+        search.maximumHandCount = company > 1 ? 6 : 4
+        let handlers = handlers, hands = hands, face = face
+        // What is being followed doesn't have to be searched for in every frame, only checked now and then
+        count += 1
+        let wantHands = hands.map { !$0.full } ?? true || count % 5 == 0
+        let wantFace = face.map { !$0.following } ?? true || count % 7 == 0
+        var seen: BodyFrame.Face?
+        DispatchQueue.concurrentPerform(iterations: 4) { i in
             switch i {
             case 0:
-                // Revision 3 of the box finder is the one that measures how far the head is turned and nodding
-                let box = VNDetectFaceRectanglesRequest()
-                box.revision = VNDetectFaceRectanglesRequestRevision3
-                try? boxes.perform([box], on: image)
-                guard let found = box.results, !found.isEmpty else { return }
-                faces.inputFaceObservations = [found.max { $0.boundingBox.height < $1.boundingBox.height }!]
-                try? handlers[0].perform([faces], on: image)
+                if wantFace { try? handlers[0].perform([faces], on: image) }
+                // Several people: the nearest one (the biggest face)
+                let near = (faces.results ?? []).max { $0.boundingBox.height < $1.boundingBox.height }
+                seen = face?.read(image, found: near.map {
+                    let b = $0.boundingBox
+                    return (CGRect(x: b.minX * size.width, y: (1 - b.maxY) * size.height, width: b.width * size.width, height: b.height * size.height),
+                            -CGFloat($0.roll?.doubleValue ?? 0))
+                })
             case 1: try? handlers[1].perform([bodies], on: image)
-            default: try? handlers[2].perform([hands], on: image)
+            case 2: if wantHands { try? handlers[2].perform([search], on: image) }
+            default: hands?.follow(image)
             }
         }
+        frame.face = seen
 
-        // Several people: the nearest one (the biggest face)
-        let face = (faces.results ?? []).max { $0.boundingBox.height < $1.boundingBox.height }
-        if let face { frame.face = Self.face(face, size: size) }
         let people = bodies.results ?? []
         let faceX = frame.face?.center.x
         let body = people.min { a, b in Self.distance(a, faceX) < Self.distance(b, faceX) }
         if let body { Self.fill(&frame, from: body) }
-        frame.hands = (hands.results ?? []).compactMap(Self.hand)
+        if let hands {
+            var found = Self.candidates(search.results ?? [], frame, size)
+            if people.count > 1 {
+                // Someone else is in the picture: only hands at the end of this person's own arms count
+                let ends = [frame.left, frame.right].compactMap { a in a.wrist.map { CGPoint(x: (1 - $0.x) * size.width, y: $0.y * size.height) } }
+                let near: CGFloat = if let a = frame.left.shoulder, let b = frame.right.shoulder { abs(a.x - b.x) * size.width * 0.55 } else { 0 }
+                func mine(_ p: CGPoint) -> Bool { ends.contains { ($0 - p).length < near } }
+                hands.keep(mine)
+                found.removeAll { !mine($0.wrist) }
+            }
+            hands.add(found, image)
+            frame.hands = hands.hands(size)
+        }
         company = people.count
-        if company > 1 { frame.hands = Self.own(frame.hands, in: frame) }
         return frame
     }
 
@@ -64,10 +88,11 @@ public final class BodyReader {
 
     private static func fill(_ f: inout BodyFrame, from o: VNHumanBodyPoseObservation) {
         // In a mirror the person's left stays on the screen's left
-        f.left = .init(shoulder: joint(o, .leftShoulder), elbow: joint(o, .leftElbow), wrist: joint(o, .leftWrist))
-        f.right = .init(shoulder: joint(o, .rightShoulder), elbow: joint(o, .rightElbow), wrist: joint(o, .rightWrist))
-        f.hip = joint(o, .root)
-        if let a = joint(o, .leftKnee, 0.4), let b = joint(o, .rightKnee, 0.4) {
+        func sure(_ n: VNHumanBodyPoseObservation.JointName) -> CGFloat { CGFloat((try? o.recognizedPoint(n))?.confidence ?? 0) }
+        f.left = .init(shoulder: joint(o, .leftShoulder), elbow: joint(o, .leftElbow), wrist: joint(o, .leftWrist), sure: sure(.leftWrist))
+        f.right = .init(shoulder: joint(o, .rightShoulder), elbow: joint(o, .rightElbow), wrist: joint(o, .rightWrist), sure: sure(.rightWrist))
+        f.hip = joint(o, .root, 0.5)
+        if let a = joint(o, .leftKnee, 0.5), let b = joint(o, .rightKnee, 0.5) {
             f.knee = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
         }
     }
@@ -78,79 +103,31 @@ public final class BodyReader {
         .littleMCP, .littlePIP, .littleDIP, .littleTip,
     ]
 
-    private static func hand(_ o: VNHumanHandPoseObservation) -> BodyFrame.Hand? {
-        guard let all = try? o.recognizedPoints(.all) else { return nil }
-        let p = handJoints.compactMap { all[$0] }
-        // A hand coming into the picture has joints without a position: wait until they are all there
-        guard p.count == HandShape.count, p[0].confidence > 0.3, p.allSatisfy({ $0.confidence > 0.05 }),
-              p.map(\.confidence).reduce(0, +) / Float(p.count) > 0.45 else { return nil }
-        let side: ScreenSide? = switch o.chirality {
-        case .left: .left
-        case .right: .right
-        default: nil
-        }
-        return .init(points: p.map { mirrored($0.location) }, side: side)
-    }
-
-    /// Someone else is in the picture: only hands at the end of this person's own arms count
-    private static func own(_ hands: [BodyFrame.Hand], in f: BodyFrame) -> [BodyFrame.Hand] {
-        guard let a = f.left.shoulder, let b = f.right.shoulder else { return [] }
-        let near = abs(a.x - b.x) * f.aspect * 0.55
-        return [f.left.wrist, f.right.wrist].compactMap { w in
-            guard let w else { return nil }
-            func away(_ h: BodyFrame.Hand) -> CGFloat { hypot((h.points[0].x - w.x) * f.aspect, h.points[0].y - w.y) }
-            return hands.min { away($0) < away($1) }.flatMap { away($0) < near ? $0 : nil }
-        }
-    }
-
-    private static func face(_ o: VNFaceObservation, size: CGSize) -> BodyFrame.Face {
-        let box = o.boundingBox
-        let center = mirrored(CGPoint(x: box.midX, y: box.midY))
-        var out = BodyFrame.Face(center: center, height: box.height)
-        // Vision's yaw grows towards the picture's right; in the mirror that is the left
-        out.yaw = -CGFloat(o.yaw?.doubleValue ?? 0) * 180 / .pi
-        out.pitch = CGFloat(o.pitch?.doubleValue ?? 0) * 180 / .pi
-        guard let marks = o.landmarks else { return out }
-
-        // Head tilt from the line between the eyes: finer than Vision's own roll, which comes in steps
-        func points(_ r: VNFaceLandmarkRegion2D?) -> [CGPoint] { r?.pointsInImage(imageSize: size) ?? [] }
-        func middle(_ p: [CGPoint]) -> CGPoint {
-            CGPoint(x: p.map(\.x).reduce(0, +) / CGFloat(max(1, p.count)), y: p.map(\.y).reduce(0, +) / CGFloat(max(1, p.count)))
-        }
-        let a = points(marks.leftEye), b = points(marks.rightEye)
-        guard a.count > 3, b.count > 3 else { return out }
-        // By where they are, not by name: seen by the camera, the smaller x is on the mirror's right
-        let (camLeft, camRight) = middle(a).x < middle(b).x ? (a, b) : (b, a)
-        let l = middle(camLeft), r = middle(camRight)
-        let slope = atan2(r.y - l.y, r.x - l.x)
-        out.roll = slope * 180 / .pi
-
-        /// Height ÷ width with the head's tilt taken out
-        func ratio(_ p: [CGPoint]) -> CGFloat {
-            let m = middle(p), c = cos(-slope), s = sin(-slope)
-            let q = p.map { CGPoint(x: ($0.x - m.x) * c - ($0.y - m.y) * s, y: ($0.x - m.x) * s + ($0.y - m.y) * c) }
-            let w = (q.map(\.x).max() ?? 0) - (q.map(\.x).min() ?? 0), h = (q.map(\.y).max() ?? 0) - (q.map(\.y).min() ?? 0)
-            return h / max(1, w)
-        }
-        out.eyeRight = ratio(camLeft)
-        out.eyeLeft = ratio(camRight)
-        // Pupils inside the eyes, with the head's tilt taken out
-        if let p1 = points(marks.leftPupil).first, let p2 = points(marks.rightPupil).first {
-            let (pl, pr) = middle(a).x < middle(b).x ? (p1, p2) : (p2, p1)
-            func inside(_ pupil: CGPoint, _ eye: [CGPoint]) -> CGPoint {
-                let xs = eye.map(\.x), w = max(1, (xs.max() ?? 1) - (xs.min() ?? 0))
-                let mid = CGPoint(x: ((xs.max() ?? 0) + (xs.min() ?? 0)) / 2, y: middle(eye).y)
-                let d = (pupil - mid).rotated(-slope * 180 / .pi)
-                return CGPoint(x: -d.x / (w / 2), y: -d.y / (w / 2))
+    /// Where to look for hands that are not followed yet: what Vision's hand search found, then the ends of the arms
+    private static func candidates(_ found: [VNHumanHandPoseObservation], _ f: BodyFrame, _ size: CGSize) -> [HandTracker.Candidate] {
+        // The picture as the camera sees it, in pixels, y down
+        var out: [HandTracker.Candidate] = found.compactMap { o in
+            guard let all = try? o.recognizedPoints(.all) else { return nil }
+            func P(_ n: VNHumanHandPoseObservation.JointName) -> CGPoint? {
+                guard let p = all[n], p.confidence > 0.1 else { return nil }
+                return CGPoint(x: p.location.x * size.width, y: (1 - p.location.y) * size.height)
             }
-            out.gaze = (inside(pl, camLeft) + inside(pr, camRight)) * 0.5
+            let p = TurnedBox.steady.compactMap { P(handJoints[$0]) }
+            guard let wrist = P(.wrist), let knuckle = P(.middleMCP) ?? P(.indexMCP) ?? P(.ringMCP), p.count >= 6,
+                  let box = TurnedBox(p, wrist: wrist, knuckles: knuckle) else { return nil }
+            let side: ScreenSide? = switch o.chirality {
+            case .left: .left
+            case .right: .right
+            default: nil
+            }
+            return .init(box: box, wrist: wrist, side: side)
         }
-        let lips = points(marks.outerLips), inner = points(marks.innerLips)
-        if lips.count > 3 {
-            let w = (lips.map(\.x).max() ?? 0) - (lips.map(\.x).min() ?? 0)
-            out.mouthWidth = w / max(1, hypot(r.x - l.x, r.y - l.y))
+        for s in ScreenSide.allCases {
+            let a = f.arm(s)
+            guard let e = a.elbow, let w = a.wrist, a.sure > 0.4 else { continue }
+            func raw(_ p: CGPoint) -> CGPoint { CGPoint(x: (1 - p.x) * size.width, y: p.y * size.height) }
+            if let box = TurnedBox(elbow: raw(e), wrist: raw(w)) { out.append(.init(box: box, wrist: raw(w), side: nil)) }
         }
-        if inner.count > 3 { out.mouthOpen = ratio(inner) }
         return out
     }
 }

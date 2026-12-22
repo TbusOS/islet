@@ -12,8 +12,9 @@ update this file in the same change.
 2. [Swift packages](#2-swift-packages)
 3. [Inside GhosttyKit (prebuilt libghostty)](#3-inside-ghosttykit-prebuilt-libghostty)
 4. [Fonts](#4-fonts)
-5. [Not bundled: installed separately on the host](#5-not-bundled-installed-separately-on-the-host)
-6. [License texts](#6-license-texts)
+5. [Recognition models](#5-recognition-models)
+6. [Not bundled: installed separately on the host](#6-not-bundled-installed-separately-on-the-host)
+7. [License texts](#7-license-texts)
 
 ## 1. Summary
 
@@ -152,7 +153,23 @@ The Commit Mono repository also has an MIT `LICENSE` next to its `LICENSE-FONT`.
 The font files themselves state OFL-1.1 in their metadata, and the license file
 shipped next to them is OFL-1.1.
 
-## 5. Not bundled: installed separately on the host
+## 5. Recognition models
+
+"Play with It" on the home page uses three models from Google's
+[MediaPipe](https://github.com/google-ai-edge/mediapipe), licensed under the
+Apache License 2.0 according to their model cards. They are in
+`Sources/IsletPlay/Resources` and are copied into the app.
+
+| File | MediaPipe model | Model card |
+|---|---|---|
+| `HandJoints.mlmodelc` | Hand landmark (full) | [Hand Tracking](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Hand%20Tracking%20(Lite_Full)%20with%20Fairness%20Oct%202021.pdf) |
+| `FacePoints.mlmodelc` | Face landmark | [Face Mesh V2](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Face%20Mesh%20V2.pdf) |
+| `FaceLooks.mlmodelc` | Face blendshapes | [Blendshape V2](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Blendshape%20V2.pdf) |
+
+Changes: converted from TensorFlow Lite to Core ML; the weights are unchanged.
+None of MediaPipe's own software is included.
+
+## 6. Not bundled: installed separately on the host
 
 These are not part of islet and are not shipped with it. The user installs them
 on the Mac that runs the sessions.
@@ -163,7 +180,7 @@ on the Mac that runs the sessions.
 - **Claude Code**, by Anthropic, under Anthropic's own terms.
 - **Tailscale** (only for direct connections), under Tailscale's own terms.
 
-## 6. License texts
+## 7. License texts
 
 ### 6.1 Apache License 2.0
 

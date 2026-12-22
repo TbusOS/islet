@@ -1,0 +1,80 @@
+[
+  {
+    "shortDescription" : "52 facial expressions from 146 points of a face",
+    "metadataOutputVersion" : "3.0",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 52)",
+        "shortDescription" : "",
+        "shape" : "[1, 52]",
+        "name" : "scores",
+        "type" : "MultiArray"
+      }
+    ],
+    "version" : "float16\/1",
+    "modelParameters" : [
+
+    ],
+    "author" : "Google (MediaPipe Face Landmarker, face_blendshapes), converted to Core ML",
+    "specificationVersion" : 7,
+    "storagePrecision" : "Float32",
+    "license" : "Apache License 2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Concat" : 1,
+      "Ios16.rsqrt" : 8,
+      "Ios16.mul" : 34,
+      "SliceByIndex" : 3,
+      "Ios16.sub" : 9,
+      "Transpose" : 21,
+      "Ios16.sqrt" : 1,
+      "Ios16.sigmoid" : 1,
+      "Ios16.square" : 8,
+      "Ios16.add" : 24,
+      "Ios16.reduceMean" : 18,
+      "Ios16.realDiv" : 1,
+      "Ios16.conv" : 19,
+      "Ios16.reduceSum" : 1,
+      "Ios16.relu" : 8,
+      "Ios16.reshape" : 3,
+      "Identity" : 1
+    },
+    "computePrecision" : "Mixed (Float32, Int32)",
+    "stateSchema" : [
+
+    ],
+    "isUpdatable" : "0",
+    "availability" : {
+      "macOS" : "13.0",
+      "tvOS" : "16.0",
+      "visionOS" : "1.0",
+      "watchOS" : "9.0",
+      "iOS" : "16.0",
+      "macCatalyst" : "16.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 146 × 2)",
+        "shortDescription" : "",
+        "shape" : "[1, 146, 2]",
+        "name" : "points",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-23",
+      "com.github.apple.coremltools.source" : "milinternal"
+    },
+    "generatedClassName" : "FaceLooks",
+    "method" : "predict"
+  }
+]

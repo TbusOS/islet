@@ -69,6 +69,7 @@
 "%@ has learned %@ gestures. Show another" = "%@ has learned %@ gestures. Show another";
 "islet may not use the camera. Allow it in System Settings, under Privacy & Security" = "islet may not use the camera. Allow it in System Settings, under Privacy & Security";
 "No camera found on this Mac" = "No camera found on this Mac";
+"Files for recognizing you are missing from the app. Download islet again" = "Files for recognizing you are missing from the app. Download islet again";
 "The camera couldn't be turned on" = "The camera couldn't be turned on";
 "%@ (iPhone: lock it and stand it up)" = "%@ (iPhone: lock it and stand it up)";
 "Stop Playing" = "Stop Playing";

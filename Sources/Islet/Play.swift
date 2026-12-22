@@ -65,7 +65,7 @@ final class PlayBrain: NSObject, ObservableObject {
     /// out of sight (looking something up in another window doesn't end the game)
     static let awayLimit = 60.0, hiddenLimit = 30.0
     private var hiddenSince: Double?
-    private static let learnedKey = "play.learnedGestures", nameKey = "play.name", askedKey = "play.nameAsked"
+    private static let learnedKey = "play.learnedGestures.2", nameKey = "play.name", askedKey = "play.nameAsked"
     static let nameLength = 12
 
     override init() {
@@ -316,6 +316,9 @@ final class PlayBrain: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.camera == .on else { return }
+                    if s.standing != (self.puppet.mirror?.standing ?? false) {
+                        AppLog.write("和它玩：\(s.standing ? "站起来" : "坐下")（\(s.why)）") // l10n-ignore: log only
+                    }
                     self.puppet.mirror = s
                     self.took(s)
                     self.timing = t
@@ -597,6 +600,7 @@ struct PlayBar: View {
         case .denied: L("islet may not use the camera. Allow it in System Settings, under Privacy & Security")
         case .none: L("No camera found on this Mac")
         case .busy: L("The camera couldn't be turned on")
+        case .models: L("Files for recognizing you are missing from the app. Download islet again")
         }
     }
 

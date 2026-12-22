@@ -69,6 +69,7 @@
 "%@ has learned %@ gestures. Show another" = "%@学会了 %@ 个手势，再教一个";
 "islet may not use the camera. Allow it in System Settings, under Privacy & Security" = "islet 没有摄像头权限。请在「系统设置 → 隐私与安全性 → 摄像头」里打开";
 "No camera found on this Mac" = "这台 Mac 上没有找到摄像头";
+"Files for recognizing you are missing from the app. Download islet again" = "App 里缺少识别用的文件，请重新下载 islet";
 "The camera couldn't be turned on" = "摄像头打不开";
 "%@ (iPhone: lock it and stand it up)" = "%@（iPhone：先锁屏、架好）";
 "Stop Playing" = "不玩了";

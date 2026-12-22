@@ -7,7 +7,7 @@ another Mac. The sessions keep running on that Mac (the "host"); islet shows
 their live terminal screens, lets you type into them, and tells you when one
 needs you. Close the laptop, open it again, and the sessions are still there.
 
-It is an early version (0.3). Download it from the
+It is an early version (0.3.1). Download it from the
 [Releases](https://github.com/TbusOS/islet/releases) page (Apple silicon Mac,
 macOS 26). Look around with made-up sessions first, or connect your own Mac. You
 can also [build it from source](#build-from-source).
@@ -52,9 +52,9 @@ it around, throw it; click it and it does a trick. You can give it a name.
 turning your head, blinking, where you look, opening your mouth, waving, and
 hand signs with all five fingers. The first time it sees a sign it has to
 think; after that it knows it. Play as long as you like. The camera is off
-until you click that button. Pictures are analyzed on your Mac with Apple's
-Vision framework and are never saved or sent anywhere, and the camera turns
-itself off after a minute with nobody in front of it, or when you leave the page
+until you click that button. Pictures are analyzed on your Mac, by Apple's
+Vision framework and three small models that come with the app, and are never
+saved or sent anywhere. The camera turns itself off after a minute with nobody in front of it, or when you leave the page
 or lock the screen.
 
 ## Features

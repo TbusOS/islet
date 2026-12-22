@@ -37,6 +37,8 @@ public struct PuppetPose: Equatable, Sendable {
     public var eyeLeft: CGFloat = 1
     public var eyeRight: CGFloat = 1
     public var mouthOpen: CGFloat = 0
+    /// Lips pushed forward
+    public var pucker: CGFloat = 0
     public var smile: CGFloat = 0
     public var mood = PuppetMood.calm
     public var blush: CGFloat = 0
@@ -46,11 +48,17 @@ public struct PuppetPose: Equatable, Sendable {
     /// 0 = sitting, 1 = standing on its feet
     public var legs: CGFloat = 0
     /// How much of `lift` only keeps a leaning, sitting body on the island. It is not off the ground then
-    public var leanLift: CGFloat { abs(sin(tilt * .pi / 180)) * 9 * (1 - legs) }
+    public var leanLift: CGFloat { abs(sin(tilt * .pi / 180)) * 3 * (1 - legs) }
+    /// 0 = its bottom stays put when it leans, 1 = the whole body turns (hanging in the air)
+    public var stiff: CGFloat = 0
     public var stride: CGFloat = 0
     public var walking: CGFloat = 0
-    /// Three dots over its head while it works out a gesture
+    /// It is working out a gesture: a puzzled face, and three dots over its head
     public var think: CGFloat = 0
+    /// Got it: a few rays over its head, 1 fading to 0
+    public var idea: CGFloat = 0
+    /// Which side it looks and pulls its mouth to while it thinks, -1...1
+    public var ponder: CGFloat = 0
     public var asleep: CGFloat = 0
     /// For the moving bits (dizzy spirals, sleep letters, thinking dots)
     public var clock: Double = 0
@@ -106,6 +114,7 @@ public struct Puppet: Sendable {
     private var tricksShown = 0
     /// The name bubble is open on the right: hands it raises on its own go up on the left, so they don't cover the text
     public var rightIsTaken = false
+    private var ideaAt = -10.0
     private var handsDownSince = 0.0
     private var askedAt = -100.0
     /// “Can you do this one?”: the gesture it is waiting for while playing, and how often the person did it
@@ -119,12 +128,17 @@ public struct Puppet: Sendable {
         var x = Spring(50), y = Spring(74), pop = Spring()
         var out: CGFloat = 0
         var target: HandShape?
-        /// A gesture being worked out, and when it is done
+        /// A gesture being worked out, and for how long it has been looked at
         var puzzling: HandSign?
-        var solvedAt = 0.0
+        var studied = 0.0
+        /// Something else has been seen since then; a moment of it (a badly read frame) doesn't count
+        var otherSince: Double?
     }
 
     public init() {}
+
+    /// How long it thinks about a gesture it has never seen
+    public static let study = 0.95
 
     /// The filter's and `follow`'s share of the delay for a movement at an ordinary speed, tuned together with the filter for little delay, little overshoot and a still picture when the person is still
     private static let lag = 0.030
@@ -246,7 +260,7 @@ public struct Puppet: Sendable {
         stepArms(dt, seen, ahead)
         stepFace(dt, seen, ahead)
         // Only the bits that move by themselves need the time; without it equal poses are equal and nothing is redrawn
-        pose.clock = pose.think > 0 || pose.asleep > 0 || pose.mood == .dizzy ? now : 0
+        pose.clock = pose.think > 0 || pose.idea > 0 || pose.asleep > 0 || pose.mood == .dizzy ? now : 0
     }
 
     // MARK: Body: sitting, held, falling, walking
@@ -320,6 +334,7 @@ public struct Puppet: Sendable {
         let speed = abs(x.v)
         ease(&pose.walking, to: walk && speed > 6 ? 1 : 0, 0.07, dt)
         pose.stride += abs(x.x - before) * 0.13
+        ease(&pose.stiff, to: body == .held || body == .falling && lift.x > 14 ? 1 : 0, 0.10, dt)
         ease(&legs, to: legsGoal, legsGoal > legs ? 0.09 : 0.14, dt)
         rise.step(to: legs, hz: 4.5, damping: calm ? 1 : 0.6, dt)
 
@@ -329,7 +344,7 @@ public struct Puppet: Sendable {
             // The same way and by the same angle as the person's head, on top of a slight lean from walking
             tilt.x = clamp(s.roll.ahead(ahead, most: 6), -55, 55) * follow(dt) + tilt.x * (1 - follow(dt))
             tilt.v = 0
-            pose.tilt = tilt.x + tiltGoal * pose.walking * 0.4
+            pose.tilt = tilt.x + tiltGoal * pose.walking * 0.4 - (calm ? 0 : pose.ponder * pose.think * 6)
         } else {
             tilt.step(to: tiltGoal, hz: calm ? 5 : 2.6, damping: calm ? 1 : 0.38, dt)
             pose.tilt = tilt.x
@@ -386,8 +401,15 @@ public struct Puppet: Sendable {
                 trick = nil
                 quick = true
                 goal = Self.place(h.x.ahead(ahead, most: 0.22), h.y.ahead(ahead, most: 0.22), side, apart: apart)
-                shape = watch(h, side, &a)
+                shape = watch(h, side, &a, dt)
                 if a.puzzling != nil { thinking = true }
+            } else if seen != nil, body == .seated || body == .falling, let busy = arms[side == .left ? .right : .left]!.puzzling, busy != .open {
+                // The chin rests on the free fist, which taps it
+                (a.puzzling, a.target, showing[side]) = (nil, nil, nil)
+                out = 1
+                let tap = calm ? 0 : max(0, sin(clock * 11)) * 2.4
+                goal = CGPoint(x: 50 + s * 13, y: 108 - tap)
+                shape = HandShape.make([], turned: s * -14, side: side)
             } else {
                 a.puzzling = nil
                 showing[side] = nil
@@ -451,15 +473,27 @@ public struct Puppet: Sendable {
         ease(&pose.think, to: thinking ? 1 : 0, thinking ? 0.06 : 0.09, dt)
     }
 
-    /// Fingers: an open hand is copied at once. Any other gesture it looks at, works out for a moment, and then shows
-    /// with joy; from then on its fingers follow the person's for as long as the gesture stays the same
-    private mutating func watch(_ h: MirrorState.Hand, _ side: ScreenSide, _ a: inout Arm) -> HandShape {
+    /// Fingers: an open hand is copied at once. Any other gesture it looks at, works out for a moment while its own hand
+    /// tries it, and then shows with joy; from then on its fingers follow the person's for as long as the gesture stays the same
+    private mutating func watch(_ h: MirrorState.Hand, _ side: ScreenSide, _ a: inout Arm, _ dt: Double) -> HandShape {
+        /// While it thinks: two half-hearted tries between an open hand and the real thing
+        func attempt(_ goal: HandShape?) -> HandShape {
+            guard let goal, a.puzzling != nil else { return a.target ?? .open(side) }
+            let k = calm ? 0.3 : 0.62 * pow(sin(a.studied / Self.study * 2 * .pi), 2)
+            return HandShape.open(side).mixed(goal, CGFloat(k))
+        }
         guard let shape = h.shape else {
             a.puzzling = nil
             return a.target ?? .open(side)
         }
-        guard let sign = h.sign else { return a.target ?? .open(side) }
-        let clean = shape.tidied(sign, side: side, by: 0.5)
+        let clean = h.sign.map { shape.tidied($0, side: side, by: 0.5) }
+        if let puzzle = a.puzzling, h.sign != puzzle {
+            // Fingers move and frames are misread: it only gives up after a while of something else
+            if a.otherSince == nil { a.otherSince = clock }
+            if clock - a.otherSince! < 0.28 { return attempt(clean) }
+            (a.puzzling, a.otherSince) = (nil, nil)
+        }
+        guard let sign = h.sign, let clean else { return a.target ?? .open(side) }
         if sign == .open || sign == showing[side] || sign.fingers == 0b11110 && showing[side] == .open {
             a.puzzling = nil
             if sign == .open { showing[side] = .open }
@@ -469,12 +503,12 @@ public struct Puppet: Sendable {
         // The first time it has to work a gesture out; one it knows comes at once
         let known = learned.contains(sign.lesson)
         if !known {
-            if a.puzzling != sign {
-                a.puzzling = sign
-                a.solvedAt = clock + 0.6
-            }
-            guard clock >= a.solvedAt else { return a.target ?? .open(side) }
+            if a.puzzling != sign { (a.puzzling, a.studied) = (sign, 0) }
+            a.otherSince = nil
+            a.studied += dt
+            guard a.studied >= Self.study else { return attempt(clean) }
             learned.insert(sign.lesson)
+            ideaAt = clock
         }
         a.puzzling = nil
         a.target = clean
@@ -488,7 +522,7 @@ public struct Puppet: Sendable {
             if !calm, body == .seated { stretch.v += 3.2; lift.v += 110; body = .falling }
         }
         // Joy shows in its eyes for a new one only: otherwise they stay the person's
-        if !known { feel(.happy, 0.9) }
+        if !known { feel(.happy, 1.2) }
         if !calm {
             a.pop.v += known ? 2.5 : 6
             // Proud of a new one: a little jump
@@ -502,7 +536,7 @@ public struct Puppet: Sendable {
     private mutating func stepFace(_ dt: Double, _ seen: MirrorState?, _ ahead: Double) {
         if mood != .calm, clock > moodUntil { mood = .calm }
         var yaw: CGFloat = 0, pitch: CGFloat = 0, gaze = CGPoint.zero
-        var left: CGFloat = 1, right: CGFloat = 1, open: CGFloat = 0, smile: CGFloat = 0
+        var left: CGFloat = 1, right: CGFloat = 1, open: CGFloat = 0, smile: CGFloat = 0, pucker: CGFloat = 0
         var tau = 0.07
 
         // Someone came, or walked away
@@ -531,6 +565,7 @@ public struct Puppet: Sendable {
             (left, right) = (s.eyeLeft, s.eyeRight)
             open = s.mouthOpen
             smile = s.smile
+            pucker = s.pucker
         } else if let side = peekSide {
             // Looks after them, and back now and then
             yaw = side.sign * (sin(clock * 1.1) > -0.6 ? 38 : -20)
@@ -540,13 +575,17 @@ public struct Puppet: Sendable {
             faceAlone(&yaw, &pitch, &gaze)
         }
 
-        // Thinking: eyes up to the raised hand, small mouth. The head stays the person's
+        // Thinking: it looks up at the hand, then away to the other side, one eye narrowed and the mouth pulled aside
+        let side: CGFloat = arms[.right]!.puzzling != nil ? 1 : -1, studied = max(arms[.left]!.studied, arms[.right]!.studied)
+        ease(&pose.ponder, to: studied < Self.study * 0.55 ? side : -side, 0.05, dt)
         if pose.think > 0.05, seen != nil {
-            let side: CGFloat = arms[.right]!.puzzling != nil ? 1 : -1
-            gaze = CGPoint(x: side * 0.9, y: -0.8)
-            if left > 0.4 { (left, right) = (max(left, 1), max(right, 1)) }
-            open = max(open, 0.10)
+            gaze = CGPoint(x: pose.ponder * 0.95, y: -0.95)
+            let narrow = 0.55, wide = 1.18
+            if left > 0.4 { (left, right) = pose.ponder > 0 ? (narrow, wide) : (wide, narrow) }
+            open = 0
+            pitch -= 5
         }
+        pose.idea = CGFloat(clamp(1 - (clock - ideaAt) / 0.9, 0, 1))
 
         // Its own blinks; in front of the camera the person's are copied instead
         if seen == nil {
@@ -563,11 +602,12 @@ public struct Puppet: Sendable {
         ease(&pose.eyeLeft, to: left, 0.016, dt)
         ease(&pose.eyeRight, to: right, 0.016, dt)
         ease(&pose.mouthOpen, to: open, 0.022, dt)
+        ease(&pose.pucker, to: pucker, 0.04, dt)
         ease(&pose.smile, to: max(smile, mood == .happy ? 1 : 0), 0.05, dt)
         ease(&pose.blush, to: mood == .happy || smile > 0.6 ? 1 : 0, 0.12, dt)
         ease(&pose.asleep, to: asleep ? 1 : 0, 0.3, dt)
         // A closed eye wins over a happy one: the blink has to be seen
-        pose.mood = asleep ? .sleepy : (seen?.eyesClosed == true && mood == .happy ? .calm : mood)
+        pose.mood = asleep ? .sleepy : (mood == .happy && seen.map { min($0.eyeLeft, $0.eyeRight) < 0.35 } == true ? .calm : mood)
     }
 
     /// No camera: it watches the pointer, looks around when nothing happens, and dozes off after a while

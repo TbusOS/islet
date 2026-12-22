@@ -83,18 +83,20 @@ public enum PuppetArt {
             island(pose, colors, c, walk: walk, front: false)
             legs(pose, colors, me)
         }
+        // Head and face lean by the full angle; the body bends and its bottom stays where it sits
         var lean = me
-        lean.translateBy(x: 50, y: 88)
+        lean.translateBy(x: hinge.x, y: hinge.y)
         lean.rotate(by: .degrees(pose.tilt))
-        lean.translateBy(x: -50, y: -88)
+        lean.translateBy(x: -hinge.x, y: -hinge.y)
         var b = lean
         b.translateBy(x: 50, y: ground)
         b.scaleBy(x: 1 / sqrt(max(0.3, pose.stretch)), y: pose.stretch)
         b.translateBy(x: -50, y: -ground)
         for side in ScreenSide.allCases { arm(pose, side, colors, me, behind: true) }
         sprout(pose, colors, b)
-        b.stroke(IslanderOutline.body, with: .color(colors.rim), lineWidth: 2)
-        b.fill(IslanderOutline.body, with: .color(colors.body))
+        let outline = body(pose)
+        me.stroke(outline, with: .color(colors.rim), lineWidth: 2)
+        me.fill(outline, with: .color(colors.body))
         face(pose, colors, b)
         if pose.legs <= 0.98 {
             // Sitting: the island hides the body's bottom. It fades out of the way while the feet come out
@@ -104,6 +106,27 @@ public enum PuppetArt {
         }
         for side in ScreenSide.allCases { arm(pose, side, colors, me, behind: false) }
         notes(pose, colors, me)
+    }
+
+    /// What head and body turn around
+    static let hinge = CGPoint(x: 50, y: 80)
+
+    /// `IslanderOutline.body`, stretched and bent: everything from the cheeks up turns, the bottom doesn't
+    private static func body(_ pose: PuppetPose) -> Path {
+        let wide = 1 / sqrt(max(0.3, pose.stretch))
+        func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let p = CGPoint(x: 50 + (x - 50) * wide, y: ground - (ground - y) * pose.stretch), t = clamp((94 - y) / 8, 0, 1)
+            let bent = t * t * (3 - 2 * t), k = bent + (1 - bent) * pose.stiff
+            return p + (p.rotated(pose.tilt, around: hinge) - p) * k
+        }
+        var p = Path()
+        p.move(to: P(50, 24))
+        p.addCurve(to: P(86, 70), control1: P(71, 24), control2: P(86, 45))
+        p.addCurve(to: P(50, 94), control1: P(86, 86), control2: P(76, 94))
+        p.addCurve(to: P(14, 70), control1: P(24, 94), control2: P(14, 86))
+        p.addCurve(to: P(50, 24), control1: P(14, 45), control2: P(29, 24))
+        p.closeSubpath()
+        return p
     }
 
     // MARK: Island
@@ -178,7 +201,8 @@ public enum PuppetArt {
             guard q > 0.12 else { continue }
             let lid = side == .left ? pose.eyeLeft : pose.eyeRight
             var arc = Path()
-            switch pose.mood {
+            // A puzzled face goes before any mood
+            switch pose.think > 0.3 ? .calm : pose.mood {
             case .happy:
                 arc.move(to: CGPoint(x: e.x - 6 * q, y: e.y + 2.5))
                 arc.addQuadCurve(to: CGPoint(x: e.x + 6 * q, y: e.y + 2.5), control: CGPoint(x: e.x, y: e.y - 8))
@@ -235,10 +259,25 @@ public enum PuppetArt {
     }
 
     private static func mouth(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
-        let (m, q) = onHead(0, 78, pose)
+        var (m, q) = onHead(0, 78, pose)
+        if pose.think > 0.3 {
+            // A small mouth pulled to one side, a little wavy: "hm"
+            m.x += pose.ponder * 4 * pose.think
+            var p = Path()
+            p.move(to: CGPoint(x: m.x - 4.6 * q, y: m.y + 1.2))
+            p.addCurve(to: CGPoint(x: m.x + 4.6 * q, y: m.y - 0.6), control1: CGPoint(x: m.x - 1.6 * q, y: m.y - 3.4), control2: CGPoint(x: m.x + 1.2 * q, y: m.y + 3.6))
+            c.stroke(p, with: .color(colors.ink.opacity(0.85)), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
+            return
+        }
         let sad = pose.mood == .sad || pose.mood == .dizzy
         let o = pose.mood == .surprised ? max(0.35, pose.mouthOpen) : pose.mouthOpen
-        let s = pose.smile, w = (3.2 + 3.0 * s + 2.2 * o) * q
+        let s = pose.smile, w = (3.2 + 3.0 * s + 2.2 * o) * q * (1 - 0.45 * pose.pucker)
+        if o < 0.35, pose.pucker > 0.3 {
+            // A small round mouth
+            let r = 1.7 + 0.9 * pose.pucker + 4 * o
+            c.fill(Path(ellipseIn: CGRect(x: m.x - r * q, y: m.y - r * 0.9, width: 2 * r * q, height: 2.2 * r)), with: .color(colors.ink.opacity(0.9)))
+            return
+        }
         if o < 0.07 {
             var p = Path()
             p.move(to: CGPoint(x: m.x - w, y: m.y - (sad ? -1.5 : 0.5)))
@@ -268,7 +307,7 @@ public enum PuppetArt {
         guard a.out > 0.03 else { return }
         let s = side.sign
         // The root sits on the leaning body
-        let root = CGPoint(x: 50 + s * 31 / sqrt(max(0.4, pose.stretch)), y: ground - (ground - 72) * pose.stretch).rotated(pose.tilt, around: CGPoint(x: 50, y: 88))
+        let root = CGPoint(x: 50 + s * 31 / sqrt(max(0.4, pose.stretch)), y: ground - (ground - 72) * pose.stretch).rotated(pose.tilt, around: hinge)
         let wrist = CGPoint(x: root.x + (a.hand.x - root.x) * a.out, y: root.y + (a.hand.y - root.y) * a.out)
         // The elbow hangs outwards and down, more so the nearer the hand is
         let d = wrist - root, slack = max(0, 46 - d.length) * 0.75
@@ -307,7 +346,7 @@ public enum PuppetArt {
             c.stroke(p, with: .color(colors.shade), style: StrokeStyle(lineWidth: width + 2 * edge, lineCap: .round, lineJoin: .round))
             c.stroke(p, with: .color(colors.body), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
         }
-        let sign = (1 ... 4).map { h.reach($0) > 1.1 && h.straightness($0) > 0.9 }
+        let out = FingerReading(h).out, sign = (1 ... 4).map { out[$0] > 0.5 }
         // Straight fingers, little one first, so the index finger lies on top
         for f in (1 ... 4).reversed() where sign[f - 1] { stroke(f) }
         // The palm, slightly smaller than the joints because of its thick round edge
@@ -336,11 +375,24 @@ public enum PuppetArt {
 
     private static func notes(_ pose: PuppetPose, _ colors: PuppetColors, _ c: GraphicsContext) {
         if pose.think > 0.02 {
+            // Growing dots, up and away from the head
             for i in 0 ..< 3 {
-                let beat = max(0, sin(pose.clock * 9 - Double(i) * 0.9))
-                let r = (1.7 + 0.35 * CGFloat(i)) * pose.think, y = 4 - CGFloat(i) * 3.4 - CGFloat(beat) * 2.4
-                c.fill(Path(ellipseIn: CGRect(x: 44 + CGFloat(i) * 6 - r, y: y - r - 5, width: 2 * r, height: 2 * r)),
-                       with: .color(colors.note.opacity((0.45 + 0.55 * beat) * Double(pose.think))))
+                let beat = max(0, sin(pose.clock * 8 - Double(i) * 1.1)), n = CGFloat(i)
+                let r = (2.1 + 1.0 * n) * pose.think * CGFloat(0.85 + 0.25 * beat)
+                let at = CGPoint(x: 57 + n * 9.5, y: 1 - n * 5.5 - CGFloat(beat) * 1.8)
+                c.fill(Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r)),
+                       with: .color(colors.note.opacity((0.6 + 0.4 * beat) * Double(pose.think))))
+            }
+        }
+        if pose.idea > 0.02 {
+            // Rays that shoot out and thin away
+            let t = 1 - pose.idea, near = 5 + 9 * sqrt(t), far = near + 7 * pose.idea
+            for i in 0 ..< 5 {
+                let a = CGFloat(-150 + i * 30) * .pi / 180
+                var p = Path()
+                p.move(to: CGPoint(x: 50 + cos(a) * near * 1.5, y: 2 + sin(a) * near))
+                p.addLine(to: CGPoint(x: 50 + cos(a) * far * 1.5, y: 2 + sin(a) * far))
+                c.stroke(p, with: .color(colors.sprout.opacity(Double(min(1, pose.idea * 1.6)))), style: StrokeStyle(lineWidth: 2.6 * pose.idea + 0.6, lineCap: .round))
             }
         }
         if pose.asleep > 0.02 {

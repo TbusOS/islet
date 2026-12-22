@@ -41,11 +41,11 @@ private struct Rehearsal {
     }
 }
 
-private func person(_ t: Double, x: CGFloat = 0.5, y: CGFloat = 0.45, roll: CGFloat = 0, eyes: CGFloat = 0.3, mouth: CGFloat = 0,
+private func person(_ t: Double, x: CGFloat = 0.5, y: CGFloat = 0.45, roll: CGFloat = 0, eyes: CGFloat = 0.1, mouth: CGFloat = 0,
                     right: (CGPoint, HandShape)? = nil, left: (CGPoint, HandShape)? = nil) -> BodyFrame {
     let aspect: CGFloat = 16.0 / 9, h: CGFloat = 0.22
     var f = BodyFrame(time: t, aspect: aspect)
-    f.face = .init(center: CGPoint(x: x, y: y), height: h, roll: roll, eyeLeft: eyes, eyeRight: eyes, mouthOpen: mouth)
+    f.face = .init(center: CGPoint(x: x, y: y), height: h, roll: roll, blinkLeft: eyes, blinkRight: eyes, mouthOpen: mouth)
     func shoulder(_ s: CGFloat) -> CGPoint { CGPoint(x: x + s * 0.17 / aspect, y: y + h * 1.1) }
     f.left.shoulder = shoulder(-1)
     f.right.shoulder = shoulder(1)
@@ -104,6 +104,9 @@ func selfTestPlay() {
         check("play-tidy", bad.isEmpty, bad.isEmpty ? "\(tried) hands keep their fingers; direction off by at most \(String(format: "%.1f", worst))°" : bad.prefix(8).joined(separator: ", "))
     }
 
+    // The models are found in the bundle and run
+    check("play-models", BodyReader().ready, "hands and face")
+
     // Head tilt: same way, same angle, little lag. Truth: ±25° in two seconds, seen 50 ms late
     do {
         var r = Rehearsal(), worst: CGFloat = 0, sum: CGFloat = 0, plain: CGFloat = 0, n: CGFloat = 0
@@ -131,7 +134,7 @@ func selfTestPlay() {
     do {
         var r = Rehearsal(), shutAt: Double?, openAt: Double?, shut = 0
         r.run(3, { person($0) })
-        r.run(1.5, { person($0, eyes: $0 >= 3.5 && $0 < 3.63 ? 0.12 : 0.3) }) { t, p in
+        r.run(1.5, { person($0, eyes: $0 >= 3.5 && $0 < 3.63 ? 0.6 : 0.1) }) { t, p in
             if p.pose.eyeLeft < 0.3 { shut += 1; if shutAt == nil { shutAt = t } } else if shutAt != nil, openAt == nil, p.pose.eyeLeft > 0.8 { openAt = t }
         }
         let a = (shutAt ?? 9) - 3.5, b = (openAt ?? 9) - 3.63
@@ -142,9 +145,16 @@ func selfTestPlay() {
         check("play-mouth", open > 0.9 && r.puppet.pose.mouthOpen < 0.1, "open \(String(format: "%.2f", open)), closed again \(String(format: "%.2f", r.puppet.pose.mouthOpen))")
         var wink = Rehearsal(), l: CGFloat = 1, rr: CGFloat = 0
         wink.run(3, { person($0) })
-        wink.run(0.5, { var f = person($0); f.face?.eyeLeft = 0.1; return f })
+        // The other eye is always squeezed a little as well
+        wink.run(0.5, { var f = person($0); f.face?.blinkLeft = 0.6; f.face?.blinkRight = 0.25; return f })
         (l, rr) = (wink.puppet.pose.eyeLeft, wink.puppet.pose.eyeRight)
-        check("play-wink", l < 0.3 && rr > 0.8, "left \(String(format: "%.2f", l)) right \(String(format: "%.2f", rr))")
+        let happy = wink.puppet.pose.mood == .happy
+        wink.run(1, { person($0) })
+        // One lid a frame ahead of the other is still a blink of both
+        var apart: CGFloat = 0, began = false
+        wink.run(0.3, { t in var f = person(t, eyes: t > 4.6 ? 0.6 : 0.1); if t > 4.6, !began { began = true; f.face?.blinkRight = 0.2 }; return f }) { _, p in apart = max(apart, abs(p.pose.eyeLeft - p.pose.eyeRight)) }
+        check("play-wink", l < 0.3 && rr > 0.7 && !happy && apart < 0.3,
+              String(format: "left %.2f right %.2f; an uneven blink: %.2f apart", l, rr, apart))
     }
 
     // Hands: the right one is the right one, an open hand at once, a new gesture after a thought, a known one at once
@@ -155,11 +165,11 @@ func selfTestPlay() {
         r.run(0.6, { person($0, right: (spot, .make([0, 1, 2, 3, 4]))) }) { t, p in if up == nil, p.pose.right.out > 0.8 { up = t - 2.5 } }
         check("play-hand", (up ?? 9) < 0.25 && r.puppet.pose.left.out < 0.05 && r.puppet.showing[.right] == .open, "right hand up after \(Int((up ?? 9) * 1000)) ms, left stays in")
         let from = r.t
-        r.run(1.4, { person($0, right: (spot, .make([1, 2]))) }) { t, p in
+        r.run(1.7, { person($0, right: (spot, .make([1, 2]))) }) { t, p in
             thought = max(thought, p.pose.think)
             if first == nil, p.showing[.right]?.name == "two" { first = t - from }
         }
-        check("play-think", (first ?? 0) > 0.55 && (first ?? 9) < 1.0 && thought > 0.8 && r.puppet.copied == 1, "first time: shows it after \(Int((first ?? 9) * 1000)) ms, dots \(String(format: "%.1f", thought))")
+        check("play-think", (first ?? 0) > 0.8 && (first ?? 9) < 1.5 && thought > 0.8 && r.puppet.copied == 1, "first time: shows it after \(Int((first ?? 9) * 1000)) ms, dots \(String(format: "%.1f", thought))")
         r.run(0.5, { person($0, right: (spot, .make([0, 1, 2, 3, 4]))) })
         let again = r.t
         thought = 0
@@ -174,6 +184,67 @@ func selfTestPlay() {
         var third: Double?
         fresh.run(1, { person($0, right: (spot, .make([1, 2]))) }) { t, p in if third == nil, p.showing[.right] != nil { third = t - 2 } }
         check("play-remember-later", (third ?? 9) < 0.30, "after a restart with the saved list: \(Int((third ?? 9) * 1000)) ms")
+    }
+
+    // Both hands, each its own gesture; the detector's side counts even when the arms' ends are given the wrong way round
+    do {
+        let known: Set<Int> = Set(([[1, 2], [1], [0], [4]] as [Set<Int>]).map { HandSign(HandShape.make($0)).lesson })
+        var bad: [String] = []
+        for swapped in [false, true] {
+            for (l, rr) in [([1, 2], [1]), ([0, 1, 2, 3, 4], [4])] as [(Set<Int>, Set<Int>)] {
+                var r = Rehearsal()
+                r.puppet.learned = known
+                r.run(2, { person($0) })
+                r.run(0.6, { t in
+                    var f = person(t, right: (spot, .make(rr)), left: (CGPoint(x: -spot.x, y: spot.y), .make(l, side: .left)))
+                    if swapped { (f.left.wrist, f.right.wrist) = (f.right.wrist, f.left.wrist) }
+                    return f
+                })
+                let want = (HandSign(.make(l, side: .left)).name, HandSign(.make(rr)).name)
+                let got = (r.puppet.showing[.left]?.name ?? "-", r.puppet.showing[.right]?.name ?? "-")
+                if got != want { bad.append("\(want) → \(got)\(swapped ? " swapped" : "")") }
+            }
+        }
+        // Only the left hand: nothing goes up on the right
+        var one = Rehearsal(), wrong: CGFloat = 0
+        one.run(2, { person($0) })
+        one.run(1, { person($0, left: (CGPoint(x: -spot.x, y: spot.y), .make([0, 1, 2, 3, 4], side: .left))) }) { _, p in wrong = max(wrong, p.pose.right.out) }
+        if one.puppet.pose.left.out < 0.9 || wrong > 0.05 { bad.append("left alone: \(one.puppet.pose.left.out) right \(wrong)") }
+        check("play-hands", bad.isEmpty, bad.isEmpty ? "two different hands at once, and the left one alone" : bad.joined(separator: ", "))
+    }
+
+    // Now and then a finger is misread for a frame or two: it goes on thinking and learns the right gesture
+    do {
+        var r = Rehearsal(), at: Double?
+        r.run(2.5, { person($0) })
+        r.run(2, { t in
+            let n = Int((t - 2.5) * 30)
+            return person(t, right: (spot, .make((3 ... 6).contains(n % 13) ? [1] : [1, 2])))
+        }) { t, p in if at == nil, p.showing[.right]?.name == "two" { at = t - 2.5 } }
+        check("play-misread", (at ?? 9) < 2.0 && r.puppet.copied == 1, "four of thirteen frames wrong: shown after \(Int((at ?? 9) * 1000)) ms, \(r.puppet.copied) learned")
+    }
+
+    // Tilting the head, leaning back or forward and leaning over is not standing up
+    do {
+        var bad: [String] = []
+        let moves: [(String, (Double, inout BodyFrame) -> Void)] = [
+            ("tilt", { t, f in let a = 30 * sin(t * 2); f.face?.roll = a; f.face?.center.x += a * 0.002; f.face?.center.y -= abs(a) * 0.001 }),
+            ("tilt, no shoulders", { t, f in let a = 35 * sin(t * 2); f.face?.roll = a; f.face?.center.y -= abs(a) * 0.004; f.left.shoulder = nil; f.right.shoulder = nil }),
+            // Without shoulders a tipped head that goes up says nothing
+            ("tilt and stretch, no shoulders", { t, f in let a = 35 * sin(t * 2); f.face?.roll = a; f.face?.center.y -= abs(a) * 0.008; f.left.shoulder = nil; f.right.shoulder = nil }),
+            ("lean out, face lost", { t, f in let k = CGFloat(max(0, sin(t * 1.5))); f.left.shoulder?.y -= 0.38 * k; f.right.shoulder?.y -= 0.06 * k; if k > 0.5 { f.face = nil } }),
+            ("tilt, face lost at the top", { t, f in let a = 40 * sin(t * 2); f.face?.roll = a; f.face?.center.y = 0.13 - abs(a) * 0.001; if abs(a) > 32 { f.face = nil } }),
+            ("lean back", { t, f in let k = CGFloat(0.5 - 0.5 * cos(t * 1.5)); f.face?.height *= 1 - 0.25 * k; f.face?.center.y += 0.06 * k }),
+            ("lean in", { t, f in let k = CGFloat(0.5 - 0.5 * cos(t * 1.5)); f.face?.height *= 1 + 0.4 * k; f.face?.center.y -= 0.06 * k }),
+            ("lean over", { t, f in let k = CGFloat(sin(t * 1.5)); f.face?.roll = 35 * k; f.left.shoulder?.y += 0.1 * k; f.right.shoulder?.y -= 0.1 * k; f.face?.center.x += 0.1 * k }),
+        ]
+        for (name, move) in moves {
+            var r = Rehearsal(), legs: CGFloat = 0
+            r.run(2.5, { person($0) })
+            r.run(8, { t in var f = person(t); move(t - 2.5, &f); return f }) { _, p in legs = max(legs, p.pose.legs) }
+            if legs > 0.05 { bad.append("\(name): legs \(String(format: "%.1f", legs)), \(r.reader.state.why)") }
+        }
+        check("play-seated", bad.isEmpty, bad.isEmpty ? "\(moves.count) ways of moving on the chair, never up" : bad.joined(separator: "; "))
     }
 
     // What it learned it can also do by itself: on a click, and to invite the person, who then does the same

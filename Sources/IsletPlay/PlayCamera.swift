@@ -14,7 +14,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         public let phone: Bool
     }
 
-    public enum Failure: Error, Equatable, Sendable { case none, denied, busy }
+    public enum Failure: Error, Equatable, Sendable { case none, denied, busy, models }
 
     /// Milliseconds, averaged: recognition alone, and from the exposure until the points are ready
     public struct Timing: Equatable, Sendable {
@@ -26,7 +26,8 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     private let work = DispatchQueue(label: "islet.play.camera", qos: .userInteractive)
     private let session = AVCaptureSession()
-    private let reader = BodyReader()
+    /// The models are only in memory while someone plays. Used on `work` alone
+    private var reader: BodyReader?
     private var mirror = MirrorReader()
     private var report: (@Sendable (MirrorState, Timing) -> Void)?
     private var timing = Timing()
@@ -68,16 +69,24 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             work.async {
                 do {
+                    // Before the camera goes on: without the models it would see nobody
+                    guard self.wake() else { throw Failure.models }
                     try self.open(device)
                     self.report = report
                     self.mirror = MirrorReader()
                     self.session.startRunning()
                     done.resume()
                 } catch {
-                    done.resume(throwing: Failure.busy)
+                    self.reader = nil
+                    done.resume(throwing: error as? Failure ?? .busy)
                 }
             }
         }
+    }
+
+    private func wake() -> Bool {
+        if reader == nil { reader = BodyReader() }
+        return reader!.ready
     }
 
     public func stop() {
@@ -85,6 +94,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         film = nil
         work.async {
             self.report = nil
+            self.reader = nil
             if self.session.isRunning { self.session.stopRunning() }
             // Without inputs the camera and its light are certainly released
             self.session.beginConfiguration()
@@ -148,6 +158,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     private func handle(_ image: CVPixelBuffer, time: Double) {
+        guard let reader else { return }
         let begin = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         let state = mirror.read(reader.read(image, time: time))
         let end = CMClockGetTime(CMClockGetHostTimeClock()).seconds
@@ -164,6 +175,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                      report: @escaping @Sendable (MirrorState, Timing) -> Void) {
         work.async { self.report = report; self.mirror = MirrorReader() }
         film = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self, self.work.sync(execute: { self.wake() }) else { return failed() }
             // Kept here: a track only points at its asset weakly
             let asset = AVURLAsset(url: url)
             repeat {
@@ -181,7 +193,6 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     let due = begin + CMSampleBufferGetPresentationTimeStamp(sample).seconds
                     let wait = due - CMClockGetTime(CMClockGetHostTimeClock()).seconds
                     if wait > 0 { try? await Task.sleep(for: .seconds(wait)) } else if wait < -0.05 { continue }
-                    guard let self else { return }
                     self.work.sync { self.handle(image, time: due) }
                 }
             } while loop && !Task.isCancelled

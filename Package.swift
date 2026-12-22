@@ -58,6 +58,8 @@ let package = Package(
         .target(
             name: "IsletPlay",
             path: "Sources/IsletPlay",
+            // The hand and face models, already compiled for Core ML
+            resources: [.copy("Resources/HandJoints.mlmodelc"), .copy("Resources/FacePoints.mlmodelc"), .copy("Resources/FaceLooks.mlmodelc")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
