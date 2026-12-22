@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>islet: a native Mac window onto Claude Code on your other Mac</title>
+<meta name="description" content="Claude Code runs on the Mac in the corner. islet is a native macOS app that shows those sessions live on the Mac you're sitting at, and lets you answer with one key. Open source.">
+<meta name="theme-color" content="#0c2f3c">
+<link rel="canonical" href="https://tbusos.github.io/islet/">
+<link rel="alternate" hreflang="en" href="https://tbusos.github.io/islet/?lang=en">
+<link rel="alternate" hreflang="zh-Hans" href="https://tbusos.github.io/islet/?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://tbusos.github.io/islet/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="islet">
+<meta property="og:url" content="https://tbusos.github.io/islet/">
+<meta property="og:title" content="Let the other Mac do the work.">
+<meta property="og:description" content="islet is a native macOS window onto the Claude Code sessions on your other Mac. Someone lives in it.">
+<meta property="og:image" content="https://tbusos.github.io/islet/assets/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A small oat-colored creature with a green sprout waves from a black island in a calm green sea.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/img/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<script>
+/* Language before the first paint: ?lang= wins, then the last choice, then the browser */
+(function (d) {
+  var h = d.documentElement, l = (/[?&]lang=(zh|en)\b/.exec(location.search) || [])[1];
+  try { l = l || localStorage.getItem('islet.lang'); } catch (e) {}
+  l = l || (/^zh\b/i.test(navigator.language || '') ? 'zh' : 'en');
+  h.className = 'js';
+  if (l === 'zh') { h.lang = 'zh-Hans'; d.title = 'islet：坐在这台 Mac 前，看那台 Mac 上的 Claude Code 干活'; }
+})(document);
+</script>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#ask"><span lang="en">Skip to the app</span><span lang="zh-Hans">跳到正文</span></a>
+
+<header class="bar">
+  <a class="isle brand" href="#top" aria-label="islet">
+    <svg viewBox="10 0 80 96" width="22" height="26" aria-hidden="true"><path fill="#6EDEA2" d="M48 18v9h4v-9ZM50 19Q46 2 29 6Q33 23 50 19ZM50 19Q53 6 66 9Q63 22 50 19Z"/><path fill="#D8D2C4" d="M50 24C71 24 86 45 86 70C86 86 76 94 50 94C24 94 14 86 14 70C14 45 29 24 50 24Z"/><ellipse cx="37" cy="64" rx="6.5" ry="8.5" fill="#0F1C22"/><ellipse cx="63" cy="64" rx="6.5" ry="8.5" fill="#0F1C22"/></svg>
+    <b>islet</b>
+  </a>
+  <nav class="isle" aria-label="islet">
+    <div class="lang" role="group" aria-label="Language / 语言">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="zh" aria-pressed="false" lang="zh-Hans" class="keep">中文</button>
+    </div>
+    <a class="bar-link" href="https://github.com/TbusOS/islet">GitHub</a>
+    <a class="bar-get" href="#get"><span lang="en">Download</span><span lang="zh-Hans">下载</span></a>
+  </nav>
+</header>
+
+<main id="world">
+
+<!-- 1. Morning. You are here, the work is over there -->
+<section class="hero" id="top">
+  <div class="sky" aria-hidden="true">
+    <div class="haze"></div>
+    <svg class="far-hill" viewBox="0 0 200 30" preserveAspectRatio="none"><path d="M0 30C22 12 40 16 62 11S104 0 126 9S176 20 200 30Z"/></svg>
+    <div class="far" id="far">
+      <div class="far-crew"><span data-mini="lagoon bud edit"></span><span data-mini="iris triple read"></span><i class="box"><i></i></i><span data-mini="sage single think"></span></div>
+      <svg class="mound" viewBox="0 0 200 40" preserveAspectRatio="none"><path d="M0 40C9 16 52 0 100 0C148 0 191 16 200 40Z"/></svg>
+    </div>
+  </div>
+  <div class="sea" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+
+  <div class="hero-copy">
+    <h1><span lang="en">Let the other Mac <br class="phone">do the work.</span><span lang="zh-Hans">活儿，<br class="phone">让那台 Mac 去干。</span></h1>
+    <p class="lead">
+      <span lang="en">Claude Code runs on the Mac in the corner. islet is your window onto it, from the Mac you’re sitting at.</span>
+      <span lang="zh-Hans">Claude Code 在角落那台 Mac 上跑，你坐在这台 Mac 前。<br class="wide">islet 就是中间那扇窗。</span>
+    </p>
+    <p class="cta">
+      <a class="btn solid" href="https://github.com/TbusOS/islet/releases/latest"><span lang="en">Download for Mac</span><span lang="zh-Hans">下载 Mac 版</span></a>
+      <a class="btn glass" href="#ask"><span lang="en">See what it does</span><span lang="zh-Hans">看它怎么用</span></a>
+    </p>
+  </div>
+
+  <div class="home" data-perch="hero">
+    <svg class="nojs-islander" viewBox="0 0 100 90" aria-hidden="true"><path fill="#6EDEA2" d="M48 18v9h4v-9ZM50 19Q46 2 29 6Q33 23 50 19ZM50 19Q53 6 66 9Q63 22 50 19Z"/><path fill="#D8D2C4" d="M50 24C71 24 86 45 86 70C86 86 76 94 50 94C24 94 14 86 14 70C14 45 29 24 50 24Z"/><ellipse cx="37" cy="64" rx="6.5" ry="8.6" fill="#0F1C22"/><ellipse cx="63" cy="64" rx="6.5" ry="8.6" fill="#0F1C22"/><circle cx="34.8" cy="60.6" r="2.2" fill="#F4F0E7"/><circle cx="60.8" cy="60.6" r="2.2" fill="#F4F0E7"/><path d="M46.8 77.5Q50 81.6 53.2 77.5" fill="none" stroke="#0F1C22" stroke-width="2.1" stroke-linecap="round"/></svg>
+    <svg class="mound" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F0E7" stop-opacity=".34"/><stop offset=".6" stop-color="#F4F0E7" stop-opacity=".03"/></linearGradient></defs><path d="M0 100C9 40 52 0 100 0C148 0 191 40 200 100Z" fill="#000"/><path d="M0 100C9 40 52 0 100 0C148 0 191 40 200 100" fill="none" stroke="url(#edge)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+    <div class="school">
+      <p class="hint" id="hint" aria-live="polite"><span lang="en">Teach it a hand sign</span><span lang="zh-Hans">教它一个手势</span></p>
+      <div class="signs" id="signs" role="group" aria-label="Hand signs"></div>
+    </div>
+  </div>
+  <form class="christen" id="christen" hidden>
+    <label for="its-name"><span lang="en">Give me a name?</span><span lang="zh-Hans">给我起个名字吧</span></label>
+    <input id="its-name" name="name" type="text" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false">
+    <button type="submit" aria-label="OK">↩</button>
+  </form>
+  <div class="shallows" aria-hidden="true"></div>
+</section>
+
+<!-- 2. The moment the app exists for -->
+<section class="ask" id="ask">
+  <div class="wrap words">
+    <h2><span lang="en">It raises a hand <br>when it needs you.</span><span lang="zh-Hans">没事不吵你，<br>有事举手。</span></h2>
+    <p>
+      <span lang="en">When Claude Code stops to ask permission, the session’s card lights up, the Dock gets a badge and a notification arrives. You answer with one key.</span>
+      <span lang="zh-Hans">Claude Code 停下来问你「能不能跑这条命令」时，会话卡片会亮，Dock 图标上多一个数字，通知也到了。行还是不行，按一个键。</span>
+    </p>
+  </div>
+
+  <div class="wrap window-wrap">
+    <div class="window" id="demo" data-perch="ask" role="group" aria-label="islet demo">
+      <div class="side">
+        <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="cards" id="cards"></div>
+        <div class="dock" aria-hidden="true">
+          <div><b>5H</b><u><i style="width:62%"></i></u><em>62%</em></div>
+          <div><b>7D</b><u><i style="width:58%"></i></u><em>58%</em></div>
+          <p><i></i>MAC MINI <span>SSH</span></p>
+        </div>
+      </div>
+      <div class="main">
+        <div class="panes" id="panes">
+          <div class="term">
+            <div class="term-bar"><b>api-server</b><span>feat/rate-limit</span></div>
+            <div class="term-out"><p class="you">&gt; Add rate limiting to /search: 60 requests per IP per minute</p><p>● Now let me run the tests to make sure nothing existing broke.</p><p>Do you want to proceed?</p></div>
+          </div>
+        </div>
+        <div class="palette" id="palette" hidden></div>
+        <div class="composer" id="composer"><p><b>Waiting for approval</b> Bash npm run test</p></div>
+      </div>
+    </div>
+    <div class="keys" id="keys" role="group" aria-label="Try the app">
+      <button type="button" data-do="allow"><kbd>⌘</kbd><kbd>↩</kbd><span lang="en">Allow</span><span lang="zh-Hans">允许</span></button>
+      <button type="button" data-do="deny"><kbd>⌘</kbd><kbd>.</kbd><span lang="en">Deny</span><span lang="zh-Hans">拒绝</span></button>
+      <button type="button" data-do="palette"><kbd>⌘</kbd><kbd>K</kbd><span lang="en">Jump</span><span lang="zh-Hans">跳转</span></button>
+      <button type="button" data-do="split"><kbd>⌘</kbd><kbd>D</kbd><span lang="en">Split</span><span lang="zh-Hans">分屏</span></button>
+    </div>
+    <p class="note" id="demo-note" aria-live="polite"><span lang="en">This one is live. Go ahead, it’s waiting.</span><span lang="zh-Hans">这个窗口是活的。按吧，它等着呢。</span></p>
+  </div>
+</section>
+
+<!-- 3. Noon -->
+<section class="faces pale" id="faces">
+  <div class="wrap words mid">
+    <h2><span lang="en">Every session has a face.</span><span lang="zh-Hans">每个会话，都有一张脸。</span></h2>
+    <p>
+      <span lang="en">Its own color, its own sprout. The eyes tell you what it’s doing, so one glance down the sidebar is enough.</span>
+      <span lang="zh-Hans">颜色不一样，头上的芽也不一样。<br class="wide">在忙什么，看眼睛就知道：侧栏扫一眼，心里就有数。</span>
+    </p>
+  </div>
+  <div class="archipelago">
+    <figure class="islet a" data-perch="faces"><div class="who"></div><figcaption><b>api-server</b><span class="pill needs">NEEDS YOU</span><p><span lang="en">Light on, eyes wide: it’s waiting for you.</span><span lang="zh-Hans">灯亮了，眼睛睁得老大：在等你。</span></p></figcaption></figure>
+    <figure class="islet b"><div class="who" data-mini="lagoon bud read"></div><figcaption><b>web-app</b><span class="pill work">WORKING</span><p><span lang="en">Eyes down and to the left: reading.</span><span lang="zh-Hans">眼睛往左下看：在读代码。</span></p></figcaption></figure>
+    <figure class="islet c"><div class="who" data-mini="iris triple bash"></div><figcaption><b>esp32-fw</b><span class="pill work">WORKING</span><p><span lang="en">Eyes narrowed: running a command.</span><span lang="zh-Hans">眼睛眯着：在跑命令。</span></p></figcaption></figure>
+    <figure class="islet d"><div class="who" data-mini="sage triple done"></div><figcaption><b>docs-site</b><span class="pill done">DONE</span><p><span lang="en">Eyes closed. All finished.</span><span lang="zh-Hans">闭上眼了：活儿干完了。</span></p></figcaption></figure>
+    <figure class="islet e"><div class="who" data-mini="mist single stopped"></div><figcaption><b>billing-worker</b><span class="pill stop">STOPPED</span><p><span lang="en">Gone gray, sprout drooping. Something went wrong.</span><span lang="zh-Hans">灰了，芽也蔫了：出了岔子。</span></p></figcaption></figure>
+    <div class="ripples" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </div>
+</section>
+
+<!-- 4. Two looks, one edge to walk along -->
+<section class="looks pale" id="looks">
+  <div class="wrap words row">
+    <h2><span lang="en">Sea glass, <br>or plain Mac.</span><span lang="zh-Hans">一片海，<br>还是 Mac 的本色。</span></h2>
+    <div>
+      <p><span lang="en">Either way you’re looking at the session’s real terminal, drawn by Ghostty’s engine. Slide along the edge and the window changes underfoot.</span><span lang="zh-Hans">不管哪一种，里面都是会话真实的终端画面，用 Ghostty 的引擎画出来。沿着窗边拖一拖，走到哪儿，哪儿就换装。</span></p>
+      <div class="seg" role="group" id="shade" aria-label="macOS Native">
+        <button type="button" data-shade="light" aria-pressed="true"><span lang="en">Light</span><span lang="zh-Hans">浅色</span></button>
+        <button type="button" data-shade="dark" aria-pressed="false"><span lang="en">Dark</span><span lang="zh-Hans">深色</span></button>
+      </div>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="compare" data-perch="looks" id="compare">
+      <img class="shot native-light" loading="lazy" decoding="async" width="1760" height="1120" sizes="(max-width: 1240px) 94vw, 1180px" src="assets/img/en-main-native-light-1760.webp" data-shot="main-native-light" alt="islet, macOS Native style in Light mode: session cards on the left, a terminal waiting for approval on the right" data-alt-zh="islet 的 macOS 原生风格，浅色：左边是会话卡片，右边的终端在等批准">
+      <img class="shot native-dark" loading="lazy" decoding="async" width="1760" height="1120" sizes="(max-width: 1240px) 94vw, 1180px" src="assets/img/en-main-native-dark-1760.webp" data-shot="main-native-dark" alt="islet, macOS Native style in Dark mode" data-alt-zh="islet 的 macOS 原生风格，深色">
+      <img class="shot glassy" loading="lazy" decoding="async" width="1760" height="1120" sizes="(max-width: 1240px) 94vw, 1180px" src="assets/img/en-main-islet-1760.webp" data-shot="main-islet" alt="islet in its own style: a dark glass window with black islands" data-alt-zh="islet 自己的风格：深色玻璃窗口，里面是黑色的岛">
+      <i class="seam" aria-hidden="true"></i>
+      <input type="range" id="cut" min="0" max="100" value="56" aria-label="Compare the two looks">
+    </div>
+    <p class="note dark"><span lang="en">Real screenshots of the built-in demo. The sessions are made up.</span><span lang="zh-Hans">真实截图，来自内置演示。里面的会话是编的。</span></p>
+  </div>
+</section>
+
+<!-- 5. Evening: two islands and a cable -->
+<section class="cable" id="how">
+  <div class="stars" aria-hidden="true"></div>
+  <div class="wrap words mid">
+    <h2><span lang="en">Close the lid. It keeps going.</span><span lang="zh-Hans">合上盖子，活儿照跑。</span></h2>
+    <p>
+      <span lang="en">The sessions live on the other Mac, so nothing stops when you leave. Open up again and you see how far they’ve got.</span>
+      <span lang="zh-Hans">会话住在那台 Mac 上，你走了它也不停。<br class="wide">再打开盖子，看到的是它干到哪儿了。</span>
+    </p>
+  </div>
+  <div class="strait" id="strait">
+    <div class="deep" aria-hidden="true"></div>
+    <svg class="wire" aria-hidden="true"><path class="wire-body"/><path class="wire-back"/><path class="wire-out"/></svg>
+    <div class="shore here">
+      <div class="things">
+        <button type="button" class="laptop" id="laptop" aria-pressed="false" aria-label="Close the lid">
+          <span class="lid"><span class="screen"><i></i><i></i><i></i><b></b><b></b><b></b><b></b></span></span><span class="deck"></span>
+        </button>
+        <span class="seat" data-perch="cable"></span>
+      </div>
+      <svg class="mound" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 40C5 13 20 0 54 0L146 0C180 0 195 13 200 40Z"/></svg>
+      <p class="tag"><span lang="en">The Mac you sit at</span><span lang="zh-Hans">你面前这台</span></p>
+      <button type="button" class="btn glass" id="lid"><span lang="en">Close the lid</span><span lang="zh-Hans">合上盖子</span></button>
+    </div>
+    <div class="shore there">
+      <div class="log" id="log" aria-hidden="true"></div>
+      <div class="things"><span data-mini="lagoon bud edit"></span><span data-mini="iris triple bash"></span><i class="box"><i></i></i><span data-mini="sage single think"></span></div>
+      <svg class="mound" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 40C5 13 20 0 54 0L146 0C180 0 195 13 200 40Z"/></svg>
+      <p class="tag"><span lang="en">The Mac in the corner</span><span lang="zh-Hans">角落里那台</span></p>
+      <p class="away" id="away" aria-live="polite"></p>
+    </div>
+    <div class="seg on-sea" id="route" role="group" aria-label="Connection">
+      <button type="button" data-route="ssh" aria-pressed="true">SSH</button>
+      <button type="button" data-route="tailscale" aria-pressed="false">Tailscale</button>
+    </div>
+  </div>
+  <div class="wrap under">
+    <div class="routes" id="routes">
+      <p data-for="ssh"><span lang="en">Turn on Remote Login on the other Mac and give islet its address. Sign in with a key file, or with your password once: islet makes its own key and doesn’t keep the password.</span><span lang="zh-Hans">在那台 Mac 上打开「远程登录」，把地址告诉 islet。用私钥文件登录，或者只输一次密码：islet 会生成自己的密钥，密码不留。</span></p>
+      <p data-for="tailscale" hidden><span lang="en">Both Macs on your Tailscale network? Run one command on the other one and type the 6-digit code it prints. That’s the pairing done.</span><span lang="zh-Hans">两台 Mac 在同一个 Tailscale 网络里？在那台上跑一条命令，把它打出来的 6 位配对码填进来，就连上了。</span></p>
+      <p class="aside"><span lang="en">No islet server in between. There isn’t one.</span><span lang="zh-Hans">中间不经过 islet 的服务器，因为根本没有这么一台。</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- 6. Night: the emptiest window on this page -->
+<section class="empty" id="privacy">
+  <div class="wrap two">
+    <div class="words">
+      <h2><span lang="en">Here is everything we receive.</span><span lang="zh-Hans">我们能收到的，<br>全在这儿了。</span></h2>
+      <ul class="plain">
+        <li><span lang="en">islet talks only to the Macs you add. No server of its own, no analytics.</span><span lang="zh-Hans">islet 只连你自己添加的 Mac。它没有服务器，也不做统计。</span></li>
+        <li><span lang="en">What you type, the screen you see and the files you send travel inside SSH or Tailscale.</span><span lang="zh-Hans">你打的字、看到的画面、传的文件，都走 SSH 或 Tailscale。</span></li>
+        <li><span lang="en">Keys and tokens stay in your Mac’s Keychain.</span><span lang="zh-Hans">密钥和令牌只放在你这台 Mac 的钥匙串里。</span></li>
+        <li><span lang="en">The clipboard crosses over when you push or pull it. Automatic sync is off until you turn it on.</span><span lang="zh-Hans">剪贴板要你推、你拉，才会过去。自动同步默认关着。</span></li>
+        <li><span lang="en">It runs in the macOS App Sandbox, and <a href="https://github.com/TbusOS/islet">the code is open</a>. Go and check.</span><span lang="zh-Hans">它跑在 macOS 的 App 沙盒里，<a href="https://github.com/TbusOS/islet">代码是公开的</a>，欢迎去查。</span></li>
+      </ul>
+    </div>
+    <div class="finder" data-perch="empty" role="img" aria-label="An empty folder window: 0 items">
+      <div class="finder-bar"><i></i><i></i><i></i><b><span lang="en">Your data, at our place</span><span lang="zh-Hans">你的数据（在我们这儿的）</span></b></div>
+      <div class="finder-body"></div>
+      <p class="finder-foot"><span lang="en">0 items</span><span lang="zh-Hans">0 个项目</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- 7. Someone lives here -->
+<section class="mirror" id="play">
+  <div class="stage" id="stage">
+    <canvas id="person" aria-hidden="true"></canvas>
+    <div class="stage-words">
+      <h2><span lang="en">Tilt your head. It tilts too.</span><span lang="zh-Hans">你歪头，它也歪头。</span></h2>
+    </div>
+    <span class="stage-isle" data-perch="mirror"><svg class="mound" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 40C9 16 52 0 100 0C148 0 191 16 200 40Z"/></svg></span>
+    <p class="stage-hint"><span lang="en">The dots are you. Move about; click to change your hand.</span><span lang="zh-Hans">这些点是你。动一动，点一下换个手势。</span></p>
+  </div>
+  <div class="wrap row stage-notes">
+    <p class="big"><span lang="en">On islet’s home page, click <b>Play with It</b>. It copies your head, your eyes, your mouth and your hands, all five fingers. Stand up and it stands up. A new sign makes it think for a moment; after that it simply knows it.</span><span lang="zh-Hans">在 islet 的首页点「<b>和它玩</b>」，它就开始学你：头、眼睛、嘴，还有手，五根手指都算。你站起来，它也站起来。没见过的手势它要想一下，学会以后马上就能做。</span></p>
+    <p><span lang="en">The camera stays off until you click. Pictures are analyzed on your Mac, never saved, never sent. If nobody’s there for a minute, it switches itself off. This web page doesn’t use a camera at all.</span><span lang="zh-Hans">你不点，摄像头就不开。画面只在你的 Mac 上分析，不保存，也不发出去。镜头前一分钟没人，它自己关掉。这个网页完全不用摄像头。</span></p>
+  </div>
+</section>
+
+<!-- 8. Small things -->
+<section class="small pale" id="more">
+  <div class="wrap words small-head"><h2><span lang="en">Small things, <br>looked after.</span><span lang="zh-Hans">小事，<br>也都惦记着。</span></h2>
+    <button type="button" class="bigkey" id="bigkey" data-perch="key" tabindex="-1" aria-hidden="true"><span>⌘</span></button></div>
+  <dl class="wrap things-list">
+    <div><dt><kbd>↩</kbd></dt><dd><span lang="en"><b>Type whenever you like.</b> If a session is busy or offline, your message waits in a tray and goes out later. Drafts are kept per session.</span><span lang="zh-Hans"><b>想到就打。</b>会话正忙或者断开时，你打的字先放进暂存托盘，之后再发。每个会话的草稿分开存。</span></dd></div>
+    <div><dt><kbd>⌘</kbd><kbd>V</kbd></dt><dd><span lang="en"><b>Paste a screenshot.</b> It’s uploaded to the other Mac and its path goes along with your message. Files too, up to 8 MB each.</span><span lang="zh-Hans"><b>截图直接粘贴。</b>它会传到那台 Mac 上，路径跟着消息一起发。文件也行，每个最大 8 MB。</span></dd></div>
+    <div><dt><kbd>⌘</kbd><kbd class="wide"><span lang="en">click</span><span lang="zh-Hans">点击</span></kbd></dt><dd><span lang="en"><b>Fetch a file.</b> Click a path on the screen to bring the file over, look at it, and save it here.</span><span lang="zh-Hans"><b>把文件拿回来。</b>点一下画面上的路径，文件就取回来，先预览，再存到本机。</span></dd></div>
+    <div><dt><kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd></dt><dd><span lang="en"><b>One clipboard over, one back.</b> Push yours to the other Mac; <kbd class="in">⇧⌘V</kbd> pulls theirs here.</span><span lang="zh-Hans"><b>剪贴板送过去，也拿回来。</b>把这边的推到那台 Mac，按 <kbd class="in">⇧⌘V</kbd> 把那边的拉回来。</span></dd></div>
+    <div><dt><kbd>⌃</kbd><kbd class="wide">Tab</kbd></dt><dd><span lang="en"><b>Back to the last one.</b> Or straight to a card with <kbd class="in">⌘1</kbd> to <kbd class="in">⌘9</kbd>.</span><span lang="zh-Hans"><b>回到刚才那个会话。</b>或者按 <kbd class="in">⌘1</kbd> 到 <kbd class="in">⌘9</kbd>，直接跳到对应的卡片。</span></dd></div>
+    <div><dt><kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd></dt><dd><span lang="en"><b>Every key, straight through.</b> For menus and full-screen programs that want the keyboard to themselves.</span><span lang="zh-Hans"><b>按键原样送过去。</b>碰到菜单和全屏程序时用，键盘整个交给它。</span></dd></div>
+  </dl>
+  <p class="wrap foot-line"><span lang="en">And always in sight: the model, how full the context is, and how much of your plan is left.</span><span lang="zh-Hans">还有几样一直看得见：用的什么模型、上下文占了多少、套餐额度还剩多少。</span></p>
+</section>
+
+<!-- 9. Dawn again -->
+<section class="get" id="get">
+  <div class="words mid">
+    <h2 id="get-title"><span lang="en">Take it home.</span><span lang="zh-Hans">带它回家吧。</span></h2>
+  </div>
+  <div class="lift">
+    <p class="trophy" id="trophy"><a class="btn solid huge" href="https://github.com/TbusOS/islet/releases/latest"><span lang="en">Download islet</span><span lang="zh-Hans">下载 islet</span></a></p>
+    <div class="home low" data-perch="get">
+      <svg class="nojs-islander" viewBox="0 0 100 90" aria-hidden="true"><path fill="#6EDEA2" d="M48 18v9h4v-9ZM50 19Q46 2 29 6Q33 23 50 19ZM50 19Q53 6 66 9Q63 22 50 19Z"/><path fill="#D8D2C4" d="M50 24C71 24 86 45 86 70C86 86 76 94 50 94C24 94 14 86 14 70C14 45 29 24 50 24Z"/><ellipse cx="37" cy="64" rx="6.5" ry="8.6" fill="#0F1C22"/><ellipse cx="63" cy="64" rx="6.5" ry="8.6" fill="#0F1C22"/></svg>
+      <svg class="mound" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100C9 40 52 0 100 0C148 0 191 40 200 100Z" fill="#000"/><path d="M0 100C9 40 52 0 100 0C148 0 191 40 200 100" fill="none" stroke="url(#edge)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+      <p class="terms"><span lang="en">Open source, Apache 2.0. An early version, and it says so.</span><span lang="zh-Hans">开源，Apache 2.0。现在还是早期版本，先说清楚。</span></p>
+    </div>
+  </div>
+  <div class="ashore">
+    <dl class="wrap musts">
+      <div><dt><span lang="en">This Mac</span><span lang="zh-Hans">这台 Mac</span></dt><dd><span lang="en">Apple silicon, macOS 26 or later.</span><span lang="zh-Hans">Apple 芯片，macOS 26 或更新。</span></dd></div>
+      <div><dt><span lang="en">The other Mac</span><span lang="zh-Hans">那台 Mac</span></dt><dd><span lang="en">macOS, with Claude Code signed in and <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>, which keeps the sessions running.</span><span lang="zh-Hans">macOS，登录好 Claude Code，再装一个 <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>，会话靠它一直跑着。</span></dd></div>
+      <div><dt><span lang="en">The first launch</span><span lang="zh-Hans">第一次打开</span></dt><dd><span lang="en">macOS will stop it, because this build isn’t signed with an Apple Developer ID yet. Open System Settings → Privacy &amp; Security, scroll down to islet and click Open Anyway.</span><span lang="zh-Hans">macOS 会拦一下，因为这个版本还没有 Apple 开发者签名。打开「系统设置 → 隐私与安全性」，往下找到 islet，点「仍要打开」。</span></dd></div>
+      <div><dt><span lang="en">No second Mac at hand?</span><span lang="zh-Hans">手边没有第二台？</span></dt><dd><span lang="en">Choose See a Demo. The window fills with made-up sessions to click through.</span><span lang="zh-Hans">选「先看演示」，窗口里会出现几个编出来的会话，随便点。</span></dd></div>
+      <div class="later"><dt><span lang="en">Not here yet</span><span lang="zh-Hans">还没有的</span></dt><dd><span lang="en">An iPhone version, and command-line tools other than Claude Code. Both are planned, neither is done.</span><span lang="zh-Hans">iPhone 版，还有 Claude Code 以外的命令行工具。都在计划里，都还没做。</span></dd></div>
+    </dl>
+    <footer class="wrap">
+      <p><span lang="en">islet is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC.</span><span lang="zh-Hans">islet 是独立项目，与 Anthropic 没有关联，也没有得到 Anthropic 的认可或赞助。Claude 和 Claude Code 是 Anthropic, PBC 的商标。</span></p>
+      <p><span lang="en">This page loads nothing from anywhere else and doesn’t count you. What you teach it here stays in your browser.</span><span lang="zh-Hans">这个网页不从别处加载任何东西，也不统计访问。你在这里教它的，只留在你的浏览器里。</span></p>
+      <p class="links"><a href="https://github.com/TbusOS/islet">GitHub</a><a href="https://github.com/TbusOS/islet#readme" data-href-zh="https://github.com/TbusOS/islet/blob/main/README.zh-CN.md"><span lang="en">Documentation</span><span lang="zh-Hans">使用说明</span></a><a href="https://github.com/TbusOS/islet/blob/main/LICENSE"><span lang="en">License</span><span lang="zh-Hans">许可证</span></a><a href="assets/fonts/CommitMono-LICENSE.txt"><span lang="en">Commit Mono (OFL)</span><span lang="zh-Hans">Commit Mono 字体（OFL）</span></a></p>
+    </footer>
+  </div>
+</section>
+
+<canvas id="islander" aria-hidden="true"></canvas>
+<button type="button" id="poke" aria-label="The islander. Press to poke it"></button>
+</main>
+<script src="assets/islander.js" defer></script>
+<script src="assets/site.js" defer></script>
+</body>
+</html>
