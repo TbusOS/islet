@@ -106,6 +106,12 @@ func selfTestPlay() {
 
     // The models are found in the bundle and run
     check("play-models", BodyReader().ready, "hands and face")
+    // The formats of a 2026 MacBook Pro camera: an upright picture would cut off both sides and the raised hands
+    let macBook: [PlayCamera.Shape] = [.init(640, 480, 30), .init(1280, 720, 30), .init(1760, 1328, 30), .init(1328, 1760, 30),
+                                       .init(1552, 1552, 30), .init(1920, 1080, 30), .init(1080, 1920, 30)]
+    let webcam: [PlayCamera.Shape] = [.init(1920, 1080, 30), .init(1280, 720, 60), .init(1080, 1920, 60), .init(3840, 2160, 60)]
+    let picks = [PlayCamera.best(macBook), PlayCamera.best(webcam), PlayCamera.best([.init(640, 480, 30), .init(1080, 1920, 30)])]
+    check("play-format", picks == [1, 1, nil], "\(picks.map { $0.map(String.init) ?? "keep" })")
 
     // Head tilt: same way, same angle, little lag. Truth: ±25° in two seconds, seen 50 ms late
     do {

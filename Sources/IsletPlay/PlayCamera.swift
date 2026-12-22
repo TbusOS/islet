@@ -21,6 +21,8 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         public var search: Double = 0
         public var total: Double = 0
         public var rate: Double = 0
+        /// What the camera takes, before it is made smaller
+        public var width = 0, height = 0
         public init() {}
     }
 
@@ -49,6 +51,19 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             #endif
             return Choice(id: d.uniqueID, name: d.localizedName, phone: phone)
         }
+    }
+
+    public struct Shape: Equatable, Sendable {
+        public var width: Int, height: Int, rate: Double
+        public init(_ width: Int, _ height: Int, _ rate: Double) { (self.width, self.height, self.rate) = (width, height, rate) }
+    }
+
+    /// Which of a camera's formats to use: the highest rate up to 60, then the smallest that is at least 960 wide.
+    /// Never an upright one: newer MacBooks offer 1080 × 1920 too, which cuts off both sides and the raised hands with them.
+    /// nil = none fits, keep what the camera has
+    public static func best(_ list: [Shape]) -> Int? {
+        list.indices.filter { list[$0].width > list[$0].height && (960...1920).contains(list[$0].width) }
+            .max { (min(60, list[$0].rate), -list[$0].width, -list[$0].height) < (min(60, list[$1].rate), -list[$1].width, -list[$1].height) }
     }
 
     /// Asks for permission if it was never asked. True = allowed
@@ -125,11 +140,11 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         guard session.canAddOutput(output) else { throw Failure.busy }
         session.addOutput(output)
 
-        // The smallest format that is at least 960 wide, with the highest rate up to 60
         func size(_ f: AVCaptureDevice.Format) -> CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
-        func rate(_ f: AVCaptureDevice.Format) -> Double { min(60, f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0) }
-        let fit = device.formats.filter { size($0).width >= 960 && size($0).width <= 1920 }
-        if let best = fit.max(by: { (rate($0), -Int(size($0).width)) < (rate($1), -Int(size($1).width)) }) {
+        let shapes = device.formats.map { f in
+            Shape(Int(size(f).width), Int(size(f).height), f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0)
+        }
+        if let best = Self.best(shapes).map({ device.formats[$0] }) {
             try device.lockForConfiguration()
             device.activeFormat = best
             if let r = best.videoSupportedFrameRateRanges.max(by: { $0.maxFrameRate < $1.maxFrameRate }) {
@@ -138,6 +153,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             device.unlockForConfiguration()
         }
         let d = size(device.activeFormat)
+        (timing.width, timing.height) = (Int(d.width), Int(d.height))
         var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
         #if os(macOS)
         // Smaller pictures are searched as well and cost less to move around

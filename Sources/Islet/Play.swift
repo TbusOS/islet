@@ -377,7 +377,7 @@ final class PlayBrain: NSObject, ObservableObject {
         puppet.mirror = nil
         note = why
         if wantsName, bubble == nil { bubble = .ask }
-        AppLog.write("和它玩：摄像头关了\(why == nil ? "" : "（自动）") 识别 \(String(format: "%.0f", timing.search)) ms，画面到结果 \(String(format: "%.0f", timing.total)) ms，每秒 \(String(format: "%.0f", timing.rate)) 张")
+        AppLog.write("和它玩：摄像头关了\(why == nil ? "" : "（自动）") 识别 \(String(format: "%.0f", timing.search)) ms，画面到结果 \(String(format: "%.0f", timing.total)) ms，每秒 \(String(format: "%.0f", timing.rate)) 张，镜头 \(timing.width)×\(timing.height)")
         if let why {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 if self?.note == why { self?.note = nil }

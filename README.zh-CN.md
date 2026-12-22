@@ -4,7 +4,7 @@
 
 islet 是原生 macOS App，用来操作另一台 Mac 上的 Claude Code 会话。会话一直在那台 Mac 上跑，下文叫它「主机」。islet 显示会话实时的终端画面，你可以直接往里打字。哪个会话在等你，islet 就提醒你。合上笔记本再打开，会话还在。
 
-现在是早期版本（0.3.1）。从 [Releases](https://github.com/TbusOS/islet/releases) 页面下载（要 Apple 芯片的 Mac、macOS 26）。可以先看里面的演示会话，也可以直接连自己的 Mac。也能[从源码编译](#从源码编译)。
+现在是早期版本（0.3.2）。从 [Releases](https://github.com/TbusOS/islet/releases) 页面下载（要 Apple 芯片的 Mac、macOS 26）。可以先看里面的演示会话，也可以直接连自己的 Mac。也能[从源码编译](#从源码编译)。
 
 islet 是独立项目，与 Anthropic 没有关联。它没有得到 Anthropic 的认可或赞助。Claude 和 Claude Code 是 Anthropic, PBC 的商标。
 

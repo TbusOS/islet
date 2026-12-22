@@ -7,7 +7,7 @@ another Mac. The sessions keep running on that Mac (the "host"); islet shows
 their live terminal screens, lets you type into them, and tells you when one
 needs you. Close the laptop, open it again, and the sessions are still there.
 
-It is an early version (0.3.1). Download it from the
+It is an early version (0.3.2). Download it from the
 [Releases](https://github.com/TbusOS/islet/releases) page (Apple silicon Mac,
 macOS 26). Look around with made-up sessions first, or connect your own Mac. You
 can also [build it from source](#build-from-source).
