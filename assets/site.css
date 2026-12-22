@@ -392,3 +392,5 @@ html:not(.js) :is(#islander, #poke, .christen, .school, .window, .keys, .on-sea,
   *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
 }
 @media (forced-colors: active) { .btn, .isle, .seg button[aria-pressed="true"] { border: 1px solid; } }
+/* a key and the comma after it stay on one line */
+.nb{white-space:nowrap}
