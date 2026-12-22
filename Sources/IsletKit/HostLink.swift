@@ -1,29 +1,29 @@
 import Foundation
 
-/// 到一台主机的连接管理：建连 → 开 `hc connect` → 订阅事件 → 量往返；
-/// 断了（存活检测判死或对端关闭）就按退避重连。界面的「主机灯」看它的 `State`。
-/// 所有回调都在构造时给的队列上调用（App 传主队列，规则 6）。
+/// Manages the connection to one host: connect → open `hc connect` → subscribe to events → measure the round trip;
+/// after a drop (the liveness check gives up or the other side closes) it reconnects with backoff. The UI's host lamp follows its `State`.
+/// All callbacks run on the queue given at init (the app passes the main queue, rule 6).
 public final class HostLink: @unchecked Sendable {
     public enum State: Equatable, Sendable {
         case idle
         case connecting(attempt: Int)
         case online
-        /// 断了，`retryIn` 秒后重试
+        /// Disconnected; retries in `retryIn` seconds
         case offline(reason: String, retryIn: Double)
-        /// 不会自己好：指纹不对、登录被拒
+        /// Won't fix itself: wrong fingerprint, sign-in rejected
         case failed(reason: String)
     }
 
     public struct Hooks {
         public var onState: (State) -> Void = { _ in }
-        /// 连上（含重连）：新的客户端和一份新快照。快照之后的事件保证在它之后送到
+        /// Connected (also after a reconnect): a new client and a new snapshot. Events after the snapshot are guaranteed to arrive after this
         public var onConnected: (HCClient, HCSnapshot) -> Void = { _, _ in }
         public var onEvent: (HCEvent) -> Void = { _ in }
-        /// 往返时间（毫秒），连上时量一次，之后每 30 秒一次
+        /// Round trip (milliseconds), measured once on connect and then every 30 seconds
         public var onLatency: (Double) -> Void = { _ in }
-        /// 连接层日志（给测试程序和调试看）
+        /// Connection log (for test programs and debugging)
         public var onLog: (String) -> Void = { _ in }
-        /// 建连失败或连着断了的原因（原样的错误，界面按它分出「名字查不到 / 端口拒绝 / 没有回应 / 指纹变了 …」，第 5 步）
+        /// Why connecting failed or the connection dropped (raw error; the UI tells name not found / refused / no response / fingerprint changed… apart, step 5)
         public var onError: (Error) -> Void = { _ in }
         public init() {}
     }
@@ -48,7 +48,7 @@ public final class HostLink: @unchecked Sendable {
         self.hooks = hooks
     }
 
-    /// 当前连着的客户端（断线时为 nil）
+    /// The connected client (nil while disconnected)
     public var client: HCClient? { lock.withLock { _client } }
 
     public func start() {
@@ -78,7 +78,7 @@ public final class HostLink: @unchecked Sendable {
         emit(.idle)
     }
 
-    /// 「现在重试」：跳过退避等待；已经因为不会自己好的错停下了（指纹、凭据），就重新开始
+    /// "Retry Now": skips the backoff wait; if it had stopped on an error that won't fix itself (fingerprint, credentials), starts over
     public func retryNow() {
         if !isRunning {
             start()
@@ -87,7 +87,7 @@ public final class HostLink: @unchecked Sendable {
         wakeUp()
     }
 
-    /// 测试用：当作连接断了（走和存活检测判死一样的路）
+    /// For tests: act as if the connection dropped (same path as when the liveness check gives up)
     public func simulateLoss(_ reason: String) {
         lock.withLock { lost }?.fire(reason)
     }
@@ -143,7 +143,7 @@ public final class HostLink: @unchecked Sendable {
         }
     }
 
-    /// 一次完整的连接，连上后一直等到断开，返回断开原因
+    /// One whole connection: once connected it waits until the drop and returns the reason
     private func session() async throws -> String {
         let t0 = Date()
         let tr = try makeTransport()
@@ -222,7 +222,7 @@ public final class HostLink: @unchecked Sendable {
     }
 }
 
-/// 只触发一次的「断了」信号
+/// A "disconnected" signal that fires only once
 final class LostSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var reason: String?
@@ -251,7 +251,7 @@ final class LostSignal: @unchecked Sendable {
     }
 }
 
-/// 快照送到之前到的事件先攒着，快照之后按顺序补发
+/// Holds events that arrive before the snapshot is delivered, then delivers them in order after it
 final class EventGate: @unchecked Sendable {
     private let lock = NSLock()
     private var ready = false
@@ -275,7 +275,7 @@ final class EventGate: @unchecked Sendable {
     }
 }
 
-/// 连着的时候断了（存活检测判死、对端关闭、服务的流结束）。原因是传输层给的那句话
+/// Dropped while connected (liveness check gave up, the other side closed, or the service stream ended). The reason is the transport's own text
 public struct LinkLost: Error, CustomStringConvertible, Sendable {
     public let reason: String
     public var description: String { reason }

@@ -1,15 +1,15 @@
 import Foundation
 import IsletKit
 
-/// 第 3 步：重开 App 还要在的东西（DESIGN.md 第 19 节）。存在 UserDefaults 的 `islet.store`（一段 JSON）。
-/// 正式版一直存；开发版加 `--dev-save-layout` 才存（开发版包名不同，存在自己的设置里，碰不到 Islet.app 的）。
-/// 按会话地址存：草稿、发过的提示词（↑ 翻）、暂存托盘、认识的会话（名字、目录、对话号、命令，会话在主机上没了时「接着聊」用）
+/// Step 3: what has to survive relaunching the app (DESIGN.md §19). Stored in UserDefaults under `islet.store` (one piece of JSON).
+/// The release build always saves; dev builds only with `--dev-save-layout` (another bundle ID, so their own settings, never Islet.app's).
+/// By session address: drafts, sent prompts (for ↑), stash tray, known sessions (name, folder, conversation ID, command: for Resume if the host lost it)
 struct SessionStore: Codable, Equatable {
     var drafts: [String: String] = [:]
     var history: [String: [String]] = [:]
     var tray: [String: [TrayItem]] = [:]
     var known: [String: KnownSession] = [:]
-    /// 新建会话上次的选择（模型、思考强度、权限模式、worktree）
+    /// Last choices for a new session (model, effort, permission mode, worktree)
     var lastOptions = NewSessionOptions()
 
     static let key = "islet.store"
@@ -25,7 +25,7 @@ struct SessionStore: Codable, Equatable {
         if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: Self.key) }
     }
 
-    /// 地址变了（重开后按名字对上、接着聊换了新终端）：草稿、历史、托盘跟着搬
+    /// The address changed (matched by name after a relaunch, or Resume got a new terminal): drafts, history and stash move along
     mutating func move(from old: String, to new: String) {
         guard old != new else { return }
         if let d = drafts.removeValue(forKey: old), !d.isEmpty, (drafts[new] ?? "").isEmpty { drafts[new] = d }
@@ -43,25 +43,25 @@ struct KnownSession: Codable, Equatable {
 }
 
 struct NewSessionOptions: Codable, Equatable {
-    /// 空串 = 用 Claude Code 自己的默认
+    /// Empty string = Claude Code's own default
     var model = ""
     var effort = ""
     var permission = ""
     var worktree = false
 }
 
-/// 暂存托盘里的一条（UI-PLAN-v5 E 第 4 条）。islet 只在这几种情况替你暂存
+/// One item in the stash tray (UI-PLAN-v5 E item 4). islet stashes for you only in these cases
 struct TrayItem: Codable, Equatable, Identifiable {
     enum Reason: String, Codable {
-        /// 它在等你批准或回答
+        /// It's waiting for your approval or answer
         case approval
-        /// 没连上主机
+        /// Not connected to the host
         case offline
-        /// 新会话还没开好（第一句等它第一次空闲时发）
+        /// The new session isn't ready yet (the first message goes out at its first idle)
         case notReady
-        /// 终端输入框里有半句（草稿提示行选了「先放暂存」）
+        /// There's half a message in the terminal's input box ("Stash It" was chosen in the draft prompt)
         case terminalDraft
-        /// 第 4 步：按回车时附件还没传完，传完自动发（DESIGN.md 第 20 节）
+        /// Step 4: attachments were still uploading when Return was pressed; sent automatically when they finish (DESIGN.md §20)
         case attachments
 
         var label: String {
@@ -79,16 +79,16 @@ struct TrayItem: Codable, Equatable, Identifiable {
     var text: String
     var reason: Reason
     var created = Date()
-    /// 放进来时会话的 status_ms：断线补发时核对「状态没变」
+    /// The session's status_ms when it was stashed: sending after a reconnect checks that the state hasn't changed
     var statusMs: UInt64?
-    /// 自动补发的期限（断线 2 分钟、新会话 90 秒）；过了只能手动发
+    /// Deadline for sending automatically (2 minutes after a disconnect, 90 seconds for a new session); after that, only by hand
     var autoUntil: Date?
-    /// 第 4 步：跟着这句一起发的附件。存盘里只有主机上的路径（传完才有），本机的临时文件和图片数据不进存盘。
-    /// 可选：第 3 步存的托盘没有这一项，照样读得回来
+    /// Step 4: attachments sent with this message. Only host paths are saved (known once uploaded), not local temp files or image data.
+    /// Optional: trays saved by step 3 don't have this field and still load
     var files: [TrayFile]?
 
     var fileList: [TrayFile] { files ?? [] }
-    /// 附件都有了主机上的路径（没有附件也算）
+    /// Every attachment has a host path (also true with no attachments)
     var filesReady: Bool { fileList.allSatisfy { $0.remotePath != nil } }
 
     var firstLine: String {
@@ -97,12 +97,12 @@ struct TrayItem: Codable, Equatable, Identifiable {
     }
 }
 
-/// 暂存托盘里一条消息带的一个附件。`id` 和上传任务（AppModel.uploads）对得上；`remotePath` 传完才有
+/// One attachment of a stashed message. `id` matches the upload task (AppModel.uploads); `remotePath` exists once it's uploaded
 struct TrayFile: Codable, Equatable, Identifiable {
     var id: UUID
     var name: String
     var isImage: Bool
     var remotePath: String?
-    /// 传失败、太大、重启前没传完的原因
+    /// Why it failed: upload error, too big, or not finished before a relaunch
     var problem: String?
 }

@@ -49,7 +49,7 @@
 "Check the spelling. With Tailscale, make sure Tailscale is on on this Mac and MagicDNS is enabled, or enter the 100.x address directly" = "Check the spelling. With Tailscale, make sure Tailscale is on on this Mac and MagicDNS is enabled, or enter the 100.x address directly";
 "%@:%@ refused the connection" = "%@:%@ refused the connection";
 "The machine is online (it answered “refused”)" = "The machine is online (it answered “refused”)";
-"The islet service isn't running on this port. In Terminal on the host Mac, run `%@` (it prints the address, port and pairing code), or check the port (default %@)" = "The islet service isn't running on this port. In Terminal on the host Mac, run `%@` (it prints the address, port and pairing code), or check the port (default %@)";
+"The islet service isn't running on this port. Run the install command in Terminal on the host Mac: it installs the service or starts it again, and prints the address and port to enter (default %@). Paired devices stay paired" = "The islet service isn't running on this port. Run the install command in Terminal on the host Mac: it installs the service or starts it again, and prints the address and port to enter (default %@). Paired devices stay paired";
 "On the host Mac, turn on System Settings → General → Sharing → Remote Login" = "On the host Mac, turn on System Settings → General → Sharing → Remote Login";
 "No SSH on port %@. macOS Remote Login uses port 22; or turn on Remote Login on the host Mac" = "No SSH on port %@. macOS Remote Login uses port 22; or turn on Remote Login on the host Mac";
 "%@ isn't responding; it may be asleep" = "%@ isn't responding; it may be asleep";
@@ -88,7 +88,7 @@
 "This is an SSH port. Direct needs the islet-hostd port (default %@); to use SSH, go back and choose SSH" = "This is an SSH port. Direct needs the islet-hostd port (default %@); to use SSH, go back and choose SSH";
 "Wrong port? islet-hostd uses %@ by default; running `%@` on the host Mac prints the address and port it listens on" = "Wrong port? islet-hostd uses %@ by default; running `%@` on the host Mac prints the address and port it listens on";
 "Connected to %@:%@, but the islet service didn't answer" = "Connected to %@:%@, but the islet service didn't answer";
-"There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run `%@` on the host Mac, then click “Retry”" = "There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run `%@` on the host Mac, then click “Retry”";
+"There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run the install command in Terminal on the host Mac to start it, then click “Retry”" = "There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run the install command in Terminal on the host Mac to start it, then click “Retry”";
 "%@ no longer accepts this computer's token" = "%@ no longer accepts this computer's token";
 "The address is reachable and the islet service is running" = "The address is reachable and the islet service is running";
 "The token was revoked, or islet-hostd on the host Mac changed its data directory. Run `%@` on the host Mac to get a new 6-digit pairing code, click “Pair Again” and enter it" = "The token was revoked, or islet-hostd on the host Mac changed its data directory. Run `%@` on the host Mac to get a new 6-digit pairing code, click “Pair Again” and enter it";

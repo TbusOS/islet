@@ -1,23 +1,23 @@
 import CoreGraphics
 import Foundation
 
-// MARK: - 格的布局（分屏，UI-PLAN-split.md 规格清单第 1–6 条；DESIGN.md 第 16、18 节）
+// MARK: - Pane layout (split view, UI-PLAN-split.md spec items 1–6; DESIGN.md §16 and §18)
 
-/// 布局是一棵二叉树：叶子是格，节点是「左右」或「上下」加比例。单屏是只有一片叶子的树。
-/// 选中、键盘直通、⌘1–9、⌃Tab、点通知、分屏的快捷键都走这里；几何（每格多大、分隔线在哪、最小尺寸）也在这里算，
-/// 这样不开界面的 islet-probe 也能测。
+/// The layout is a binary tree: leaves are panes, nodes are left/right or top/bottom splits with a ratio. A single pane is a tree with one leaf.
+/// Selection, passthrough, ⌘1–9, ⌃Tab, clicked notifications and the split view shortcuts all go through here. The geometry (size of each pane,
+/// position of the dividers, minimum sizes) is computed here too, so islet-probe can test it without a UI.
 public struct PaneLayout: Sendable, Equatable, Codable {
     public enum Axis: String, Sendable, Equatable, Codable {
-        /// 左右分（两格并排）
+        /// Left/right split (two panes side by side)
         case horizontal
-        /// 上下分
+        /// Top/bottom split
         case vertical
     }
 
     public enum Direction: String, Sendable, Equatable {
         case left, right, up, down
         public var axis: Axis { self == .left || self == .right ? .horizontal : .vertical }
-        /// 往右、往下是正方向
+        /// Right and down are positive
         public var sign: Double { self == .right || self == .down ? 1 : -1 }
     }
 
@@ -39,7 +39,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
             }
         }
 
-        /// 去掉一片叶子：它的兄弟顶上来
+        /// Removes a leaf; its sibling moves up into its place
         func removing(_ id: Int) -> Node? {
             switch self {
             case .leaf(let x): return x == id ? nil : self
@@ -68,7 +68,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
                 : .split(ax, ratio: r, a, b.setting(ratio: ratio, at: rest))
         }
 
-        /// 均分时的权重：沿这个方向并排了几格（Ghostty 的 equalize 也是按格数分）
+        /// Weight for equalizing: how many panes sit side by side along this axis (Ghostty's equalize also divides by pane count)
         func weight(_ axis: Axis) -> Double {
             switch self {
             case .leaf: return 1
@@ -83,7 +83,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
             return .split(ax, ratio: wa / (wa + wb), a.equalized(), b.equalized())
         }
 
-        /// 这棵子树按下限至少要多大
+        /// Smallest size this subtree needs with every pane at its minimum
         func minSize(_ leaf: CGSize, gap: CGFloat) -> CGSize {
             switch self {
             case .leaf: return leaf
@@ -95,7 +95,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
             }
         }
 
-        // 存盘格式：{"leaf":1} 或 {"axis":"horizontal","ratio":0.5,"a":…,"b":…}
+        // Saved format: {"leaf":1} or {"axis":"horizontal","ratio":0.5,"a":…,"b":…}
         private enum K: String, CodingKey { case leaf, axis, ratio, a, b }
 
         public init(from decoder: Decoder) throws {
@@ -121,7 +121,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    /// 一格：显示哪个会话、键盘直通开没开（按格记，焦点离开就退出；不存盘）
+    /// One pane: which session it shows and whether passthrough is on (per pane, turns off when focus leaves; not saved)
     public struct Pane: Sendable, Equatable, Identifiable, Codable {
         public let id: Int
         public var session: String?
@@ -147,7 +147,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
     public private(set) var root: Node
     public private(set) var panes: [Int: Pane]
     public private(set) var focus: Int
-    /// 临时放大（⌘⌥Z）：只显示焦点格，其余格收起、布局记着
+    /// Zoomed for now (⌘⌥Z): only the focused pane shows, the others are hidden and the layout is remembered
     public private(set) var zoomed = false
     private var nextId: Int
 
@@ -160,19 +160,19 @@ public struct PaneLayout: Sendable, Equatable, Codable {
 
     public var focused: Pane { panes[focus]! }
     public var focusedSession: String? { focused.session }
-    /// 从左到右、从上到下
+    /// Left to right, top to bottom
     public var order: [Int] { root.leaves }
     public var isSingle: Bool { panes.count == 1 }
-    /// 分屏区里的会话（每个会话最多在一格里）
+    /// Sessions in the split view (each session is in one pane at most)
     public var visibleSessions: [String] { order.compactMap { panes[$0]?.session } }
 
     public func pane(showing session: String) -> Int? {
         order.first { panes[$0]?.session == session }
     }
 
-    /// 「去某个会话」的统一规则（点卡片、⌘1–9、⌃Tab、点通知都用这一条，UI-PLAN-split.md 第 4 节）：
-    /// 它已在分屏区就把焦点移过去；不在就换进焦点格，原来那个会话退回侧栏继续跑。
-    /// 返回换下来的会话（没有换就是 nil）
+    /// The one rule for going to a session (clicking a card, ⌘1–9, ⌃Tab and clicking a notification all use it, UI-PLAN-split.md §4):
+    /// if it is already in the split view, focus moves there; if not, it replaces the focused pane's session, which goes back to the sidebar and keeps running.
+    /// Returns the session that was replaced (nil if none was)
     @discardableResult
     public mutating func go(to session: String) -> String? {
         if let p = pane(showing: session) {
@@ -185,7 +185,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return old
     }
 
-    /// 把会话放进某一格（⌘D 新格里选人、空格里选人）。它原来在别的格里就从那格挪过来，那格空出来
+    /// Puts a session into a pane (picked in the new ⌘D pane or in an empty one). If another pane was showing it, it moves over and leaves that one empty
     public mutating func put(_ session: String, in id: Int) {
         guard panes[id] != nil else { return }
         if let other = pane(showing: session), other != id { panes[other]?.session = nil }
@@ -193,7 +193,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         panes[id]?.passthrough = false
     }
 
-    /// 焦点移到某格；离开的那格退出键盘直通。放大时换焦点等于还原
+    /// Moves focus to a pane; the pane it leaves turns off passthrough. Changing focus while zoomed also restores the layout
     public mutating func setFocus(_ id: Int) {
         guard panes[id] != nil, id != focus else { return }
         panes[focus]?.passthrough = false
@@ -206,7 +206,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         panes[id]?.passthrough = on
     }
 
-    /// 把一格分成两格，新格在右边或下面，焦点给新格。返回新格的编号
+    /// Splits a pane in two; the new one goes to the right or below and gets focus. Returns the new pane's ID
     @discardableResult
     public mutating func split(_ id: Int, axis: Axis, session: String? = nil, ratio: Double = 0.5) -> Int? {
         guard panes[id] != nil else { return nil }
@@ -220,7 +220,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return n
     }
 
-    /// 收起一格。只剩一格时不动（单屏的 ⌘W 照旧收起窗口）
+    /// Closes a pane. Does nothing when it is the only one (with a single pane ⌘W still closes the window)
     public mutating func close(_ id: Int) {
         guard panes.count > 1, panes[id] != nil, let r = root.removing(id) else { return }
         let i = order.firstIndex(of: id) ?? 0
@@ -233,7 +233,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    /// 只留这一格（⌥⌘W），回到单屏
+    /// Keeps only this pane (⌥⌘W), back to a single pane
     public mutating func keepOnly(_ id: Int) {
         guard var p = panes[id] else { return }
         if id != focus { p.passthrough = false }
@@ -243,7 +243,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         zoomed = false
     }
 
-    /// 会话没了（主机上删掉）：哪格在显示它就空出来，格本身不消失（规格：会话结束那一格不自动消失）
+    /// A session is gone (removed on the host): the pane showing it becomes empty but stays (spec: a pane doesn't disappear when its session ends)
     public mutating func sessionGone(_ session: String) {
         for id in order where panes[id]?.session == session {
             panes[id]?.session = nil
@@ -251,19 +251,19 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    /// ⌘⌥Z：放大 / 还原。只有一格时没有意义
+    /// ⌘⌥Z: zoom / restore. Has no effect with a single pane
     public mutating func toggleZoom() {
         zoomed = panes.count > 1 ? !zoomed : false
     }
 
-    /// ⌘] / ⌘[：按从左到右、从上到下的顺序换焦点，到头绕回
+    /// ⌘] / ⌘[: move focus left to right, top to bottom, wrapping around at the end
     public mutating func cycleFocus(_ step: Int) {
         let o = order
         guard o.count > 1, let i = o.firstIndex(of: focus) else { return }
         setFocus(o[((i + step) % o.count + o.count) % o.count])
     }
 
-    /// 均分（⌃⌘=、双击分隔线）
+    /// Equalize (⌃⌘=, or double-click a divider)
     public mutating func equalize() {
         root = root.equalized()
     }
@@ -277,14 +277,14 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         root = root.setting(ratio: min(0.95, max(0.05, r)), at: path)
     }
 
-    // MARK: 几何
+    // MARK: Geometry
 
-    /// 尺寸换算：一格字多宽多高（pt）、终端内边距、标题条。下限、舒适线（UI-PLAN-split.md 第 1 节）
+    /// Size conversion: width and height of a character cell (pt), terminal padding, title strip. Minimum and comfortable sizes (UI-PLAN-split.md §1)
     public struct Metrics: Sendable, Equatable {
         public var cell: CGSize
-        /// 终端内边距，每边（libghostty window-padding-x / y）
+        /// Terminal padding on each side (libghostty window-padding-x / y)
         public var padding: CGSize
-        /// 标题条 36 + 分隔线 1
+        /// Title strip 36 + divider line 1
         public var chrome: CGFloat
         public var gap: CGFloat
         public var minCols = 60, minRows = 12, comfyCols = 80, comfyRows = 16
@@ -296,13 +296,13 @@ public struct PaneLayout: Sendable, Equatable, Codable {
             self.gap = gap
         }
 
-        /// 一格（含标题条）能放多少列、多少行。和 libghostty 一样向下取整
+        /// Columns and rows that fit in a pane (title strip included). Rounded down, like libghostty
         public func grid(for pane: CGSize) -> (cols: Int, rows: Int) {
             let w = pane.width - 2 * padding.width, h = pane.height - chrome - 2 * padding.height
             return (max(0, Int(floor(w / cell.width + 1e-6))), max(0, Int(floor(h / cell.height + 1e-6))))
         }
 
-        /// 放得下 cols × rows 的最小格（含标题条）
+        /// Smallest pane that fits cols × rows (title strip included)
         public func paneSize(cols: Int, rows: Int) -> CGSize {
             CGSize(width: ceil(CGFloat(cols) * cell.width + 2 * padding.width),
                    height: ceil(CGFloat(rows) * cell.height + 2 * padding.height + chrome))
@@ -320,17 +320,17 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    /// 两格之间的分隔线：`path` 是从根走到这个节点的路（0 左/上，1 右/下）
+    /// Divider between two panes: `path` leads from the root to this node (0 left/top, 1 right/bottom)
     public struct Divider: Sendable, Equatable {
         public let path: [Int]
         public let axis: Axis
-        /// 缝本身（宽 = gap）
+        /// The gap itself (width = gap)
         public let rect: CGRect
-        /// 这个节点占的区域
+        /// The area this node takes up
         public let parent: CGRect
     }
 
-    /// 每个节点的区域（路径 → 区域）。比例乘出来后取整到整点，免得字和线落在半个点上
+    /// Area of every node (path → area). Ratios are rounded to whole points so that text and lines don't land on half points
     public func nodeRects(in rect: CGRect, gap: CGFloat) -> [[Int]: CGRect] {
         var out: [[Int]: CGRect] = [:]
         func walk(_ n: Node, _ r: CGRect, _ path: [Int]) {
@@ -357,7 +357,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
                 CGRect(x: r.minX, y: r.minY + ha + gap, width: r.width, height: avail - ha))
     }
 
-    /// 每格的区域（含标题条）。放大时只有焦点格，占满整个区域
+    /// Area of every pane (title strip included). When zoomed there is only the focused pane, filling the whole area
     public func frames(in rect: CGRect, gap: CGFloat, zoom: Bool? = nil) -> [Int: CGRect] {
         if zoom ?? zoomed, panes.count > 1 { return [focus: rect] }
         var out: [Int: CGRect] = [:]
@@ -390,7 +390,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return out
     }
 
-    /// 整棵树按下限至少要多大（窗口最小尺寸由它算，规格清单第 4 条）
+    /// Smallest size the whole tree needs (the minimum window size comes from this, spec item 4)
     public func minSize(_ m: Metrics) -> CGSize {
         root.minSize(m.minPane, gap: m.gap)
     }
@@ -400,7 +400,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return size.width + 0.5 >= s.width && size.height + 0.5 >= s.height
     }
 
-    /// 拖分隔线：把想要的比例夹在两边都不低于下限的范围里。返回夹过的比例、有没有被夹（到下限了）
+    /// Dragging a divider: clamps the ratio so that neither side goes below its minimum. Returns the clamped ratio and whether it was clamped (at the minimum)
     public func clampRatio(_ proposed: Double, at path: [Int], in rect: CGRect, _ m: Metrics) -> (ratio: Double, clamped: Bool) {
         guard case let .split(ax, cur, a, b)? = root.node(at: path), let r = nodeRects(in: rect, gap: m.gap)[path] else {
             return (proposed, false)
@@ -416,11 +416,11 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return (clampedFirst / avail, clampedFirst != first)
     }
 
-    /// ⌃⌘方向键：动离焦点最近、方向对得上的那条分隔线，往箭头方向挪 `step` 点。返回挪没挪
+    /// ⌃⌘ + arrow: moves the nearest divider around the focused pane with a matching axis by `step` points toward the arrow. Returns whether it moved
     @discardableResult
     public mutating func nudge(_ dir: Direction, step: CGFloat, in rect: CGRect, _ m: Metrics) -> Bool {
         guard var p = Self.path(to: focus, in: root) else { return false }
-        // 从焦点往上找第一个方向对得上的节点
+        // Walk up from the focused pane to the first node with a matching axis
         while !p.isEmpty {
             p.removeLast()
             guard case let .split(ax, _, _, _)? = root.node(at: p), ax == dir.axis,
@@ -443,7 +443,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    /// ⌘⌥方向键：那个方向上挨着的格。只看整个落在那一侧、和焦点格有重叠的，取最近的，再取重叠最多的
+    /// ⌘⌥ + arrow: the neighboring pane that way. Only panes entirely on that side that overlap the focused one; nearest first, then largest overlap
     public func neighbor(of id: Int, _ dir: Direction) -> Int? {
         let f = frames(in: CGRect(x: 0, y: 0, width: 1000, height: 1000), gap: 8, zoom: false)
         guard let me = f[id] else { return nil }
@@ -467,7 +467,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return best?.id
     }
 
-    /// 能不能把这一格按这个方向对半分（两半都不低于下限）
+    /// Whether this pane can be split in half along this axis (both halves at or above the minimum)
     public func canSplit(_ id: Int, _ axis: Axis, in rect: CGRect, _ m: Metrics) -> Bool {
         guard let r = frames(in: rect, gap: m.gap, zoom: false)[id] else { return false }
         let half = axis == .horizontal
@@ -476,7 +476,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         return m.fit(half) != .belowMin
     }
 
-    /// 没带方向的入口（⌘ 点卡片）由 App 选「分完两半更宽裕」的方向：两半各离舒适线还差多少，取差得少的
+    /// Entries without a direction (⌘-click on a card) use the axis that leaves more room: how far each split is from comfortable, the smaller gap wins
     public func roomierAxis(_ id: Int, in rect: CGRect, _ m: Metrics) -> Axis? {
         guard let r = frames(in: rect, gap: m.gap, zoom: false)[id] else { return nil }
         func score(_ s: CGSize) -> Double {
@@ -494,7 +494,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         }
     }
 
-    // 存盘：只存分法、比例、每格的会话、焦点格、是否放大；直通不存
+    // Saved: only the splits, ratios, the session in each pane, the focused pane and whether it is zoomed; passthrough isn't saved
     private enum K: String, CodingKey { case root, panes, focus, zoomed, nextId }
 
     public init(from decoder: Decoder) throws {
@@ -505,7 +505,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
         focus = try c.decode(Int.self, forKey: .focus)
         zoomed = try c.decodeIfPresent(Bool.self, forKey: .zoomed) ?? false
         nextId = try c.decode(Int.self, forKey: .nextId)
-        // 坏数据：树里的格和表里的格对不上，就当没存过
+        // Bad data: if the panes in the tree and in the table don't match, act as if nothing had been saved
         let leaves = root.leaves
         guard Set(leaves) == Set(panes.keys), leaves.count == panes.count, panes[focus] != nil,
               nextId > (panes.keys.max() ?? 0) else {
@@ -523,7 +523,7 @@ public struct PaneLayout: Sendable, Equatable, Codable {
     }
 }
 
-/// 最近用过的会话（⌃Tab）：最新的在最前，同一个会话只出现一次
+/// Recently used sessions (⌃Tab): newest first, each session appears once
 public struct RecentList: Sendable, Equatable {
     public private(set) var items: [String] = []
     public let limit: Int
@@ -542,7 +542,7 @@ public struct RecentList: Sendable, Equatable {
         items.removeAll { $0 == s }
     }
 
-    /// 按住 ⌃ 连按 Tab 第 n 下（从 1 开始）的候选：跳过不存在的会话，绕回开头
+    /// Candidate for the nth Tab press (from 1) while ⌃ is held: skips sessions that no longer exist and wraps around
     public func candidate(step: Int, alive: Set<String>) -> String? {
         let list = items.filter(alive.contains)
         guard list.count > 1 else { return nil }

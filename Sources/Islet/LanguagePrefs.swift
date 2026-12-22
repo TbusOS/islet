@@ -3,7 +3,7 @@ import IsletKit
 import IsletWire
 import SwiftUI
 
-// UI language setting (DESIGN.md §23): Follow System / English / 简体中文.
+// UI language setting (DESIGN.md §23): Follow System / English / 「简体中文」 (Simplified Chinese).
 //
 // What switches at once: everything islet draws itself (windows, cards, the dock, Settings, alerts, notifications,
 // menus built with CommandMenu), because every string goes through L(), which SwiftUI observes.

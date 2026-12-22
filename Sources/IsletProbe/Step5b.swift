@@ -1,13 +1,13 @@
-// 第 5 步后一半（Tailscale 直连）的自测和实测（DESIGN.md 第 22 节）。
-// 主机那边的命令（生成配对码、列设备、吊销、查监听地址）经 SSH 跑；islet 这边全部走直连。
-// 令牌、配对码不打印（日志里只写长度和前缀「ih1_」）；mini 的剪贴板测完原样写回。
+// Self-tests and live tests of the second half of step 5, the direct connection over Tailscale (DESIGN.md §22).
+// Host-side commands (make a pairing code, list devices, revoke, check listen addresses) run over SSH; islet's side is all direct connection.
+// Tokens and pairing codes are never printed (logs have only the length and the "ih1_" prefix); the host's clipboard is restored after the test.
 import CryptoKit
 import Foundation
 import IsletKit
 import NIOCore
 import NIOPosix
 
-// MARK: - 不连网的自测
+// MARK: - Self-tests without a network
 
 func selftestStep5b() {
     // Probe helpers: the round prefix of test session names, and what path the "direct" target really takes
@@ -18,7 +18,7 @@ func selftestStep5b() {
     let real = DirectRoute(target: DirectTarget(host: "100.100.100.100", port: 47811), host: "100.100.100.100")
     check("probe.route", viaForward.csv == "direct-via-local-forward" && local.csv == "direct-local" && real.csv == "direct"
           && !real.label.contains("转发"), "\(viaForward.label)｜\(local.label)｜\(real.label)")
-    // 帧：编码再解码一样；一个字节一个字节地喂也一样
+    // Frames: encode then decode gives the same; so does feeding one byte at a time
     let frames: [HostdFrame] = [.data(Data("hi".utf8)), .stderr(Data("oops".utf8)), .exit(3), .exit(-1), .ping, .pong, .eof, .data(Data())]
     var enc = Data()
     for f in frames { enc.append(f.encoded()) }
@@ -36,19 +36,19 @@ func selftestStep5b() {
     do { _ = try d4.push(Data([UInt8(ascii: "z"), 0, 0, 0, 0])); check("wire.frame-unknown", false, "没报错") } catch {
         check("wire.frame-unknown", (error as? FrameError) == .unknownType(UInt8(ascii: "z")), "\(error)")
     }
-    // 欢迎行
+    // Banner line
     let b = HostdWire.parseBanner("ISLET-HOSTD/1 0.1.0")
     check("wire.banner", b?.proto == 1 && b?.version == "0.1.0" && HostdWire.banner(version: "0.1.0") == "ISLET-HOSTD/1 0.1.0\n")
     check("wire.banner-ssh", HostdWire.parseBanner("SSH-2.0-OpenSSH_10.6") == nil)
-    // 配对码：空格、横线都行；不是 6 位、全角数字都不认
+    // Pairing code: spaces and hyphens are fine; not 6 digits, or full-width digits, is rejected
     check("wire.code", HostdWire.normalizeCode("481 902") == "481902" && HostdWire.normalizeCode("481-902") == "481902"
         && HostdWire.normalizeCode("48190") == nil && HostdWire.normalizeCode("4819021") == nil
         && HostdWire.normalizeCode("abcdef") == nil && HostdWire.normalizeCode("４８１９０２") == nil)
-    // 请求写日志时不带令牌、配对码
+    // Requests are logged without the token and pairing code
     let rq = HostdRequest(op: .pair, token: "ih1_SECRET", code: "123456", device: "my-mac")
     check("wire.redacted", !rq.redacted.contains("SECRET") && !rq.redacted.contains("123456"), rq.redacted)
 
-    // 监听地址：只许回环和本机 Tailscale 网卡上的 100.64/10、fd7a:115c:a1e0::/48
+    // Listen address: only loopback, and 100.64/10 or fd7a:115c:a1e0::/48 on this machine's Tailscale interface
     let ifs = [ListenPolicy.Iface(name: "lo0", address: "127.0.0.1"), .init(name: "lo0", address: "::1"),
                .init(name: "en0", address: "192.168.1.5"), .init(name: "utun4", address: "100.64.0.10"),
                .init(name: "utun4", address: "fd7a:115c:a1e0::1234"), .init(name: "en1", address: "100.70.0.1")]
@@ -65,15 +65,35 @@ func selftestStep5b() {
         && ListenPolicy.parse("127.0.0.1").map { $0.host == "127.0.0.1" && $0.port == HostdWire.defaultPort } == true
         && ListenPolicy.parse("100.64.0.10:1").map { $0.host == "100.64.0.10" && $0.port == 1 } == true)
 
-    // 检查的步骤
+    // Background mode: which address to listen on as Tailscale comes and goes (DESIGN.md §27.2)
+    let lan = [ListenPolicy.Iface(name: "lo0", address: "127.0.0.1"), .init(name: "en0", address: "192.168.1.5"), .init(name: "en1", address: "100.70.0.1")]
+    let v6 = ListenPolicy.Iface(name: "utun4", address: "fd7a:115c:a1e0::1234"), v4 = ListenPolicy.Iface(name: "utun4", address: "100.64.0.10")
+    let other = ListenPolicy.Iface(name: "utun5", address: "100.64.1.2")
+    let plans: [(String, String?, [ListenPolicy.Iface], ListenPlan.Step)] = [
+        ("off", nil, lan, .wait),
+        ("on", nil, lan + [v6, v4], .listen("100.64.0.10")),
+        ("on-v6-only", nil, lan + [v6], .listen("fd7a:115c:a1e0::1234")),
+        ("same", "100.64.0.10", lan + [v6, v4], .keep),
+        ("same-not-first", "100.64.0.10", lan + [other, v4], .keep),
+        ("same-v6-spelling", "fd7a:115c:a1e0:0::1234", lan + [v6], .keep),
+        ("gone", "100.64.0.10", lan, .stop),
+        ("changed", "100.64.0.10", lan + [other], .move("100.64.1.2")),
+    ]
+    for (n, cur, table, want) in plans {
+        let got = ListenPlan.next(current: cur, interfaces: table)
+        check("plan.\(n)", got == want, "\(got)")
+    }
+    check("plan.spec", ListenPlan.spec("100.64.0.10", port: 1) == "100.64.0.10:1" && ListenPlan.spec("fd7a::1", port: 1) == "[fd7a::1]:1")
+
+    // The steps of the check
     check("steps.direct", CheckStep.steps(for: .tailscale) == [.reach, .pair, .service, .claude])
     check("steps.ssh", CheckStep.steps(for: .ssh) == [.reach, .identity, .signIn, .service, .claude])
 
-    // 报错：同一种错，两种方式说法不同；直连的几种都有对应的「你能做的」
+    // Errors: the same error reads differently for the two methods; the direct-connection ones each have their own "what you can do"
     let t = SSHTarget(host: "100.64.0.10", port: 47811, user: "")
     let refusedTS = HostProblem.from(TransportError.refused("x"), step: .reach, name: "mini", target: t, method: .tailscale)
     let refusedSSH = HostProblem.from(TransportError.refused("x"), step: .reach, name: "mini", target: SSHTarget(host: "h", port: 22, user: "u"))
-    check("problem.refused-direct", refusedTS.fix.contains("islet-hostd") && !refusedSSH.fix.contains("islet-hostd"), refusedTS.fix)
+    check("problem.refused-direct", refusedTS.fix.contains("安装命令") && !refusedSSH.fix.contains("安装命令"), refusedTS.fix)
     let tok = HostProblem.from(TransportError.tokenRejected("x"), step: .pair, name: "mini", target: t, method: .tailscale)
     check("problem.token", tok.kind == .tokenRejected && tok.step == .pair && !tok.retryHelps && tok.fix.contains("重新配对"), tok.fix)
     let wrong = HostProblem.from(TransportError.pairRejected(code: "wrong-code", message: "", left: 3), step: .pair, name: "mini", target: t, method: .tailscale)
@@ -85,12 +105,15 @@ func selftestStep5b() {
     }
     let ssh = HostProblem.from(TransportError.notIslet("回话的是 SSH"), step: .reach, name: "mini", target: t, method: .tailscale)
     check("problem.not-islet-ssh", ssh.kind == .notIslet && ssh.fix.contains("SSH 的端口"), ssh.fix)
+    let older = HostProblem.from(TransportError.protocolMismatch("x"), step: .reach, name: "mini", target: t, method: .tailscale)
+    check("problem.protocol-old", older.kind == .protocolOld)
+    check("install.command", HostdInstall.installCommand.hasPrefix("curl -fsSL https://") && HostdInstall.installCommand.hasSuffix("install-hostd.sh | sh"))
     let silent = HostProblem.from(TransportError.silentClose("x"), step: .reach, name: "mini", target: t, method: .tailscale)
     check("problem.silent", silent.kind == .hostdSilent && silent.retryHelps, silent.title)
     let missing = HostProblem.from(TransportError.serviceMissing("x"), step: .service, name: "mini", target: t, method: .tailscale)
     check("problem.service-missing-direct", missing.fine.contains("islet 服务"), missing.fine)
 
-    // 主机设置：老存档读出来是 SSH、没有直连那两项；直连的存了再读一样
+    // Host settings: an old save reads as SSH without the two direct-connection fields; a direct one is the same after saving and reading
     let old = try? JSONDecoder().decode(HostConfig.self, from: Data(#"{"name":"m","ssh":{"host":"h","port":22,"user":"u"}}"#.utf8))
     check("config.legacy", old?.kind == .ssh && old?.direct == nil && old?.deviceID == nil)
     let dc = HostConfig(name: "m", kind: .tailscale, ssh: SSHTarget(host: "100.64.1.2", port: 22, user: "z"), hcPath: "",
@@ -99,7 +122,7 @@ func selftestStep5b() {
     check("config.direct-roundtrip", back == dc && dc.displayAddress == "100.64.1.2:47811")
     check("config.direct-v6", DirectTarget(host: "fd7a:115c:a1e0::1", port: 1).display == "[fd7a:115c:a1e0::1]:1")
 
-    // 权限模式：Claude Code 2.1.353 输入框下面那一行（logs/step5b/mode/ 里抓的四屏）
+    // Permission mode: the line below the input box in Claude Code 2.1.353 (the four screens captured in logs/step5b/mode/)
     let rule = String(repeating: "─", count: 60)
     func screen(_ foot: String?) -> String {
         "\n\n\(rule)\n❯ Try \"write a test for <filepath>\"\n\(rule)\n" + (foot.map { "  \($0)\n" } ?? "\n")
@@ -115,20 +138,20 @@ func selftestStep5b() {
         let got = ClaudeScreen.permissionMode(screen(foot))
         check("mode.\(foot.map { String($0.prefix(12)) } ?? "无底行")", got == want, "\(String(describing: got))")
     }
-    // 屏幕上没有输入框（权限对话框）：读不到，保留上次的
+    // No input box on screen (a permission dialog): nothing to read, keep the last one
     check("mode.dialog", ClaudeScreen.permissionMode("Do you want to proceed?\n❯ 1. Yes\n  2. No\n") == nil)
-    // 启动时的模式：islet 的标签优先，其次 argv
+    // Launch mode: islet's label first, then argv
     func term(_ json: String) -> HCTerminal { HCTerminal(json: (try? JSONValue.parse(Data(json.utf8))) ?? .null) }
     check("mode.launch-argv", term(#"{"address":"a","argv":["claude","--permission-mode","plan"]}"#).launchMode == "plan")
     check("mode.launch-label", term(#"{"address":"a","argv":["claude","--permission-mode","plan"],"labels":{"islet.mode":"auto"}}"#).launchMode == "auto")
     check("mode.launch-none", term(#"{"address":"a","argv":["claude"]}"#).launchMode == nil)
 }
 
-// MARK: - 端到端
+// MARK: - End to end
 
 private func md5(_ d: Data) -> String { Insecure.MD5.hash(data: d).map { String(format: "%02x", $0) }.joined() }
 
-/// 跑一次直连检查，打印每一步
+/// Runs one direct-connection check and prints every step
 func runDirectCheck(_ label: String, _ input: DirectCheckInput) async -> (HostCheckReport, [CheckStep: StepState], HostChecker) {
     let states = Box<[CheckStep: StepState]>([:])
     let q = DispatchQueue(label: "check")
@@ -142,7 +165,7 @@ func runDirectCheck(_ label: String, _ input: DirectCheckInput) async -> (HostCh
     return (r, st, ch)
 }
 
-/// 令牌只打前缀和长度
+/// Prints only the prefix and length of a token
 func shown(_ token: String?) -> String { token.map { "\($0.prefix(4))…（\($0.count) 字符）" } ?? "nil" }
 
 /// Round prefix of a test session name: "islet8-d1" → "islet8-". Only names that start with "islet", digits and "-" qualify
@@ -184,9 +207,9 @@ struct DirectRoute {
     }
 }
 
-/// `islet-probe step5b --host 主机地址 --user 用户名 --key 私钥路径 --fp 指纹 --direct 127.0.0.1:47811 --hostd /tmp/islet7-hostd/islet-hostd
-///  --hostd-state /tmp/islet7-hostd/state --name islet7-d1 --cwd /tmp/islet7-d1 [--also islet7-mode] [--ts-addr 主机的 Tailscale 地址]`
-/// 主机、用户、私钥、hc 路径都从参数或环境变量来（main.swift `Opts`），代码里不写真实的机器
+/// `islet-probe step5b --host ADDRESS --user USER --key KEY_PATH --fp FINGERPRINT --direct 127.0.0.1:47811 --hostd /tmp/islet7-hostd/islet-hostd
+///  --hostd-state /tmp/islet7-hostd/state --name islet7-d1 --cwd /tmp/islet7-d1 [--also islet7-mode] [--ts-addr HOST_TAILSCALE_ADDRESS]`
+/// Host, user, private key and hc path all come from arguments or environment variables (`Opts` in main.swift); no real machine is in the code
 func cmdStep5b(_ o: Opts) async throws {
     guard let (dh, dp) = ListenPolicy.parse(o.direct) else {
         check("s5b.args", false, "--direct 要写成 地址:端口")
@@ -203,7 +226,7 @@ func cmdStep5b(_ o: Opts) async throws {
     let route = DirectRoute(target: target, host: o.host)
     let device = prefix + "probe"
 
-    // 主机那边的命令：经 SSH 跑（只用来生成配对码、列设备、吊销、查监听地址）
+    // Host-side commands: run over SSH (only to make pairing codes, list devices, revoke, check listen addresses)
     let admin = try makeTransport(o)
     try await admin.connect()
     func hostd(_ args: String) async throws -> CommandResult {
@@ -223,12 +246,12 @@ func cmdStep5b(_ o: Opts) async throws {
     log("s5b: 管理用的 SSH 连上了，islet-hostd \(o.hostd)，数据目录 \(o.hostdState)，直连 \(target.display)")
     _ = try? await hostd("revoke all")
 
-    // 1. 监听地址（只查不 bind）；serve 给 0.0.0.0、非 Tailscale 地址要起不来
+    // 1. Listen addresses (check only, no bind); serve must refuse to start on 0.0.0.0 or a non-Tailscale address
     var specs: [(String, Bool)] = [("0.0.0.0:47811", false), ("[::]:47811", false), ("192.168.1.5:47811", false),
                                    ("100.100.100.100:47811", false), ("127.0.0.2:47811", false), ("mini.local:47811", false),
                                    ("127.0.0.1:47811", true), ("[::1]:47811", true)]
-    // 主机自己的 Tailscale 地址应该判成能听：--ts-addr 给；不给时 --host 是 Tailscale 段的地址就用它；都不是就不查这一项。
-    // 借 tailscaleAddresses 判「在不在 Tailscale 的两个段里」（给一张只有一块 utun 网卡的假表）
+    // The host's own Tailscale address should be allowed: given by --ts-addr, or --host if it's in Tailscale's ranges; otherwise skip this check.
+    // tailscaleAddresses decides "is it in one of Tailscale's two ranges" (given a fake table with a single utun interface)
     let ts = o.tsAddr.isEmpty ? o.host : o.tsAddr
     if !ListenPolicy.tailscaleAddresses([.init(name: "utun0", address: ts)]).isEmpty {
         specs.append((ts.contains(":") ? "[\(ts)]:47811" : "\(ts):47811", true))
@@ -241,7 +264,7 @@ func cmdStep5b(_ o: Opts) async throws {
         check("s5b.check-listen \(spec)", (r.code == 0) == want, "退出码 \(r.code.map(String.init) ?? "?")：\(line)")
     }
     for bad in ["0.0.0.0:47812", "192.168.1.5:47812"] {
-        // 万一真起来了，2 秒后结束它，不留后台进程
+        // In case it does start, kill it after 2 seconds so no background process is left
         let sh = "\(ShellQuote.single(o.hostd)) serve --listen \(bad) --state \(ShellQuote.single(o.hostdState + "-bad")) & p=$!; sleep 2; if kill -0 $p 2>/dev/null; then kill $p; echo STILL-RUNNING; fi; wait $p; echo code=$?"
         let r = try await admin.run("/bin/sh -c \(ShellQuote.single(sh))", timeout: 20)
         check("s5b.serve-refuses \(bad)", !r.out.contains("STILL-RUNNING") && !r.out.contains("code=0"),
@@ -249,16 +272,16 @@ func cmdStep5b(_ o: Opts) async throws {
     }
     _ = try? await admin.run("/bin/rm -rf \(ShellQuote.single(o.hostdState + "-bad"))")
 
-    // 2. 能连通：读欢迎行
+    // 2. Reachable: read the banner
     let reach = try await DirectReach.probe(target)
-    check("s5b.reach", reach.version == "0.1.0", "islet-hostd \(reach.version)，\(f0(reach.connectMs)) ms（\(route.label)）")
+    check("s5b.reach", reach.version == HostdWire.hostdVersion, "islet-hostd \(reach.version)，\(f0(reach.connectMs)) ms（\(route.label)）")
 
-    // 3. 配对码：错 4 次各报还剩几次，第 5 次作废，作废后对的码也不认
+    // 3. Pairing code: 4 wrong tries each report how many are left, the 5th kills the code, and then even the right code is rejected
     let code1 = try await newCode()
     let wrongCode = String(code1.prefix(5)) + (code1.last == "0" ? "1" : "0")
     var lefts: [Int?] = []
     var last: TransportError?
-    // 一次没到主机那边（连接卡住、欢迎行超时）不算一次输错：主机根本没看到这个码。重试，最多 3 回
+    // A try that never reached the host (stuck connection, banner timeout) isn't a wrong try: the host never saw the code. Retry, at most 3 times
     for i in 0 ..< 5 {
         for attempt in 1 ... 3 {
             do {
@@ -286,7 +309,7 @@ func cmdStep5b(_ o: Opts) async throws {
         check("s5b.code-dead-stays-dead", c == "no-code", "\(c) \(m)")
     }
 
-    // 4. 过期：2 秒有效的码，等 3 秒
+    // 4. Expiry: a code valid for 2 seconds, after waiting 3
     let code2 = try await newCode(ttl: 2)
     await sleepS(3)
     do {
@@ -296,7 +319,7 @@ func cmdStep5b(_ o: Opts) async throws {
         check("s5b.code-expired", c == "expired", "\(c) \(m)")
     }
 
-    // 5. 配对成功：码只能用一次；设备表里有这台、存的是哈希
+    // 5. Pairing works: the code can be used only once; the device list has this device and stores a hash
     let code3 = try await newCode()
     let p1 = try await DirectPair.pair(target, code: code3, deviceName: device)
     check("s5b.pair", p1.token.hasPrefix("ih1_") && p1.token.count > 40 && p1.host?.hc != nil,
@@ -312,13 +335,13 @@ func cmdStep5b(_ o: Opts) async throws {
           "\(devs.map { "\($0["id"].string ?? "?") \($0["name"].string ?? "?")" })")
     let perm = try await admin.run("/usr/bin/stat -f '%Lp %N' \(ShellQuote.single(o.hostdState)) \(ShellQuote.single(o.hostdState + "/devices.json"))")
     let grepTok = try await admin.run("/usr/bin/grep -F -c -e \(ShellQuote.single(String(p1.token.dropFirst(4).prefix(16)))) \(ShellQuote.single(o.hostdState + "/devices.json")) || true")
-    // 反向对照：同一条命令查设备号必须能查到，证明这条 grep 真的读到了文件（0 次不是因为命令没跑成）
+    // Control: the same command must find the device ID, which proves grep really read the file (0 hits isn't because the command failed)
     let grepID = try await admin.run("/usr/bin/grep -F -c -e \(ShellQuote.single(p1.deviceID)) \(ShellQuote.single(o.hostdState + "/devices.json")) || true")
     let nTok = grepTok.out.trimmingCharacters(in: .whitespacesAndNewlines), nID = grepID.out.trimmingCharacters(in: .whitespacesAndNewlines)
     check("s5b.store-perms", perm.out.contains("700 ") && perm.out.contains("600 ") && nTok == "0" && (Int(nID) ?? 0) >= 1,
           "\(perm.out.replacingOccurrences(of: "\n", with: " | "))；令牌原文在 devices.json 里出现 \(nTok) 次（对照：设备号出现 \(nID) 次）")
 
-    // 6. 四步检查：令牌对、令牌错、端口没人听、端口上是 SSH、连上就关（转发那头没人听）
+    // 6. The four-step check: good token, bad token, nobody on the port, SSH on the port, closed right after connecting (nobody behind the forward)
     let (r1, st1, ch1) = await runDirectCheck("令牌", DirectCheckInput(name: "mac mini", target: target, token: p1.token, deviceName: device))
     check("s5b.check-ok", r1.canConnect && isOK(st1, .reach) && isOK(st1, .pair) && r1.service != nil && r1.claude?.path != nil,
           "herdr-core \(r1.service?.version ?? "?") claude \(r1.claude?.version ?? "?") 登录 \(String(describing: r1.claude?.loggedIn))")
@@ -328,7 +351,7 @@ func cmdStep5b(_ o: Opts) async throws {
     ch2.close()
     let closedPort = DirectTarget(host: "127.0.0.1", port: o.testPort)
     let (_, st3, ch3) = await runDirectCheck("没人听", DirectCheckInput(name: "mac mini", target: closedPort, token: p1.token, deviceName: device))
-    check("s5b.check-refused", failedKind(st3, .reach)?.kind == .refused && failedKind(st3, .reach)?.fix.contains("islet-hostd up") == true,
+    check("s5b.check-refused", failedKind(st3, .reach)?.kind == .refused && failedKind(st3, .reach)?.fix.contains("安装命令") == true,
           failedKind(st3, .reach)?.fix ?? "?")
     ch3.close()
     for (mode, want) in [("ssh", HostProblem.Kind.notIslet), ("close", .hostdSilent), ("http", .notIslet)] {
@@ -340,7 +363,7 @@ func cmdStep5b(_ o: Opts) async throws {
         srv.stop()
     }
 
-    // 7. 连上：心跳连接 + 三条 hc connect 同时开（分屏同时挂几个会话时就是这样）
+    // 7. Connected: the ping connection + three hc connect open at once (as when a split view has several sessions attached)
     let tr = DirectTransport(target: target, token: p1.token)
     let lost = Box<TransportError?>(nil)
     tr.setOnLost { lost.set($0) }
@@ -369,7 +392,7 @@ func cmdStep5b(_ o: Opts) async throws {
     check("s5b.three-streams", clients.count == 3 && lists.count == 3 && Set(lists).count == 1, "三条各列出 \(lists) 个终端，\(f0(ms(t0))) ms")
     let c = clients[0]
 
-    // 8. 建一个跑 cat 的终端（不是 Claude，不用额度），两条流同时 attach 它和 --also 那个
+    // 8. Create a terminal running cat (not Claude, uses no quota); two streams attach to it and to the --also one at the same time
     _ = try await c.exec(["/bin/mkdir", "-p", o.cwd])
     let term = try await c.run(name: o.name, cwd: o.cwd, argv: ["/bin/cat"], cols: 100, rows: 30)
     log("s5b: 建了终端 \(term.address)（\(o.name)）")
@@ -434,9 +457,9 @@ func cmdStep5b(_ o: Opts) async throws {
         attS.detach()
         sshConn.close()
 
-        // 10. 上传、取回、写临时文件（都走直连那条 hc connect）。
-        //     传的时候每 0.2 秒看一次心跳连接自己多久没收到字节：窄带宽被传文件占满时心跳回应会排在后面，
-        //     整个传输按「任何一条连接收到字节」判死（DirectRxClock），所以这时不该断
+        // 10. Upload, fetch back, write temp files (all over the direct hc connect).
+        //     During the transfer, check every 0.2 seconds how long the ping connection itself got no bytes: on a narrow link the pong waits behind
+        //     the file data. The transport counts as alive while any connection gets bytes (DirectRxClock), so it must not drop here
         let gapWorst = Box<Double>(0)
         let sampling = Box<Bool>(true)
         let sampler = Task {
@@ -468,7 +491,7 @@ func cmdStep5b(_ o: Opts) async throws {
         let ex = try await c.exec(["/bin/sh", "-c", "echo islet7; echo err >&2; exit 4"])
         check("s5b.exec", ex.stdoutText == "islet7\n" && ex.code == 4, "退出码 \(ex.code.map(String.init) ?? "?")")
 
-        // 12. 剪贴板：先存下 mini 原来的文字，写一段测试文字、读回，再原样写回（原来不是纯文字就只读不写）
+        // 12. Clipboard: save the host's current text, write a test text, read it back, then restore the original (if it wasn't plain text: read only)
         let orig = try await MiniClipboard.pull(c)
         if let p = orig.imagePath { await RemoteFiles.remove(c, path: p) }
         if let text = orig.text, orig.imagePath == nil, orig.files.isEmpty, orig.skip == nil {
@@ -483,7 +506,7 @@ func cmdStep5b(_ o: Opts) async throws {
             check("s5b.clipboard", orig.changeCount >= 0, "mini 剪贴板现在不是纯文字（\(orig.types.prefix(3))），只读不写")
         }
 
-        // 13. 读数助手走直连（exec 流）
+        // 13. Stats helper over the direct connection (exec stream)
         let hc = tr.hostInfo?.hc ?? o.hc
         let stats = try await HostStats.start(on: tr, claudePath: o.claude, hcPath: hc)
         let pids = try await c.list().filter { $0.isLive && ($0.name ?? "").hasPrefix(prefix) }.compactMap(\.pid)
@@ -491,7 +514,7 @@ func cmdStep5b(_ o: Opts) async throws {
         check("s5b.stats", items.count == pids.count, "\(pids.count) 个 \(prefix) 会话，读到 \(items.count) 条")
         stats.close()
 
-        // 14. 心跳：6 秒里最后一次收到字节离现在不超过 3 秒
+        // 14. Ping: over 6 seconds, the last byte received is never more than 3 seconds old
         var worst = 0.0
         for _ in 0 ..< 12 {
             await sleepS(0.5)
@@ -504,7 +527,7 @@ func cmdStep5b(_ o: Opts) async throws {
     await cleanup()
     for x in clients { x.close() }
 
-    // 15. 断线重连（程序里模拟，不碰网络）：HostLink + 直连
+    // 15. Reconnect after a drop (simulated in the program, the network isn't touched): HostLink + direct connection
     let states = Box<[HostLink.State]>([])
     var hooks = HostLink.Hooks()
     hooks.onState = { s in states.mutate { $0.append(s) } }
@@ -519,7 +542,7 @@ func cmdStep5b(_ o: Opts) async throws {
     check("s5b.reconnect", up1 && down && up2, "模拟断线到重新连上 \(f0(ms(t0))) ms，状态 \(states.get().count) 次")
     link.stop()
 
-    // 16. 吊销：连着的心跳连接、hc 流 2 秒左右被踢；之后令牌被拒，检查停在 PAIR；用新码重新配对
+    // 16. Revoke: the open ping connection and hc stream are kicked in about 2 s; the token is rejected, the check stops at PAIR; then pair with a new code
     let live = HCClient(stream: try await tr.openServiceStream())
     _ = try await live.start()
     t0 = Date()
@@ -547,7 +570,7 @@ func cmdStep5b(_ o: Opts) async throws {
     check("s5b.repair", r5.canConnect && r5.pairedNow && isOK(st5, .pair) && token2 != nil && token2 != p1.token, "新令牌 \(shown(token2))，设备 \(r5.deviceID ?? "?")")
     ch5.close()
 
-    // 17. 用令牌吊销自己（删主机时 islet 做的那一步）
+    // 17. Revoke itself with its token (what islet does when a host is deleted)
     if let t2 = token2 {
         try await DirectPair.unpair(target, token: t2)
         let left = try await devices()

@@ -5,13 +5,13 @@ import Darwin
 import Glibc
 #endif
 
-// MARK: - islet-hostd 能听哪些地址（DESIGN.md 11.6、第 22 节）
+// MARK: - Addresses islet-hostd may listen on (DESIGN.md §11.6, §22)
 //
-// 只许听回环（127.0.0.1、::1）和 Tailscale 的地址（100.64.0.0/10、fd7a:115c:a1e0::/48，而且要在 Tailscale 的虚拟网卡上）。
-// 别的一律拒绝并说清为什么：服务的流量不另加密，靠 Tailscale 加密；听在别的网卡上，令牌和终端内容就是明文走局域网。
+// Only loopback (127.0.0.1, ::1) and Tailscale addresses (100.64.0.0/10, fd7a:115c:a1e0::/48, and they must be on Tailscale's virtual interface).
+// Anything else is refused, with the reason: only Tailscale encrypts the traffic; on another interface tokens and terminal text cross the LAN in clear.
 
 public enum ListenPolicy {
-    /// 这台机器上的一个地址
+    /// An address of this machine
     public struct Iface: Equatable, Sendable {
         public var name: String
         public var address: String
@@ -23,7 +23,7 @@ public enum ListenPolicy {
 
     public enum Kind: Equatable, Sendable {
         case loopback
-        /// Tailscale 地址，在哪块网卡上
+        /// A Tailscale address, and the interface it is on
         case tailscale(iface: String)
     }
 
@@ -39,7 +39,7 @@ public enum ListenPolicy {
 
     static var rule: String { HL("islet-hostd only listens on 127.0.0.1, ::1, or this machine's own Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48)", "islet-hostd 只听 127.0.0.1、::1，或这台机器自己的 Tailscale 地址（100.64.0.0/10、fd7a:115c:a1e0::/48）") }
 
-    /// `127.0.0.1:47811`、`[::1]:47811`、`100.64.1.2`（不写端口用默认端口）
+    /// `127.0.0.1:47811`, `[::1]:47811`, `100.64.1.2` (default port if none is given)
     public static func parse(_ s: String, defaultPort: Int = HostdWire.defaultPort) -> (host: String, port: Int)? {
         let t = s.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("[") {
@@ -50,7 +50,7 @@ public enum ListenPolicy {
             guard rest.hasPrefix(":"), let p = Int(rest.dropFirst()) else { return nil }
             return (host, p)
         }
-        // 只有一个冒号：地址:端口；多个冒号：没加方括号的 IPv6，整段是地址
+        // Exactly one colon: address:port; several: IPv6 without brackets, all of it is the address
         let colons = t.filter { $0 == ":" }.count
         if colons == 1 {
             let p = t.split(separator: ":", maxSplits: 1).map(String.init)
@@ -60,7 +60,7 @@ public enum ListenPolicy {
         return t.isEmpty ? nil : (t, defaultPort)
     }
 
-    /// 只看地址，不 bind。`interfaces` 是这台机器现在的地址表（测试时可以给假的）
+    /// Looks only at the address, doesn't bind. `interfaces` is this machine's current address table (tests can pass a fake one)
     public static func check(host rawHost: String, port: Int, interfaces: [Iface]) -> Verdict {
         guard (1 ... 65535).contains(port) else { return .rejected(HL("port \(port) is not between 1 and 65535", "端口 \(port) 不在 1–65535 之间")) }
         let host = rawHost.lowercased() == "localhost" ? "127.0.0.1" : rawHost
@@ -99,10 +99,10 @@ public enum ListenPolicy {
         return .ok(host: host, port: port, kind: .tailscale(iface: i.name))
     }
 
-    /// Tailscale 的虚拟网卡：macOS 上是 utun 开头，Linux 上是 tailscale0
+    /// Tailscale's virtual interface: starts with utun on macOS, tailscale0 on Linux
     public static func isTunnel(_ name: String) -> Bool { name.hasPrefix("utun") || name.hasPrefix("tailscale") }
 
-    /// 这台机器上在 Tailscale 网卡上的 Tailscale 地址（`up` 不写 --listen 时用第一个 IPv4 的）
+    /// This machine's Tailscale addresses on a Tailscale interface (`up` without --listen uses the first IPv4 one)
     public static func tailscaleAddresses(_ ifaces: [Iface]) -> [Iface] {
         ifaces.filter { i in
             guard isTunnel(i.name) else { return false }
@@ -112,7 +112,7 @@ public enum ListenPolicy {
         }
     }
 
-    // MARK: 地址
+    // MARK: Addresses
 
     public static func ipv4(_ s: String) -> [UInt8]? {
         var a = in_addr()
@@ -121,20 +121,20 @@ public enum ListenPolicy {
     }
 
     public static func ipv6(_ s: String) -> [UInt8]? {
-        // 去掉 %utun4 这种网卡后缀
+        // Drop an interface suffix such as %utun4
         let bare = s.split(separator: "%", maxSplits: 1).first.map(String.init) ?? s
         var a = in6_addr()
         guard inet_pton(AF_INET6, bare, &a) == 1 else { return nil }
         return withUnsafeBytes(of: &a) { Array($0) }
     }
 
-    static func canonical(_ s: String) -> String {
+    public static func canonical(_ s: String) -> String {
         if let v4 = ipv4(s) { return v4.map(String.init).joined(separator: ".") }
         if let v6 = ipv6(s) { return v6.map { String(format: "%02x", $0) }.joined() }
         return s.lowercased()
     }
 
-    /// 这台机器现在的地址（getifaddrs，只读）
+    /// This machine's current addresses (getifaddrs, read-only)
     public static func localInterfaces() -> [Iface] {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return [] }

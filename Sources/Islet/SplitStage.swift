@@ -2,12 +2,12 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-/// 右边整块：一格（单屏）或几格（分屏，UI-PLAN-split.md、DESIGN.md 第 16、18 节）。从下到上四层：
-/// 1. 每格的黑底和标题条（SwiftUI）；
-/// 2. 终端（AppKit 的 `TerminalStage`）：按格摆位置、裁切，挪格子、分屏、拖分隔线都不重建视图；
-/// 3. 压在终端上的：描边、输入条、批准条、选人列表、草稿渐暗；
-/// 4. 分隔线（AppKit，能拖）、拖动时的读数、断线胶囊。
-/// 单屏时输入框还是底部那条玻璃（叠在最上面）。
+/// The whole right side: one pane (single) or several (split view, UI-PLAN-split.md, DESIGN.md §16 and §18). Four layers, bottom to top:
+/// 1. Each pane's black background and title strip (SwiftUI);
+/// 2. Terminals (`TerminalStage`, AppKit): placed and clipped per pane; moving panes, splitting and dragging dividers never rebuild a view;
+/// 3. Things on top of the terminals: stroke, input bar, approval bar, session picker, draft dimming;
+/// 4. Dividers (AppKit, draggable), the readout while dragging, the disconnect capsule.
+/// With a single pane the composer is still the glass bar at the bottom (on top of everything).
 struct StageView: View {
     @ObservedObject var model: AppModel
 
@@ -33,7 +33,7 @@ struct StageView: View {
         return model.sessions.first { $0.id == id }
     }
 
-    /// 草稿非空、且会话不在等权限、不在直通模式时，终端底部渐暗（单屏）
+    /// Dims the bottom of the terminal when there's a draft, the session isn't waiting for permission and passthrough is off (single pane)
     private func terminalDimmed(_ s: Session) -> Bool {
         let hasDraft = !(model.drafts[s.id] ?? "").isEmpty
         return hasDraft && s.status != .needsYou && !model.passthrough
@@ -48,11 +48,11 @@ struct StageView: View {
         let liveFrames = live.frames(in: area(size, single: single), gap: Theme.gap, zoom: zoom)
         let commitFrames = committed.frames(in: area(size, single: committed.isSingle), gap: Theme.gap, zoom: zoom)
         let shown = live.order.filter { liveFrames[$0] != nil }
-        // 单屏且没有选中的会话：真实模式画「点左边的卡片」，没有主机时画空状态（和原来一样）
+        // Single pane with no session selected: real mode shows "click a card on the left", or the empty state when there's no host (as before)
         let noSelection = single && model.selected == nil && model.newSession == nil
 
         ZStack(alignment: .topLeading) {
-            // 1. 黑底和标题条
+            // 1. Black background and title strip
             if noSelection {
                 Group {
                     if real { RealStage(model: model) } else { EmptyStage(model: model) }
@@ -64,7 +64,7 @@ struct StageView: View {
                 }
             }
 
-            // 2. 终端
+            // 2. Terminals
             if real {
                 TerminalStage(boxes: model.boxes,
                               slots: slots(live: live, liveFrames: liveFrames, committed: committed, commitFrames: commitFrames, single: single),
@@ -73,14 +73,14 @@ struct StageView: View {
                     .frame(width: size.width, height: size.height)
             }
 
-            // 3. 压在终端上的
+            // 3. On top of the terminals
             if !noSelection {
                 ForEach(shown, id: \.self) { id in
                     paneTop(id, live: live, rect: liveFrames[id]!, single: single)
                 }
             }
 
-            // 4. 分隔线、读数、胶囊
+            // 4. Dividers, readout, capsule
             if !single && !zoom {
                 ForEach(live.dividers(in: area(size, single: false), gap: Theme.gap), id: \.path) { d in
                     divider(d)
@@ -104,7 +104,7 @@ struct StageView: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: disconnected)
         .overlay(alignment: .topTrailing) {
-            // 第 4 步：从主机取回的文件
+            // Step 4: files fetched from the host
             if model.mode == .real, !model.fetched.isEmpty {
                 FetchedPanel(model: model)
                     .padding(.top, Theme.titleStripHeight + 8)
@@ -112,7 +112,7 @@ struct StageView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            // 单屏：底部那条玻璃输入框（多行时向上叠在终端下沿），和原来一样
+            // Single pane: the glass composer at the bottom (grows upward over the terminal's lower edge when multi-line), as before
             if single, model.newSession != nil {
                 NewSessionBar(model: model)
             } else if single, !noSelection, let s = model.selected, model.pendingPane == nil {
@@ -121,12 +121,12 @@ struct StageView: View {
         }
     }
 
-    // MARK: 第 1 层
+    // MARK: Layer 1
 
     @ViewBuilder
     private func paneBase(_ id: Int, live: PaneLayout, rect: CGRect, single: Bool, zoomCount: Int?) -> some View {
         let pane = live.panes[id]
-        // 单屏用 `selected`（演示模式里焦点格的会话不在列表时退回第一个，和原来一样）
+        // A single pane uses `selected` (in demo mode it falls back to the first session if the focused pane's isn't in the list, as before)
         let s = single ? model.selected : session(pane?.session)
         Group {
             if let f = model.newSession, f.pane == id {
@@ -141,7 +141,7 @@ struct StageView: View {
                         tight: tightReadout(rect), zoom: zoomCount.map { "1/\($0)" },
                         passthrough: pane?.passthrough == true && id == model.layout.focus,
                         feedback: model.paneFeedback[id]),
-                    // 单屏没有格的反馈位：标题条的提示位兼作反馈（第 4 步：复制了几个字、取回了什么）
+                    // A single pane has no feedback slot: the title strip's hint slot doubles as one (step 4: characters copied, what was fetched)
                     hint: model.escHint[s.id] != nil ? L("Press Esc again to interrupt") : (single ? model.paneFeedback[id] : nil),
                     onClosePane: { model.closePane(id) },
                     onZoomChip: { model.toggleZoom() },
@@ -161,7 +161,7 @@ struct StageView: View {
             if inside { model.hovered = sid } else if model.hovered == sid { model.hovered = nil }
         }
         .position(x: rect.midX, y: rect.midY)
-        // 布局动画不带动格：格和终端一步到位（终端视图本来就不跟 SwiftUI 动画走）
+        // Layout animations don't move panes: pane and terminal jump together (terminal views don't follow SwiftUI animations anyway)
         .transaction { if !single { $0.animation = nil } }
     }
 
@@ -173,7 +173,7 @@ struct StageView: View {
         return id == model.pendingPane ? L("New pane") : L("Empty pane")
     }
 
-    /// 偏挤（60–79 列或 12–15 行）的格在标题条多一个读数；舒适的不显示
+    /// Tight panes (60–79 columns or 12–15 rows) get a readout in the title strip; comfortable ones don't
     private func tightReadout(_ rect: CGRect) -> String? {
         let m = model.metrics
         guard m.fit(rect.size) != .comfortable else { return nil }
@@ -181,16 +181,16 @@ struct StageView: View {
         return "\(g.cols)×\(g.rows)"
     }
 
-    // MARK: 第 2 层：终端摆在哪
+    // MARK: Layer 2: where the terminals go
 
-    /// 外框按临时布局（拖动中、⌘D 没选人时），终端视图的大小按定下来的布局：两者不同 = 只在本机裁切
+    /// Clip: the live layout (dragging, or ⌘D before picking); view size: the committed layout. If they differ, it's only clipped locally
     private func slots(live: PaneLayout, liveFrames: [Int: CGRect], committed: PaneLayout, commitFrames: [Int: CGRect],
                        single: Bool) -> [String: TerminalSlot] {
         var out: [String: TerminalSlot] = [:]
         let chrome = Theme.titleStripHeight + 1
         for id in live.order {
             guard let lr = liveFrames[id], let addr = committed.panes[id]?.session, live.panes[id]?.session == addr else { continue }
-            // 新建会话占着这一格：终端先藏起来（不改尺寸）
+            // A new session is being set up in this pane: hide the terminal (without resizing it)
             if model.newSession?.pane == id { continue }
             let cr = commitFrames[id] ?? lr
             let s = session(addr)
@@ -207,16 +207,16 @@ struct StageView: View {
         return out
     }
 
-    /// 输入条 40 + 下边距 6：有输入条或批准条的格，终端画面最多上移这么多（行列数不变，UI-PLAN-split.md 第 3 节修正 1）
+    /// Input bar 40 + bottom margin 6: the most a terminal shifts up in a pane with an input or approval bar (same grid, UI-PLAN-split.md §3 fix 1)
     static let barShift: CGFloat = 46
-    /// 开发用：`--dev-bar-shift-fixed` 回到第 2 步的做法（一律上移 46），截修改前后的对比图
+    /// Dev: `--dev-bar-shift-fixed` goes back to step 2's behavior (always shift by 46), for before/after screenshots
     static let fixedShift = CommandLine.arguments.contains("--dev-bar-shift-fixed")
-    /// 开发脚本 `layout` 打出来看：每个终端上一次画的时候上移了几 pt
+    /// Printed by `layout` in dev scripts: how many pt each terminal was shifted up when last drawn
     static var lastShift: [String: Int] = [:]
 
-    /// 第 3 步第 7 条：只在内容会被输入条盖住时上移，移到刚好露出来为止（DESIGN.md 第 19 节）。
-    /// 「内容」平时是光标所在行（Claude Code 的输入行；它下面的状态行被输入条盖住没关系，islet 的输入条就是来顶替它的）；
-    /// 在等批准、在问问题时是最后一行有字的（对话框的选项要全露出来）
+    /// Step 3 item 7: shift up only if the input bar would cover the content, and only until it's just visible (DESIGN.md §19).
+    /// "Content" is normally the cursor's row (Claude Code's input line; the bar may cover the status line below it, islet's bar stands in for it);
+    /// while waiting for approval or asking a question it's the last row with text (all options of the dialog must be visible)
     private func shift(_ addr: String, viewHeight: CGFloat, blocked: Bool) -> CGFloat {
         if Self.fixedShift { return Self.barShift }
         guard let e = model.contentRows[addr] else { return 0 }
@@ -224,7 +224,7 @@ struct StageView: View {
                                viewHeight: viewHeight, bar: Self.barShift)
     }
 
-    // MARK: 第 3 层
+    // MARK: Layer 3
 
     @ViewBuilder
     private func paneTop(_ id: Int, live: PaneLayout, rect: CGRect, single: Bool) -> some View {
@@ -237,7 +237,7 @@ struct StageView: View {
         let barW = max(0, rect.width - 12)
         let isFocus = id == live.focus
 
-        // 描边：压在终端视图上面（真实模式）；悬停卡片时这一格的描边变亮
+        // Stroke: on top of the terminal view (real mode); hovering a card brightens the stroke of its pane
         if real || !single {
             shape.strokeBorder(hovered ? Theme.edgeHover : Theme.edgeSolid, lineWidth: 1)
                 .frame(width: rect.width, height: rect.height)
@@ -246,7 +246,7 @@ struct StageView: View {
         }
 
         if single, real, let s {
-            // 单屏的草稿渐暗：真实模式要压在终端视图上面
+            // Draft dimming for a single pane: in real mode it has to be on top of the terminal view
             DraftDim().opacity(terminalDimmed(s) ? 1 : 0)
                 .animation(.easeInOut(duration: 0.15), value: terminalDimmed(s))
                 .frame(width: term.width, height: 64)
@@ -257,7 +257,7 @@ struct StageView: View {
         }
 
         if let f = model.newSession, f.pane == id {
-            // 新建会话：终端区显示「在哪」，底部那条写第一句话（单屏时那条在窗口底部）
+            // New session: the terminal area shows WHERE, the bottom bar takes the first message (single pane: at the bottom of the window)
             let panelH = single ? term.height : max(0, term.height - 58)
             NewSessionPanel(model: model, width: term.width)
                 .frame(width: term.width - 2, height: panelH)
@@ -274,7 +274,7 @@ struct StageView: View {
             }
         } else if !single {
             if s == nil || id == model.pendingPane {
-                // 空格、⌘D 新分出来的格：选一个会话放进来
+                // An empty pane, or one just split off with ⌘D: pick a session for it
                 if pane?.session == nil || id == model.pendingPane || model.host?.state == .online {
                     PanePicker(model: model, pane: id, pending: id == model.pendingPane, note: model.paneNotes[id], width: rect.width)
                         .frame(width: term.width, height: term.height)
@@ -284,7 +284,7 @@ struct StageView: View {
                 let barTop = hasBar(s, focus: isFocus)
                     && shift(s.id, viewHeight: term.height, blocked: s.permission != nil || s.question != nil) > 0
                 if barTop {
-                    // 顶部 12 pt 渐隐：画面上移后最上面被裁掉的那一行不会切得太硬
+                    // 12 pt fade at the top: softens the row that's cut off when the screen shifts up
                     LinearGradient(colors: [Theme.termSurface, Theme.termSurface.opacity(0)], startPoint: .top, endPoint: .bottom)
                         .frame(width: term.width - 2, height: 12)
                         .position(x: term.midX, y: term.minY + 6)
@@ -314,10 +314,10 @@ struct StageView: View {
         (focus && model.pendingPane == nil) || s.permission != nil || s.question != nil || s.ended
     }
 
-    // MARK: 第 4 层
+    // MARK: Layer 4
 
     private func divider(_ d: PaneLayout.Divider) -> some View {
-        // 缝本身 8 pt，两边各多 4 pt 可点（规格清单第 2 条）
+        // The gap itself is 8 pt, plus 4 pt clickable on each side (spec list item 2)
         let hit = d.axis == .horizontal ? d.rect.insetBy(dx: -4, dy: 0) : d.rect.insetBy(dx: 0, dy: -4)
         let index = model.displayLayout.dividers(in: model.area(single: false), gap: Theme.gap).firstIndex { $0.path == d.path } ?? 0
         return DividerHandle(axis: d.axis, index: index,
@@ -330,9 +330,9 @@ struct StageView: View {
     }
 }
 
-// MARK: - 空格
+// MARK: - Empty pane
 
-/// 还没放会话的格：黑底、标题条（色点位置空着）
+/// A pane with no session yet: black background, title strip (the dot's place stays empty)
 struct EmptyPane: View {
     let title: String
     let focused: Bool
@@ -374,9 +374,9 @@ struct EmptyPane: View {
     }
 }
 
-// MARK: - 选人列表
+// MARK: - Session picker
 
-/// ⌘D 新分出来的格、空着的格：列出不在分屏区的会话（按急缓排），最后一项是新建（第 3 步做）
+/// For a pane just split off with ⌘D, or an empty one: sessions not in the split area (most urgent first), then New Session last (done in step 3)
 struct PanePicker: View {
     @ObservedObject var model: AppModel
     let pane: Int
@@ -463,10 +463,10 @@ struct PanePicker: View {
     }
 }
 
-// MARK: - 非焦点格的批准条
+// MARK: - Approval bar of an unfocused pane
 
-/// 分屏区里不是焦点的格在等你：它底部一条琥珀批准条，只能鼠标点，没有快捷键；点了不移焦点（UI-PLAN-split.md 第 5 节、图 E）。
-/// 原版对话框就在按钮正上方（画面上移了 46 pt），命令看得见，所以直接给「允许一次」
+/// An unfocused pane needs you: an amber approval bar at its bottom, mouse only, no shortcut; a click keeps focus (UI-PLAN-split.md §5, figure E).
+/// The original dialog is right above the buttons (the screen is shifted up as far as needed, 46 pt at most) and the command is visible, so it offers Allow Once directly
 struct PaneAlertBar: View {
     let session: Session
     @ObservedObject var model: AppModel
@@ -527,7 +527,7 @@ struct PaneAlertBar: View {
     }
 }
 
-// MARK: - 拖分隔线时的读数
+// MARK: - Readout while dragging a divider
 
 struct DragReadout: View {
     let label: AppModel.DragLabel
@@ -544,7 +544,7 @@ struct DragReadout: View {
     }
 }
 
-// MARK: - 分隔线（AppKit：要改鼠标指针、拖动时不经过 SwiftUI 的手势）
+// MARK: - Divider (AppKit: it changes the pointer, and dragging doesn't go through SwiftUI gestures)
 
 struct DividerHandle: NSViewRepresentable {
     let axis: PaneLayout.Axis
@@ -579,10 +579,10 @@ final class DividerHandleView: NSView {
     var onEnd: () -> Void = {}
     var onDoubleClick: () -> Void = {}
     private var start: NSPoint?
-    /// 开发脚本按编号找分隔线（`divider-down 0`）
+    /// Dev scripts find a divider by index (`divider-down 0`)
     static var registry: [Int: WeakView] = [:]
 
-    /// 窗口不在前台时第一下就能拖（不用先点一下窗口）
+    /// The first click can drag even if the window isn't in front (no need to click the window first)
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
@@ -602,7 +602,7 @@ final class DividerHandleView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let s = start else { return }
         let p = event.locationInWindow
-        // 窗口坐标原点在左下：往下拖 y 变小
+        // Window coordinates start at the bottom left: dragging down makes y smaller
         onDrag(axis == .horizontal ? p.x - s.x : s.y - p.y)
     }
 
@@ -613,9 +613,9 @@ final class DividerHandleView: NSView {
     }
 }
 
-// MARK: - 开发脚本找按钮用
+// MARK: - Lets dev scripts find buttons
 
-/// 标在按钮背后，开发脚本按 id 找到它在窗口里的位置，合成一次真的鼠标点击（`click-marker allow-t15`）。不接收点击
+/// Sits behind a button so dev scripts can find it in the window by id and synthesize a real click (`click-marker allow-t15`). Takes no clicks
 struct DevMarker: NSViewRepresentable {
     let id: String
 

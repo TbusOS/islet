@@ -14,9 +14,9 @@ extension Color {
     }
 }
 
-/// 设计规格 v4。三条纪律：
-/// 1. 身体用颜料，状态用灯光；2. 每样东西只出现一次；3. 琥珀只给"等你"（和额度将用完）。
-/// 表面只有三种：纯黑、玻璃、黑上抬一层墨色 α0.07。暖意放在亮处（象牙白墨色），不用暖黑。
+/// Design spec v4. Three rules:
+/// 1. Bodies are pigment, status is light; 2. everything appears only once; 3. amber is only for “needs you” (and quota about to run out).
+/// Only three surfaces: pure black, glass, and a layer of ink at α0.07 on black. Warmth goes into the bright parts (ivory ink), not a warm black.
 ///
 /// Every token resolves from the current style (`ThemeStore`, DESIGN.md §26): `islet` gives exactly the values above,
 /// `native` gives system colours, materials and SF fonts. Sizes are multiplied by the interface text size (`k`).
@@ -28,18 +28,18 @@ enum Theme {
     /// A text-holding length scaled with the interface text size
     static func s(_ v: CGFloat) -> CGFloat { v * k }
 
-    // MARK: 墨色（文字、描边、抬升块的基色）
+    // MARK: Ink (base colour of text, outlines and raised blocks)
     static let inkHex: UInt32 = 0xF4F0E7
     static func ink(_ alpha: Double) -> Color { native ? Color.primary.opacity(alpha) : Color(hex: inkHex, alpha: alpha) }
 
-    /// 黑底上的亮度依次为 0.898 / 0.748 / 0.590 / 0.402，级差均匀
+    /// Lightness on black is 0.898 / 0.748 / 0.590 / 0.402, in even steps
     static var t1: Color { native ? Color(nsColor: .labelColor) : ink(0.92) }
     static var t2: Color { native ? Color(nsColor: .secondaryLabelColor) : ink(0.72) }
     static var t3: Color { native ? Color.primary.opacity(0.40) : ink(0.52) }
     static var t4: Color { native ? Color.primary.opacity(0.24) : ink(0.30) }
     static var lift: Color { native ? Color.primary.opacity(0.06) : ink(0.07) }
 
-    // MARK: 表面
+    // MARK: Surfaces
     static var scrim: Color { native ? .clear : Color.black.opacity(0.30) }
     /// Unselected card
     static var smoke: Color { native ? Color.primary.opacity(0.05) : Color.black.opacity(0.46) }
@@ -59,26 +59,32 @@ enum Theme {
         native ? Color(nsColor: .windowBackgroundColor).opacity(min(1, alpha + 0.06)) : Color.black.opacity(alpha)
     }
 
-    // MARK: 状态色（OKLCH 推导，按紧急程度排响度）
-    static var amber: Color { native ? Color(nsColor: .systemOrange) : Color(hex: 0xFFB334) }      // oklch(0.82 0.158 75)：只给 NEEDS YOU 和额度将用完
+    // MARK: Status colours (derived in OKLCH, louder with urgency)
+    static var amber: Color { native ? Color(nsColor: .systemOrange) : Color(hex: 0xFFB334) }      // oklch(0.82 0.158 75): only NEEDS YOU and quota almost used up
     static var working: Color { native ? Color(nsColor: .systemGreen) : Color(hex: 0x6EDEA2) }    // oklch(0.82 0.135 158)
     static var doneUnread: Color { native ? Color(nsColor: .systemBlue) : Color(hex: 0x80BDFB) } // oklch(0.78 0.11 250)
-    static var danger: Color { native ? Color(nsColor: .systemRed) : Color(hex: 0xFF645F) }     // oklch(0.70 0.19 25)：STOPPED、临界
-    static var coral: Color { native ? Color.accentColor : Color(hex: 0xD97757) }      // 品牌：发送、光标；native 用系统强调色
+    static var danger: Color { native ? Color(nsColor: .systemRed) : Color(hex: 0xFF645F) }     // oklch(0.70 0.19 25): STOPPED, critical
+    static var coral: Color { native ? Color.accentColor : Color(hex: 0xD97757) }      // Brand: send, cursor; native uses the system accent colour
 
     /// Islander body colours, handed out "first one nobody uses" (Models.swift assignIdentity), so the first
     /// session is oat, the colour of the one on the app icon. OKLCH (checked in DESIGN.md §25):
     /// oat L 0.865 C 0.020 · lagoon 0.779 / 0.084 · iris 0.760 / 0.086 · sage 0.790 / 0.069 ·
     /// periwinkle 0.780 / 0.086 h 270 · mist 0.780 / 0.020 h 231. No warm hues: coral and orange are
     /// banned, yellow would compete with amber, and 250° blue belongs to the done-unread lamp.
-    /// Brand: the same in both styles
-    static let mascotPalette: [Color] = [0xD8D2C4, 0x71C7D1, 0xB9A5E0, 0xA3C69C, 0xA2B5EF, 0xABBAC2]
-        .map { Color(hex: $0) }
+    /// Native style in light mode: the same six hues darker, all near L 0.68. On the light grey card the brand values
+    /// have a contrast of only 1.1 to 1.6 (oat all but disappears); these have 2.0 to 2.3, and the eyes still 5.6 or more
+    static var mascotPalette: [Color] { native ? nativeMascots : isletMascots }
+    private static let isletMascots: [Color] = mascotHex.map { Color(hex: $0.dark) }
+    private static let nativeMascots: [Color] = mascotHex.map { Color.dynamic(light: $0.light, dark: $0.dark) }
+    private static let mascotHex: [(dark: UInt32, light: UInt32)] = [
+        (0xD8D2C4, 0xAE9C77), (0x71C7D1, 0x42A9B5), (0xB9A5E0, 0xA084D1), (0xA3C69C, 0x77A76F), (0xA2B5EF, 0x7991DF), (0xABBAC2, 0x8399A5),
+    ]
     static let oatIndex = 0
-    /// Sprout green: the islet working-lamp value (the sprout is a shape, the lamp a dot in the pill). Brand: fixed
-    static let sprout = Color(hex: 0x6EDEA2)
+    /// Sprout green: the islet working-lamp value (the sprout is a shape, the lamp a dot in the pill). Darker in native light mode, like the bodies
+    static var sprout: Color { native ? nativeSprout : Color(hex: 0x6EDEA2) }
+    private static let nativeSprout = Color.dynamic(light: 0x2A9E63, dark: 0x6EDEA2)
 
-    // MARK: 描边：一律上亮下暗（洞口那圈玻璃切边）
+    // MARK: Outlines: always bright at the top, dark at the bottom (the cut glass edge around an opening)
     /// Native: a flat separator line (or the given colour), no glass bevel
     static func edge(_ top: Double, _ bottom: Double, _ base: Color? = nil) -> LinearGradient {
         if native {
@@ -94,12 +100,12 @@ enum Theme {
     static var edgeHover: LinearGradient { native ? none : edge(0.20, 0.06) }
     /// Selected card: islet keeps the neutral solid edge (the bridge says "selected"); native outlines in accent
     static var edgeSelected: LinearGradient { native ? edge(1, 1, Color.accentColor) : edgeSolid }
-    /// 等你的岛：琥珀描边，上 0.90 下 0.55
+    /// An island that needs you: amber outline, 0.90 at the top, 0.55 at the bottom
     static var edgeAmber: LinearGradient { edge(0.90, 0.55, amber) }
 
-    // MARK: 几何
+    // MARK: Geometry
     static let gap: CGFloat = 8
-    static let channel: CGFloat = 20            // 卡片与终端之间的水道
+    static let channel: CGFloat = 20            // The channel between the cards and the terminal
     /// islet 18, native 10 (rounded rows like a first-party list)
     static var islandRadius: CGFloat { native ? 10 : 18 }
     static let blockRadius: CGFloat = 8
@@ -111,7 +117,7 @@ enum Theme {
     static var titleStripHeight: CGFloat { s(36) }
     static let filletRadius: CGFloat = 10
 
-    // MARK: 字体
+    // MARK: Fonts
     // Three families, fixed roles (DESIGN.md §25; the two pixel fonts are gone):
     // - Commit Mono (variable): names, paths, commands, tool verbs, and every readout (see `Readout`).
     //   UI text turns on cv03 (dotted zero), ss03, ss04, ss05 (smart kerning)
@@ -155,13 +161,13 @@ enum Theme {
         return (text as NSString).size(withAttributes: [.font: font]).width
     }
 
-    /// 上下文仪表：<60% 墨色 α0.52，60–84% 墨色 α0.92，≥85% 红。琥珀不进上下文仪表
+    /// Context meter: <60% ink α0.52, 60–84% ink α0.92, ≥85% red. No amber in the context meter
     static func contextColor(_ v: Double) -> Color {
         v < 0.60 ? ink(0.52) : (v < 0.85 ? ink(0.92) : danger)
     }
 
-    /// 卡片上的上下文小条：不用红（一张卡只许一处状态色标记，红留给 STOPPED 的灯和标题条），
-    /// 越满越亮：<60% α0.45，60–84% α0.72，≥85% 最亮的墨色
+    /// Small context bar on a card: no red (a card may have only one mark in a status colour; red is for the STOPPED lamp and the title strip),
+    /// brighter as it fills: <60% α0.45, 60–84% α0.72, ≥85% the brightest ink
     static func contextColorCard(_ v: Double) -> Color {
         v < 0.60 ? ink(0.45) : (v < 0.85 ? ink(0.72) : ink(1.0))
     }
@@ -172,7 +178,7 @@ enum Theme {
 
 /// Readouts: the short uppercase strings (5H, 62%, THU 09:00, NEEDS YOU, 290MS) that used to be pixel type.
 /// All Commit Mono at fixed sizes, so column widths and the flip-board stay steady (DESIGN.md §25 table).
-/// Chinese status words (用完 / 恢复 / 将压缩 / 断线 / 连接, problem labels, "N 分钟前") use `.word`,
+/// Chinese status words (「用完」 / 「恢复」 / 「将压缩」 / 「断线」 / 「连接」, problem labels, 「N 分钟前」) use `.word`,
 /// which switches to PingFang 12 Medium in Chinese.
 enum Readout {
     /// NEEDS YOU, WORKING in the status pill: 10.5 / 600 / +0.4
@@ -219,8 +225,8 @@ extension View {
     }
 }
 
-/// 终端配色（接 libghostty 时写进它的配置）。背景、前景、光标与 islet 一致；
-/// 16 色的色相取自 islet 状态色（红 25、蓝 250）和 Claude 的绿（150），黄比琥珀更黄更淡，免得测试警告冒充"等你"。
+/// Terminal colours (written into libghostty's configuration). Background, foreground and cursor match islet;
+/// 16 hues from islet's status colours (red 25, blue 250) and Claude's green (150); yellow is yellower and paler than amber, so test warnings don't read as “needs you”.
 enum TerminalPalette {
     static let background: UInt32 = 0x000000
     static let foreground: UInt32 = 0xE0DDD5
@@ -231,12 +237,12 @@ enum TerminalPalette {
         0x181817, 0xED756E, 0x6FC884, 0xE8BE62, 0x6DA9E7, 0xC18DD8, 0x6AC9CE, 0xB0ADA6,
         0x7F7D78, 0xFF9189, 0x8CE6A0, 0xF7D883, 0x8FC6FF, 0xDCABF2, 0x93E5E9, 0xF4F0E7,
     ]
-    /// 只放英文等宽字体；中文走 font-codepoint-map 映射到 cjkFont（见 GhosttyLook 的说明）
+    /// Only Latin monospaced fonts; Chinese is mapped to cjkFont by font-codepoint-map (see the notes in GhosttyLook)
     static let fontFamilies = ["CommitMono"]
     static let cjkFont = "PingFang SC"
-    /// 格宽收窄 10%：汉字占两格时字间空隙从约 8px 降到约 4px（2x 屏），英文跟着紧 10%。开发时用 --dev-cell-adjust 试别的值
+    /// Cell 10% narrower: gaps between two-cell Chinese characters go from about 8px to 4px (2x), Latin gets 10% tighter. Try others with --dev-cell-adjust
     static let cellWidthAdjust = "-10%"
-    /// 设置 › 外观里改，下次启动生效（AppearancePrefs）
+    /// Set in Settings › Appearance, takes effect at the next launch (AppearancePrefs)
     static let fontSize = CGFloat(AppearancePrefs.terminalFontSize)
     static let cellHeight: CGFloat = 18
 
@@ -267,14 +273,14 @@ enum TerminalPalette {
         ])
 }
 
-/// 用 CoreText 构造带可变轴和 OpenType 特性的字体，按 (字号, 字重) 缓存
+/// Builds fonts with variable axes and OpenType features through CoreText, cached by (size, weight)
 enum FontKit {
     private static let wght = 0x7767_6874 as NSNumber // 'wght'
     private static let ital = 0x6974_616C as NSNumber // 'ital'
     private static var commitBase: CTFontDescriptor?
     private static var cache: [String: Font] = [:]
 
-    /// App 启动时调用：注册包里所有字体，并记下可变字体的基础描述
+    /// Called at app launch: registers all bundled fonts and keeps the base descriptor of the variable font
     static func registerBundledFonts() {
         let urls = (Bundle.main.urls(forResourcesWithExtension: "otf", subdirectory: nil) ?? [])
             + (Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [])
@@ -309,7 +315,7 @@ enum FontKit {
         return f
     }
 
-    /// 量 Commit Mono 界面字的宽度（判断命令在卡片里会不会被截断）
+    /// Width of UI text in Commit Mono (to tell whether a command is truncated on a card)
     static func commitWidth(_ text: String, size: CGFloat, weight: CGFloat) -> CGFloat {
         let font: CTFont
         if let base = commitBase {

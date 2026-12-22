@@ -1,23 +1,23 @@
 import SwiftUI
 
-/// 会话卡：烟色黑岛；选中变实心黑，并通过 20pt 水道上的"靠岸桥"连到终端岛。
-/// 纪律：除了吉祥物，一张卡上只允许一处状态色标记（药丸里的灯，或 NEEDS YOU 的实心琥珀药丸）。
-/// 卡片的光（琥珀描边 + 窄光晕）属于灯光，不算标记。
+/// Session card: a smoke-black island. When selected it turns solid black and joins the terminal island over the docking bridge across the 20pt channel.
+/// Rule: apart from the islander, a card may have only one mark in a status color (the lamp in the pill, or the solid amber NEEDS YOU pill).
+/// The card's light (amber outline + narrow glow) is lighting and doesn't count as a mark.
 struct SessionCard: View {
     let session: Session
     let selected: Bool
     let hovered: Bool
-    /// 紧挨着的那张卡在等你时，朝向它的这条边借一点琥珀光
+    /// When the card right next to it needs you, the edge facing that card picks up a little amber light
     var neighborGlow: Edge? = nil
     var onAllow: () -> Void = {}
     var onDeny: () -> Void = {}
-    /// 命令在卡上被截断时，「允许一次」换成「查看」：不批准没看全的命令
+    /// When the command is cut off on the card, “Allow Once” becomes “View”: never approve a command you haven't seen in full
     var onView: () -> Void = {}
-    /// 分屏时它在分屏区里：位置图（整张布局缩成 16×11，自己那格填实）。单屏或不在分屏区为 nil
+    /// In the split view: position map (the whole layout shrunk to 16×11, its own pane filled in). nil with a single pane or when not in the split view
     var splitMap: SplitMap? = nil
-    /// 有草稿（或暂存）：没选中时名字旁边一颗珊瑚色小点（UI-PLAN-v5 E 第 2 条）
+    /// Has a draft (or stashed messages): a small coral dot next to the name while not selected (UI-PLAN-v5 E, item 2)
     var hasDraft = false
-    /// 正在改名：名字换成文本框
+    /// Being renamed: the name turns into a text field
     var renaming: Binding<String>? = nil
     var onRenameBegin: () -> Void = {}
     var onRenameCommit: () -> Void = {}
@@ -32,16 +32,16 @@ struct SessionCard: View {
 
     private var needsYou: Bool { session.status == .needsYou }
 
-    /// 在分屏区里：琥珀和按钮交给那一格的批准条（UI-PLAN-split.md 第 5 节「按钮只出现一次」），卡片只留琥珀药丸
+    /// In the split view that pane's approval bar has the amber and the buttons (UI-PLAN-split.md §5, “buttons appear only once”); the card keeps the amber pill
     private var inSplit: Bool { splitMap != nil }
 
-    /// 未选中的等你卡用琥珀描边；选中时描边回到中性（桥会把琥珀线在终端边缘切断），琥珀改由输入框锁定行承担
+    /// Needs you: amber outline when not selected, neutral when selected (the bridge would cut the amber line at the terminal's edge; the composer's lock row has it)
     private var edge: LinearGradient {
         if needsYou && !selected && !inSplit { return Theme.edgeAmber }
         return selected ? Theme.edgeSelected : (hovered ? Theme.edgeHover : Theme.edgeSmoke)
     }
 
-    /// 没选中的 NEEDS YOU 卡展开权限块（只能用鼠标点）；选中时由输入框锁定行回答，块收起，卡高回到 82
+    /// A NEEDS YOU card opens its permission block while not selected (mouse only). Selected: answered in the composer's lock row, block closed, card back to 82 high
     private var showsPermission: Bool { session.permission != nil && !selected && !inSplit }
 
     var body: some View {
@@ -65,7 +65,7 @@ struct SessionCard: View {
                                 .foregroundStyle(Theme.t1)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                                // 双击名字改名（单击照常选中卡片）
+                                // Double-click the name to rename (a single click still selects the card)
                                 .onTapGesture(count: 2) { onRenameBegin() }
                                 .help(L("Double-click to rename"))
                         }
@@ -100,7 +100,7 @@ struct SessionCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(fill))
-        // 选中时关光：桥会把光在终端边缘切断；琥珀改由输入框锁定行承担
+        // No glow when selected: the bridge would cut it off at the terminal's edge; the composer's lock row carries the amber instead
         // Native style: no glow (first-party lists don't glow); the orange outline carries "needs you"
         .background(NeedsYouGlow(active: needsYou && !selected && !inSplit && !Theme.native))
         .overlay(shape.strokeBorder(edge, lineWidth: 1))
@@ -123,7 +123,7 @@ struct SessionCard: View {
         .animation(.easeOut(duration: 0.3), value: neighborGlow)
     }
 
-    /// 第 3 行：它在做什么 / 在问什么 / 做完了什么。全部墨色
+    /// Line 3: what it is doing / asking / has finished. All in ink colors
     @ViewBuilder
     private var detailLine: some View {
         switch session.status {
@@ -164,10 +164,10 @@ struct SessionCard: View {
         }
     }
 
-    /// 第 3 行文字列宽：卡宽 − 左右内边距 − 吉祥物列 − 间距
+    /// Text width of line 3: card width − left and right padding − islander column − spacing
     private static var detailWidth: CGFloat { Theme.sidebarWidth - 24 - 45 - 12 }
 
-    /// 工具名 + 命令在第 3 行能不能完整显示（Commit Mono 11pt，工具名 600；native 是 SF Mono，按当前界面字号量）
+    /// Whether tool name + command fit on line 3 (Commit Mono 11pt, tool name 600; native uses SF Mono; measured at the current interface text size)
     static func commandFits(_ p: PermissionRequest) -> Bool {
         Theme.textWidth(p.tool, size: 11, weight: 600, mono: true) + 7
             + Theme.textWidth(p.command, size: 11, weight: 400, mono: true) <= detailWidth
@@ -187,19 +187,19 @@ struct SessionCard: View {
     }
 }
 
-/// NEEDS YOU 的光：窄而亮，贴着卡边。宽而淡的光在有色壁纸上必然发浑（v3 截图取样彩度只剩 16%）。
-/// 常亮时距卡边 0 / 4 / 8 / 14pt 的透明度是 0.42 / 0.30 / 0.14 / 0.03，16pt 外为 0；普通混合。
-/// 用 1pt 一圈的细线叠出来，不用模糊滤镜：没有离屏开销，截图和真机一致。
-/// 进入时 0 → 峰值（280ms）再落回常亮（900ms），只演一次；离开（多半是刚批准）180ms 收回。
+/// The NEEDS YOU glow: narrow and bright, close to the edge. A wide, faint glow always looks muddy on a colored wallpaper (only 16% chroma in v3 screenshots).
+/// At rest the opacity at 0 / 4 / 8 / 14pt from the edge is 0.42 / 0.30 / 0.14 / 0.03, and 0 beyond 16pt; normal blending.
+/// Built from 1pt rings instead of a blur filter: no offscreen cost, and screenshots look the same as the real thing.
+/// Entering goes 0 → peak (280ms) and settles to rest (900ms), once only; leaving (usually just approved) fades out in 180ms.
 struct NeedsYouGlow: View {
     let active: Bool
     @State private var level = 0.0
 
-    /// 常亮相对峰值的比例
+    /// Rest level relative to the peak
     private static let rest = 0.625
     private static let reach: CGFloat = 16
 
-    /// 常亮时的衰减曲线（距离 pt → α）
+    /// Falloff at rest (distance pt → α)
     private static let falloff: [(CGFloat, Double)] = [(0, 0.42), (4, 0.30), (8, 0.14), (14, 0.03), (16, 0)]
 
     private static func alpha(at d: CGFloat) -> Double {
@@ -210,7 +210,7 @@ struct NeedsYouGlow: View {
         return 0
     }
 
-    /// 峰值下每一圈的透明度（常亮 = 峰值 × rest）
+    /// Opacity of each ring at the peak (rest = peak × rest)
     private static let rings: [(distance: CGFloat, alpha: Double)] = stride(from: 0.5, to: reach, by: 1).map {
         (CGFloat($0), alpha(at: CGFloat($0)) / rest)
     }
@@ -250,9 +250,9 @@ struct NeedsYouGlow: View {
     }
 }
 
-/// 没选中的 NEEDS YOU 卡上的权限块：两个按钮（说明文字去掉了：300pt 宽放不下，截断的半句没有信息量）。
-/// 没有快捷键——免得用 ⌘↩ 批准一条没看过的命令；快捷键只属于选中的会话（输入框锁定行）。
-/// 命令在上一行被截断时，不给「允许一次」，换成「查看」（选中这个会话，在锁定行看全再批）。
+/// Permission block on a NEEDS YOU card that isn't selected: two buttons (the text was dropped: it doesn't fit the card's width, and half a sentence says nothing).
+/// No shortcuts, so that ⌘↩ can't approve a command nobody has read; shortcuts belong to the selected session only (the composer's lock row).
+/// If the command is cut off on the line above, “View” replaces “Allow Once” (selects the session, so you can read it all in the lock row before approving).
 struct PermissionBlock: View {
     let commandFits: Bool
     var onAllow: () -> Void
@@ -274,7 +274,7 @@ struct PermissionBlock: View {
     }
 }
 
-/// 位置图：16×11，画出当前布局的格子，自己那格填实（UI-PLAN-split.md 第 4 节）。格子按比例缩，缝 1 pt
+/// Position map: 16×11, draws the panes of the current layout with its own one filled in (UI-PLAN-split.md §4). Panes are scaled down, the gap is 1 pt
 struct PositionMap: View {
     let map: SplitMap
 
@@ -293,7 +293,7 @@ struct PositionMap: View {
     }
 }
 
-/// 卡片上改名的文本框：↩ 改好，Esc 不改了（KeyRouter 接 Esc）。改的是显示的名字（hc 标签 `islet.title`）
+/// Text field for renaming on the card: ↩ saves, Esc cancels (KeyRouter handles Esc). It changes the displayed name (hc label `islet.title`)
 struct RenameField: View {
     @Binding var text: String
     var onCommit: () -> Void

@@ -1,20 +1,20 @@
 import Foundation
-// 直连的线上格式（欢迎行、请求、帧）App 和 islet-probe 也要用，跟着 IsletKit 一起导出
+// The app and islet-probe also need the direct connection's wire format (banner, requests, frames), so it is exported with IsletKit
 @_exported import IsletWire
 import NIOCore
 import NIOPosix
 
-// MARK: - Tailscale 直连（第 5 步后一半，DESIGN.md 11.6、第 22 节）
+// MARK: - Direct connection over Tailscale (second half of step 5, DESIGN.md §11.6 and §22)
 //
-//   islet ── TCP ──> 那台 Mac 上的 islet-hostd（只听 127.0.0.1 或 Tailscale 地址，流量靠 Tailscale 加密）
-//     REACH：连上、读欢迎行（ISLET-HOSTD/1 版本），量延迟
-//     PAIR： 第一次用 6 位配对码换长期令牌；之后每条连接先交令牌
-//     之后：每条流一条 TCP 连接——hc connect 一条、读数助手一条、检查时跑的命令各一条；
-//           另有一条只收发心跳的（auth），它断了就当主机断了（和 SSH 的探针一样，2 秒一次，3 次没回就判死）
+//   islet ── TCP ──> islet-hostd on the host Mac (listens only on 127.0.0.1 or a Tailscale address; Tailscale encrypts the traffic)
+//     REACH: connect, read the banner (ISLET-HOSTD/1 version), measure latency
+//     PAIR:  the first time, trade the 6-digit pairing code for a long-lived token; after that every connection presents the token first
+//     Then:  one TCP connection per stream: one for hc connect, one for the stats helper, one for each command run by the checks;
+//            plus one that only carries pings (auth): if it drops, the host counts as lost (like the SSH probe: every 2 s, dead after 3 misses)
 //
-// 等对方的欢迎行到了才发令牌：端口填错、连到别的服务时，令牌不会发给它（多等一个往返）。
+// The token is sent only after the peer's banner arrives: with a wrong port or another service, it never gets the token (costs one more round trip).
 
-/// 直连的地址和端口
+/// Address and port of a direct connection
 public struct DirectTarget: Codable, Equatable, Sendable {
     public var host: String
     public var port: Int
@@ -24,22 +24,22 @@ public struct DirectTarget: Codable, Equatable, Sendable {
         self.port = port
     }
 
-    /// `100.64.1.2:47811`、`[fd7a::1]:47811`
+    /// `100.64.1.2:47811`, `[fd7a::1]:47811`
     public var display: String { host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
 
-    /// 连接错误分类沿用 SSH 那边的（名字查不到、端口拒绝、没有回应）
+    /// Connection errors are classified the same way as for SSH (name not found, port refused, no response)
     public var asSSHTarget: SSHTarget { SSHTarget(host: host, port: port, user: "") }
 }
 
-/// 调试用：环境变量 ISLET_DIRECT_TRACE=1 时把每次收到的字节数、心跳等待打到标准错误
+/// Debugging: with the environment variable ISLET_DIRECT_TRACE=1, print the size of each read and the ping waits to stderr
 let directTrace = ProcessInfo.processInfo.environment["ISLET_DIRECT_TRACE"] == "1"
 func directTraceLog(_ s: String) {
     FileHandle.standardError.write(Data("[direct \(String(format: "%.3f", nowMs() / 1000))] \(s)\n".utf8))
 }
 
-/// 一个直连传输共用的「最后一次收到字节」：同一台主机的几条连接里任何一条收到字节，都算主机活着。
-/// 和 SSH 那条路一样按整条连接算（SSH 是一条 TCP 上跑几个通道，任何通道的字节都算）。
-/// 没有它时，取回大文件占满了窄带宽，心跳连接的回应排在后面 6 秒以上，主机明明在回数据也被判死（DESIGN.md 22 节）
+/// When a byte last arrived, shared by one direct transport: bytes on any of its connections to the same host mean the host is alive.
+/// Counted for the whole connection, as over SSH (several channels on one TCP connection, bytes on any of them count).
+/// Otherwise fetching a big file over a slow link delays ping replies by over 6 s and a host that is sending data is declared dead (DESIGN.md §22)
 final class DirectRxClock: @unchecked Sendable {
     private let lock = NSLock()
     private var last = nowMs()
@@ -47,7 +47,7 @@ final class DirectRxClock: @unchecked Sendable {
     var value: Double { lock.withLock { last } }
 }
 
-/// 一条到 islet-hostd 的 TCP 连接
+/// One TCP connection to islet-hostd
 final class DirectConn: @unchecked Sendable {
     let channel: Channel
     let handler: DirectHandler
@@ -61,7 +61,7 @@ final class DirectConn: @unchecked Sendable {
         self.target = target
     }
 
-    /// 连上、读欢迎行；给了请求就发出去、读回应。回应不是 ok 时抛对应的 TransportError
+    /// Connect and read the banner; if there is a request, send it and read the response. Throws the matching TransportError if the response isn't ok
     static func open(_ t: DirectTarget, request: HostdRequest?, bannerTimeout: Int64 = 5, responseTimeout: Int64 = 15,
                      clock: DirectRxClock? = nil,
                      group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton) async throws
@@ -131,7 +131,7 @@ final class DirectConn: @unchecked Sendable {
         return (conn, version, r, ms)
     }
 
-    /// islet-hostd 回的错 → 界面按它分说法的 TransportError
+    /// Error from islet-hostd → the TransportError the UI uses to choose its wording
     static func error(from r: HostdResponse) -> TransportError {
         let msg = r.msg ?? ""
         switch r.err {
@@ -156,8 +156,8 @@ final class DirectConn: @unchecked Sendable {
         write(f.encoded())
     }
 
-    /// 心跳：每 interval 发一次；连续 misses 个间隔没收到任何字节就判死、关连接。
-    /// 「收到字节」算这条连接自己的，也算同一个传输里别的连接的（DirectRxClock）
+    /// Pings: one every `interval`; after `misses` intervals in a row without any bytes, declare it dead and close the connection.
+    /// Bytes on this connection count, and so do bytes on the other connections of the same transport (DirectRxClock)
     func startLiveness(interval: Double = HostdWire.pingInterval, misses: Int = HostdWire.pingMisses) {
         let el = channel.eventLoop
         let limit = interval * 1000 * Double(misses)
@@ -173,7 +173,7 @@ final class DirectConn: @unchecked Sendable {
         }
         pinger = p
         checker = c
-        // 连接不管从哪头关的（心跳判死、对面关、close()），两个定时任务都跟着停，不然会一直空转到对象释放
+        // Whichever side closes the connection (missed pings, the peer, close()), stop both timers, or they keep running until the object is released
         channel.closeFuture.whenComplete { _ in
             p.cancel()
             c.cancel()
@@ -189,7 +189,7 @@ final class DirectConn: @unchecked Sendable {
     }
 }
 
-/// 读欢迎行和回应行，之后切帧
+/// Reads the banner and response lines, then splits frames
 final class DirectHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
 
@@ -240,7 +240,7 @@ final class DirectHandler: ChannelInboundHandler, @unchecked Sendable {
         if let c { onClose(c) }
     }
 
-    /// 只在事件循环上调
+    /// Call only on the event loop
     func failBanner(_ e: Error) {
         guard !bannerDone else { return }
         bannerDone = true
@@ -255,7 +255,7 @@ final class DirectHandler: ChannelInboundHandler, @unchecked Sendable {
         context?.close(promise: nil)
     }
 
-    /// 带着原因关（心跳判死）。任意线程
+    /// Close with a reason (missed pings). Any thread
     func closeWith(_ e: Error) {
         let ch: Channel? = lock.withLock {
             if closeError == nil { closeError = e }
@@ -301,7 +301,7 @@ final class DirectHandler: ChannelInboundHandler, @unchecked Sendable {
                 line = Data()
                 deliver(rest)
             } else if phase == .banner, line.count > 512 {
-                // 不是行协议（比如 HTTP 不回车也有可能）：按「不是 islet-hostd」报
+                // Not a line protocol (HTTP, for example, may never send a newline either): report “not islet-hostd”
                 failBanner(TransportError.notIslet(L("%@ answered “%@”", target.display, String(decoding: line.prefix(40), as: UTF8.self))))
             } else if line.count > HostdWire.maxRequestLine {
                 failResponse(TransportError.notIslet(L("Response too long")))
@@ -347,7 +347,7 @@ final class DirectHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 }
 
-// MARK: - 一条流（hc connect 或一条命令）
+// MARK: - One stream (hc connect or one command)
 
 public final class DirectStream: ExecStream, @unchecked Sendable {
     let conn: DirectConn
@@ -400,7 +400,7 @@ public final class DirectStream: ExecStream, @unchecked Sendable {
         }
     }
 
-    /// 和 SSH 的 exec 通道一样的判法（ExecHandler.channelInactive）：127 是「找不到命令」
+    /// Same rule as the SSH exec channel (ExecHandler.channelInactive): 127 means “command not found”
     private func ended(_ e: Error?) {
         conn.close()
         let err: Error? = lock.withLock { () -> Error? in
@@ -418,7 +418,7 @@ public final class DirectStream: ExecStream, @unchecked Sendable {
     }
 }
 
-// MARK: - 传输
+// MARK: - Transport
 
 public final class DirectTransport: ExecTransport, @unchecked Sendable {
     public let target: DirectTarget
@@ -427,7 +427,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
     public var kindTag: String { "DIRECT" }
 
     private let lock = NSLock()
-    /// 这个传输的几条连接共用的「最后一次收到字节」
+    /// When a byte last arrived, shared by this transport's connections
     private let clock = DirectRxClock()
     private var control: DirectConn?
     private var onLost: (@Sendable (TransportError) -> Void)?
@@ -437,7 +437,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
     private var _connectMs: Double?
     private var _version: String?
 
-    /// 心跳间隔（测试可以改小）
+    /// Ping interval (tests can shorten it)
     public var pingInterval: Double = HostdWire.pingInterval
 
     public init(target: DirectTarget, token: String, group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton) {
@@ -446,7 +446,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
         self.group = group
     }
 
-    /// 那台机器的情况（连上后才有）：islet-hostd 版本、系统、hc 路径
+    /// About the machine (available once connected): islet-hostd version, system, hc path
     public var hostInfo: HostdHostInfo? { lock.withLock { _info } }
     public var deviceID: String? { lock.withLock { _device } }
     public var connectMs: Double? { lock.withLock { _connectMs } }
@@ -456,7 +456,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
         lock.withLock { onLost = handler }
     }
 
-    /// 连上、验令牌，留一条只收发心跳的连接：它断了就当主机断了
+    /// Connect, verify the token, and keep one connection that only carries pings: if it drops, the host counts as lost
     public func connect() async throws {
         let (c, v, r, ms) = try await DirectConn.open(target, request: HostdRequest(op: .auth, token: token), clock: clock, group: group)
         lock.withLock {
@@ -495,7 +495,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
         return DirectStream(conn: c)
     }
 
-    /// 测试用：这条心跳连接最后一次收到字节距今多少毫秒
+    /// For tests: milliseconds since the ping connection last received a byte
     public var millisecondsSinceLastByte: Double { lock.withLock { control }?.millisecondsSinceLastByte ?? -1 }
 
     public func close() {
@@ -509,7 +509,7 @@ public final class DirectTransport: ExecTransport, @unchecked Sendable {
     }
 }
 
-// MARK: - 能连通、配对、吊销自己
+// MARK: - Reachability, pairing, revoking itself
 
 public enum DirectReach {
     public struct Result: Sendable, Equatable {
@@ -517,7 +517,7 @@ public enum DirectReach {
         public let version: String
     }
 
-    /// 只连上、读欢迎行，不发任何东西
+    /// Only connect and read the banner, send nothing
     public static func probe(_ t: DirectTarget, group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton) async throws -> Result {
         let (c, v, _, ms) = try await DirectConn.open(t, request: nil, group: group)
         c.close()
@@ -532,7 +532,7 @@ public enum DirectPair {
         public let host: HostdHostInfo?
     }
 
-    /// 用配对码换令牌（码只能用一次，错 5 次作废，10 分钟过期，都在主机那边判）
+    /// Trade the pairing code for a token (works once, void after 5 wrong tries, expires in 10 minutes; all checked on the host)
     public static func pair(_ t: DirectTarget, code: String, deviceName: String,
                             group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton) async throws -> Paired
     {
@@ -542,23 +542,22 @@ public enum DirectPair {
         return Paired(token: token, deviceID: id, host: r.host)
     }
 
-    /// 用令牌吊销自己（删掉主机、配对后没点连接就关了表单时调；连不上就算了）
+    /// Revoke itself with the token (when the host is removed, or the form is closed after pairing without connecting; ignored if unreachable)
     public static func unpair(_ t: DirectTarget, token: String, group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton) async throws {
         let (c, _, _, _) = try await DirectConn.open(t, request: HostdRequest(op: .unpair, token: token), group: group)
         c.close()
     }
 }
 
-// MARK: - 那台 Mac 上要跑的命令（界面、报错文案用）
+// MARK: - Commands to run on the host Mac (used in the UI and error texts)
 
-/// islet-hostd 装在哪、怎么起。下载地址还没定（DESIGN.md 22.8），这一版先手动把二进制拷到 `~/.local/bin`
+/// Commands for the host Mac (DESIGN.md §27)
 public enum HostdInstall {
     public static let defaultPort = HostdWire.defaultPort
-    public static let binPath = "~/.local/bin/islet-hostd"
-    /// 起服务：自己挑 Tailscale 地址、默认端口，打出地址、端口和一个配对码
-    public static let upCommand = "~/.local/bin/islet-hostd up"
-    /// 服务已经在跑时再要一个配对码
+    /// Installs the service, or upgrades it; starts it at every login; prints the address, port and a pairing code
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/TbusOS/islet/main/scripts/install-hostd.sh | sh"
+    /// Is it running, and on which address
+    public static let statusCommand = "~/.local/bin/islet-hostd status"
+    /// A new pairing code from the running service
     public static let pairCommand = "~/.local/bin/islet-hostd pair"
-    /// 列出、吊销已配对的设备
-    public static let devicesCommand = "~/.local/bin/islet-hostd devices"
 }

@@ -5,18 +5,18 @@ import Quartz
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 第 4 步「两台电脑之间传文件、复制粘贴」（DESIGN.md 第 14、20 节）
+// MARK: - Step 4: moving files and clipboard contents between the two Macs (DESIGN.md §14 and §20)
 //
-// 本机 → 主机：⌘V、拖进来、+ 菜单（选文件、截图）→ 附件 → terminal.put 分块传到那个会话的终端旁边 → 主机上的路径写进要发的话。
-// 主机 → 本机：⌘ 点终端里的路径、⌘K 输入路径 → machine.exec 分块读回 → 预览（Quick Look）、存到本机、拖到访达。
-// 剪贴板：终端里 ⌘C、OSC 52 进本机剪贴板；「推到主机」「从主机拉回」两个显式快捷键；自动同步默认关。
+// This Mac → host: ⌘V, drops, + menu (files, screenshot) → attachment → terminal.put in chunks, next to that session's terminal → host path goes into the message.
+// Host → this Mac: ⌘-click a path in the terminal or type one in ⌘K → read in chunks via machine.exec → preview (Quick Look), save here, drag to Finder.
+// Clipboard: ⌘C in the terminal and OSC 52 go to this Mac's clipboard; two explicit shortcuts push to and pull from the host; auto sync is off by default.
 
-/// 终端视图、输入框找模型用（它们是 AppKit 视图，拿不到 SwiftUI 的 ObservedObject）
+/// For the terminal view and the composer to find the model (they are AppKit views and can't get SwiftUI's ObservedObject)
 enum Step4Bridge {
     static weak var model: AppModel?
 }
 
-/// 本机剪贴板。`--dev-pasteboard 名字`：自动测试改用一个单独命名的剪贴板（`NSPasteboard(name:)`），不冲掉正在用的系统剪贴板
+/// This Mac's clipboard. `--dev-pasteboard NAME`: tests use a separate named pasteboard (`NSPasteboard(name:)`) and leave the system clipboard alone
 enum LocalClip {
     static let testName = DevArgs.value("--dev-pasteboard")
 
@@ -52,7 +52,7 @@ enum LocalClip {
         return b.changeCount
     }
 
-    /// 日志里只在开发时（测试剪贴板）写内容的开头，平时只写字数，不把用户剪贴板里的东西记进日志
+    /// Logs the start of the content only in development (test pasteboard); otherwise just the character count, so the user's clipboard never gets logged
     static func preview(_ s: String) -> String {
         guard testName != nil else { return "" }
         let one = s.replacingOccurrences(of: "\n", with: "⏎")
@@ -60,8 +60,8 @@ enum LocalClip {
     }
 }
 
-/// 剪贴板或拖进来的东西是什么。顺序：文件 → 只有图片（或字只是一个网址）→ 字 → 图片。
-/// Excel、网页这类同时带字和图的，按字处理
+/// What is on the clipboard or in a drag. Order: files → image only (or the text is just a URL) → text → image.
+/// Sources with both text and an image, such as Excel or web pages, count as text
 enum PasteContent {
     case files([URL])
     case image(Data, ext: String)
@@ -102,7 +102,7 @@ enum Step4Drop {
 
     static func accepts(_ pb: NSPasteboard) -> Bool { PasteContent.read(pb) != nil }
 
-    /// 只认文件和图片（输入框里拖进来的字交给文本框自己处理）
+    /// Files and images only (text dragged into the composer is handled by the text view itself)
     static func hasFileOrImage(_ pb: NSPasteboard) -> Bool {
         switch PasteContent.read(pb) {
         case .files?, .image?: return true
@@ -111,16 +111,16 @@ enum Step4Drop {
     }
 }
 
-/// 一个附件（本机 → 主机）。数据只在内存里（传完就丢），存盘只存主机上的路径（TrayFile）
+/// One attachment (this Mac → host). Its data is only in memory (dropped once uploaded); only the host path is saved (TrayFile)
 struct Attachment: Identifiable, Equatable {
     enum State: Equatable {
-        /// 新建界面那一格：会话开好了再传
+        /// In the New Session pane: uploads once the session is open
         case waiting
         case queued
         case uploading(Int)
         case done(String)
         case failed(String)
-        /// 超过上限：传之前就拦下
+        /// Over the limit: stopped before uploading
         case tooBig
     }
 
@@ -131,7 +131,7 @@ struct Attachment: Identifiable, Equatable {
     var isImage: Bool
     var state: State
     var thumb: NSImage?
-    /// 直通时粘贴、拖进来的：传完把路径粘进终端，不留在输入框
+    /// Pasted or dropped during passthrough: when uploaded, the path is pasted into the terminal instead of staying in the composer
     var intoTerminal = false
     var added = Date()
 
@@ -168,7 +168,7 @@ struct Attachment: Identifiable, Equatable {
     }
 }
 
-/// 从主机取回的一个文件（主机 → 本机），放在本机的临时目录（开沙盒时是容器里的 tmp）
+/// One file fetched from the host (host → this Mac), kept in this Mac's temporary directory (tmp in the container when sandboxed)
 struct FetchedFile: Identifiable, Equatable {
     enum State: Equatable {
         case checking
@@ -183,24 +183,24 @@ struct FetchedFile: Identifiable, Equatable {
     var size = 0
     var state: State = .checking
     var md5: String?
-    /// ⌘ 点路径取的：取完在前台时自动预览
+    /// Fetched by ⌘-clicking a path: opens the preview when done, if the app is in front
     var preview = false
 }
 
-/// 第 4 步不发布给界面的状态（上传队列、定时器、剪贴板计数）
+/// Step 4 state that isn't published to the UI (upload queue, timers, clipboard change counts)
 final class Step4Center {
-    /// 附件的数据（传完就删）
+    /// Attachment data (deleted once uploaded)
     var payload: [UUID: Data] = [:]
-    /// 上传顺序（先加的先传）
+    /// Upload order (first added, first uploaded)
     var order: [UUID] = []
     var uploading: UUID?
     var task: Task<Void, Never>?
     var autoTimer: Timer?
     var autoTick = 0
-    /// 本机剪贴板上次看到的计数、islet 自己从 mini 拉回时写出的计数（自动同步时不推回去）
+    /// Last change count seen on this Mac's clipboard, and the count after islet wrote what it pulled from the host (auto sync doesn't push that back)
     var lastLocalCC = -1
     var ownLocalCC = -1
-    /// mini 剪贴板上次看到的计数、islet 自己推过去后的计数（自动同步时不拉回来）
+    /// Last change count seen on the host's clipboard, and the count after islet itself pushed to it (auto sync doesn't pull that back)
     var lastMiniCC = -1
     var ownMiniCC = -1
     var clipBusy = false
@@ -208,7 +208,7 @@ final class Step4Center {
     let quickLook = QuickLookSource()
 }
 
-/// Quick Look 的数据源（一次看一个文件）
+/// Data source for Quick Look (one file at a time)
 final class QuickLookSource: NSObject, QLPreviewPanelDataSource {
     var url: URL?
 
@@ -222,9 +222,9 @@ final class QuickLookSource: NSObject, QLPreviewPanelDataSource {
 
 extension AppModel {
     static let clipAutoKey = "islet.clipAutoSync"
-    /// 截图权限说明看过、选了「先截，让系统问我」：之后不再先弹说明
+    /// The screenshot permission note was seen and “take it, let the system ask” was chosen: don't show the note first again
     static let screenGuideKey = "islet.screenGuideSeen"
-    /// 主机的名字（菜单、提示里用；没连时叫「主机」）
+    /// The host's name (for menus and hints; “Host” when not connected)
     var hostLabel: String { mode == .real ? (host?.name ?? L("Host")) : L("Host") }
 
     func setupStep4() {
@@ -239,14 +239,14 @@ extension AppModel {
         }
     }
 
-    /// 标题条反馈位：这个会话显示在哪一格就闪在哪一格
+    /// Feedback spot in the title strip: flashes in the pane that shows this session
     func flashAddr(_ addr: String, _ text: String) {
         flash(layout.pane(showing: addr) ?? layout.focus, text)
     }
 
-    // MARK: 附件：加进来
+    // MARK: Attachments: adding
 
-    /// 文件（拖进来、粘贴、选文件、截图）。文件夹不传；超过上限的传之前就拦下
+    /// Files (dropped, pasted, chosen, screenshots). Folders aren't uploaded; files over the limit are stopped before uploading
     func attach(urls: [URL], to addr: String, intoTerminal: Bool = false, via: String) {
         for u in urls {
             let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentTypeKey])
@@ -275,7 +275,7 @@ extension AppModel {
         pumpUploads()
     }
 
-    /// 剪贴板或拖进来的图片数据
+    /// Image data from the clipboard or a drag
     func attach(image data: Data, ext: String, to addr: String, intoTerminal: Bool = false, via: String) {
         let f = DateFormatter()
         f.dateFormat = "HHmmss"
@@ -314,7 +314,7 @@ extension AppModel {
         }
     }
 
-    /// × ：删掉一个附件（在传就停下，主机上的半截文件由 put_abort 删）
+    /// ×: removes an attachment (stops it if it is uploading; put_abort deletes the partial file on the host)
     func removeAttachment(_ id: UUID) {
         guard let a = uploads[id] else { return }
         if step4.uploading == id {
@@ -329,7 +329,7 @@ extension AppModel {
         AppLog.write("附件：\(a.address) 删掉 \(a.name)")
     }
 
-    /// ↻：失败的重传（数据还在内存里才行）
+    /// ↻: uploads a failed one again (only if its data is still in memory)
     func retryAttachment(_ id: UUID) {
         guard var a = uploads[id], case .failed = a.state else { return }
         guard step4.payload[id] != nil else {
@@ -343,12 +343,12 @@ extension AppModel {
         pumpUploads()
     }
 
-    // MARK: 附件：上传（一次传一个，先加的先传）
+    // MARK: Attachments: uploading (one at a time, first added goes first)
 
     func pumpUploads() {
         guard mode == .real, step4.uploading == nil, let b = backend, b.isOnline, let c = b.client else { return }
         step4.order.removeAll { uploads[$0]?.pending != true }
-        // 主机的 herdr-core 不支持分块上传：排着的都标失败，写清原因（第 5 步的能力检测）
+        // herdr-core on the host doesn't support chunked upload: mark everything in the queue as failed and say why (host capability check from step 5)
         if let why = hostCaps.uploadBlock {
             for id in step4.order where uploads[id]?.state == .queued {
                 uploads[id]?.state = .failed(why)
@@ -394,7 +394,7 @@ extension AppModel {
         let n = data?.count ?? a.size
         AppLog.write(String(format: "上传完：%@ → %@，%@，%.0f ms，%.0f KB/s", a.name, path, TransferLimits.size(n), ms,
                             ms > 0 ? Double(n) / 1024 / (ms / 1000) : 0))
-        // 暂存托盘里等着它的那句：填上主机上的路径
+        // The stashed message waiting for it: fill in the host path
         var touched = Set<String>()
         for (addr, items) in tray {
             for (i, it) in items.enumerated() {
@@ -405,7 +405,7 @@ extension AppModel {
         }
         if !touched.isEmpty { scheduleStoreSave() }
         if a.intoTerminal {
-            // 直通时粘贴进来的：路径粘进终端（标成人敲的），不留在输入框
+            // Pasted during passthrough: paste the path into the terminal (marked as typed by a person), don't keep it in the composer
             if let b = backend?.boxes[a.address], let v = b.termView {
                 b.markKey()
                 MainActor.assumeIsolated { _ = v.paste(text: path + " ") }
@@ -443,9 +443,9 @@ extension AppModel {
         pumpUploads()
     }
 
-    // MARK: 附件：发出去
+    // MARK: Attachments: sending
 
-    /// 输入框回车，这一格有附件：都传好了就把路径接在正文后面发；没传完就连同附件放进暂存托盘，传完自动发
+    /// Return in the composer with attachments: all uploaded → append their paths to the text and send; if not → stash both, send when uploaded
     func sendWithAttachments(_ id: String) {
         let atts = (attachments[id] ?? []).compactMap { uploads[$0] }
         let bad = atts.filter { $0.problem != nil }
@@ -460,7 +460,7 @@ extension AppModel {
             for a in atts { uploads[a.id] = nil }
             attachments[id] = nil
             AppLog.write("发送带附件：\(id) 正文 \(text.count) 字、附件 \(atts.count) 个（\(atts.map { $0.remotePath! })）")
-            // 整句先放进草稿再走原来的发送路径：断线、等批准时照样进暂存，草稿提示行里「取消」也还得回来
+            // The whole message goes through the draft and the usual send path: it still gets stashed offline or during an approval, and “Cancel” can bring it back
             drafts[id] = composed
             backend?.send(id, composed)
             return
@@ -475,7 +475,7 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    /// 托盘里带附件的那句：附件都传好了就自动发（「附件没传完」随时发；新会话的第一句要等它开好在等输入）
+    /// Sends a stashed message once its attachments are uploaded (reason “Attachments uploading”: at any time; a new session's first message: once it is idle)
     func trayFilesUpdated(_ addr: String) {
         for it in tray[addr] ?? [] where !it.fileList.isEmpty && it.filesReady {
             guard let until = it.autoUntil else { continue }
@@ -495,13 +495,13 @@ extension AppModel {
         }
     }
 
-    /// 托盘里一句话连同附件拼成要发的整句。附件没全传好时为 nil
+    /// Builds the full message to send from a stashed text and its attachments. nil while some attachments aren't uploaded
     func trayComposed(_ it: TrayItem) -> String? {
         guard it.filesReady else { return nil }
         return AttachmentText.compose(text: it.text, files: it.fileList.map { ($0.isImage, $0.remotePath!) })
     }
 
-    /// 托盘里一条带附件的放回输入框：字放回草稿，附件放回附件条（传好的按主机路径，在传的接着传）
+    /// Moves a stashed message back to the composer: text to the draft, attachments to the attachment bar (uploaded ones by host path, the rest keep uploading)
     func restoreTrayFiles(_ addr: String, _ files: [TrayFile]) {
         var lost = 0
         for f in files {
@@ -518,7 +518,7 @@ extension AppModel {
         if lost > 0 { notes[addr] = L("Attachments not uploaded: %@ (unfinished when the app restarted). Add them again", lost) }
     }
 
-    /// 托盘里删掉一条：它还在传的附件（不在任何输入框里的）一起停掉
+    /// A stashed message is deleted: stop its attachments that are still uploading too (those not in any composer)
     func dropTrayFiles(_ files: [TrayFile]) {
         let inComposer = Set(attachments.values.flatMap { $0 })
         for f in files where uploads[f.id] != nil && !inComposer.contains(f.id) {
@@ -526,7 +526,7 @@ extension AppModel {
         }
     }
 
-    /// 读回存盘后：托盘里没有主机路径、也没有在传的附件，标成「程序重启前没传完」
+    /// After loading saved data: stashed attachments with no host path that aren't uploading are marked “Unfinished when the app restarted”
     func markLostTrayFiles() {
         for (addr, items) in tray {
             for (i, it) in items.enumerated() {
@@ -537,7 +537,7 @@ extension AppModel {
         }
     }
 
-    /// 新建会话开好了：新建界面那一格的附件改成这个会话的，开始传
+    /// The new session is open: the attachments in the New Session pane now belong to it and start uploading
     func moveNewSessionAttachments(to addr: String) -> [TrayFile] {
         let ids = attachments.removeValue(forKey: Self.newSessionField) ?? []
         var files: [TrayFile] = []
@@ -553,9 +553,9 @@ extension AppModel {
         return files
     }
 
-    // MARK: 粘贴、拖放
+    // MARK: Paste, drag and drop
 
-    /// 输入框里 ⌘V：字照常进输入框（标成粘贴的，单个 `/` 不进直通）；图片、文件变成附件
+    /// ⌘V in the composer: text goes in as usual (marked as pasted, so a single `/` doesn't start passthrough); images and files become attachments
     func pasteInComposer(_ addr: String, _ tv: ComposerTextView) {
         guard let c = PasteContent.read(LocalClip.board) else {
             AppLog.write("粘贴：\(addr) \(LocalClip.label)是空的（类型 \(LocalClip.types())）")
@@ -569,7 +569,7 @@ extension AppModel {
         }
     }
 
-    /// 终端拿着焦点时 ⌘V：直通时字粘进终端，图片、文件传完把路径粘进终端；不在直通时交给这一格的输入框
+    /// ⌘V with focus in the terminal: in passthrough text is pasted there, images and files as paths once uploaded; otherwise it goes to this pane's composer
     func pasteInTerminal(_ addr: String, passthrough: Bool) {
         guard let c = PasteContent.read(LocalClip.board) else {
             AppLog.write("粘贴：\(addr) \(LocalClip.label)是空的")
@@ -596,7 +596,7 @@ extension AppModel {
         }
     }
 
-    /// 拖进某一格：标题条写松手后去哪
+    /// Dragging over a pane: the title strip says where it goes when released
     func dragEntered(_ pb: NSPasteboard, on addr: String) -> NSDragOperation {
         guard let c = PasteContent.read(pb) else { return [] }
         if step4.dragging != addr {
@@ -615,7 +615,7 @@ extension AppModel {
         if let p = layout.pane(showing: addr), paneFeedback[p] == L("Release to attach to the message for %@", name) { paneFeedback[p] = nil }
     }
 
-    /// 松手：文件、图片附到这一格（直通时传完粘进终端）；字进输入框（直通时进终端）
+    /// Drop: files and images attach to this pane (in passthrough: into the terminal once uploaded); text goes into the composer (in passthrough: the terminal)
     @discardableResult
     func dropped(_ pb: NSPasteboard, on addr: String, passthrough: Bool) -> Bool {
         dragExited(addr)
@@ -635,7 +635,7 @@ extension AppModel {
         return true
     }
 
-    // MARK: + 菜单：选文件、截图
+    // MARK: + menu: choose files, screenshot
 
     func chooseFiles(for addr: String) {
         let p = NSOpenPanel()
@@ -649,9 +649,9 @@ extension AppModel {
         }
     }
 
-    /// 系统截图（`screencapture -i`，框选一块，Esc 取消）。截好的图变成附件
+    /// System screenshot (`screencapture -i`, drag a region, Esc cancels). The picture becomes an attachment
     func screenshot(for addr: String, region: String? = nil, skipGuide: Bool = false) {
-        // 第一次框选截图、还没有录屏权限：先说明（DESIGN.md 21 节）。预检不弹系统框
+        // First region screenshot without screen recording permission: explain first (DESIGN.md §21). The preflight doesn't show the system prompt
         if region == nil, !skipGuide, !CGPreflightScreenCaptureAccess(), !UserDefaults.standard.bool(forKey: Self.screenGuideKey) {
             screenCaptureGuide = ScreenCaptureGuide(target: addr, region: nil)
             AppLog.write("截图：录屏权限预检 false，先显示权限说明")
@@ -681,7 +681,7 @@ extension AppModel {
         }
     }
 
-    // MARK: 复制：终端选区、OSC 52、最后一条回复
+    // MARK: Copying: terminal selection, OSC 52, last reply
 
     func terminalCopied(_ addr: String, _ text: String) {
         LocalClip.setText(text)
@@ -689,10 +689,10 @@ extension AppModel {
         flashAddr(addr, "COPIED \(text.count) CHARS")
     }
 
-    /// 远端程序发的 OSC 52（Claude 的 /copy 等），herdr-core 原样转来，libghostty 问 islet（clipboard-write = ask）
+    /// OSC 52 from a remote program (Claude's /copy and others); herdr-core passes it on as is, and libghostty asks islet (clipboard-write = ask)
     func osc52Write(_ addr: String, _ text: String) {
-        // 只认格子里正显示着的会话：藏在后台的会话（盒子还 attach 着）也能发 OSC 52，
-        // 不拦的话它随时会冲掉你刚复制的东西（logs/step4/D-app.log：切走以后 islet5-osc 每 4 秒还在写）
+        // Only accept it from sessions shown in a pane: a session in the background (its box is still attached) can send OSC 52 too,
+        // and could overwrite what you just copied at any time (logs/step4/D-app.log: after switching away, islet5-osc kept writing every 4 seconds)
         guard layout.pane(showing: addr) != nil else {
             AppLog.write("OSC 52：\(addr) 没在格子里显示，不写本机剪贴板（\(text.count) 字）")
             return
@@ -727,18 +727,18 @@ extension AppModel {
         }
     }
 
-    // MARK: 取回（主机 → 本机）
+    // MARK: Fetching (host → this Mac)
 
-    /// islet 自己认 ⌘ 点到的字（x、y 是终端视图里的点，y 从上往下）。是路径就取回、是网址就交给系统打开；认不出回 false
+    /// islet finds the text under a ⌘-click itself (x, y in terminal view points, y from the top). Paths are fetched, URLs opened by the system; false = neither
     func cmdClickTerminal(_ addr: String, x: CGFloat, yFromTop: CGFloat) -> Bool {
         guard mode == .real, let b = backend?.boxes[addr], cellSize.width > 0, cellSize.height > 0 else { return false }
-        // 终端四周留白 16×12 点（GhosttyLook.controller 的 window-padding）
+        // The terminal has 16×12 points of padding (window-padding in GhosttyLook.controller)
         let col = Int(((x - 16) / cellSize.width).rounded(.down))
         let row = Int(((yFromTop - 12) / cellSize.height).rounded(.down))
         guard let t = b.token(row: row, col: col) else { return false }
         switch TerminalLink.classify(t) {
         case .path(let p):
-            // 只认像路径的：带 / 或者以 ~ 开头（单个词不当路径）
+            // Only what looks like a path: contains / or starts with ~ (a single word doesn't count)
             guard p.contains("/") || p.hasPrefix("~") else { return false }
             AppLog.write("⌘ 点：\(addr) 第 \(row + 1) 行第 \(col + 1) 格是路径 \(p)（islet 按画面上的字认）")
             openTerminalPath(addr, p)
@@ -751,13 +751,13 @@ extension AppModel {
         }
     }
 
-    /// ⌘ 点终端里的路径
+    /// ⌘-click on a path in the terminal
     func openTerminalPath(_ addr: String, _ path: String) {
         AppLog.write("⌘ 点了路径：\(addr) \(path)")
         fetch(path, from: addr, preview: true)
     }
 
-    /// 按路径取回一个文件（相对路径按这个会话的目录算）。文件夹和超过上限的不取
+    /// Fetches one file by path (relative paths start from this session's directory). Folders and files over the limit aren't fetched
     func fetch(_ raw: String, from addr: String?, preview: Bool = false) {
         let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
@@ -840,8 +840,8 @@ extension AppModel {
         AppLog.write("预览：Quick Look 打开 \(url.lastPathComponent)，面板可见 \(p.isVisible)")
     }
 
-    /// 存到本机：开沙盒时只能存到用户在存储面板里选的位置（entitlements 要 files.user-selected.read-write）。
-    /// 开发：`--dev-save-to 目录` 不弹面板，直接存进那个目录
+    /// Saves on this Mac: when sandboxed, only where the user chose in the save panel (needs the files.user-selected.read-write entitlement).
+    /// Development: `--dev-save-to DIR` skips the panel and saves straight into that directory
     func saveFetched(_ id: UUID) {
         guard let f = fetched.first(where: { $0.id == id }), case .done(let url) = f.state else { return }
         func copy(to dest: URL) {
@@ -873,10 +873,10 @@ extension AppModel {
         fetched.removeAll { $0.id == id }
     }
 
-    // MARK: 两台电脑的系统剪贴板（DESIGN.md 14.2）
+    // MARK: System clipboards of the two Macs (DESIGN.md 14.2)
 
-    /// 推到 mini：文字用 pbcopy，图片先传成 mini 上的临时 PNG 再放进剪贴板，文件传到 mini 的 /tmp 下再放进剪贴板。
-    /// 带机密、临时标记的不推
+    /// Push to the host: text via pbcopy; an image as a temporary PNG, files into /tmp on the host, both uploaded first and then put on the clipboard.
+    /// Content marked concealed or transient isn't pushed
     func pushClipboard(auto: Bool = false) {
         guard mode == .real, let b = backend, b.isOnline, let c = b.client else {
             if !auto { flash(layout.focus, L("NOT CONNECTED")) }
@@ -957,7 +957,7 @@ extension AppModel {
         }
     }
 
-    /// 从 mini 拉回：文字直接进本机剪贴板，图片、文件取回后放进本机剪贴板。带机密、临时标记的不拉
+    /// Pull from the host: text goes straight to this Mac's clipboard, images and files once fetched. Content marked concealed or transient isn't pulled
     func pullClipboard(auto: Bool = false) {
         guard mode == .real, let b = backend, b.isOnline, let c = b.client else {
             if !auto { flash(layout.focus, L("NOT CONNECTED")) }
@@ -1037,8 +1037,8 @@ extension AppModel {
         }
     }
 
-    /// 自动同步（设置里的开关，默认关）：本机剪贴板每秒看一次计数，mini 的每 3 秒看一次（osascript 只读计数和类型）。
-    /// 刚打开时只记下两边现在的计数，不把已有的内容推拉一遍
+    /// Auto sync (off by default, in Settings): checks this Mac's change count every second, the host's every 3 (osascript reads only the count and types).
+    /// When turned on, it only records the current counts of both sides and doesn't push or pull what is already there
     func setClipAutoSync(_ on: Bool, persist: Bool = true) {
         if clipAutoSync != on { clipAutoSync = on }
         if persist { UserDefaults.standard.set(on, forKey: Self.clipAutoKey) }

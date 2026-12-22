@@ -1,23 +1,23 @@
-// islet-probe：不开界面的测试程序。用 IsletKit 从本机连主机，做各步的自动化验证。
-// 私钥只按路径读成字节、在内存里解析；不打印、不复制、不上传。
+// islet-probe: test program without a UI. Connects to a host with IsletKit from this Mac and runs the automated checks of each step.
+// The private key is only read as bytes from its path and parsed in memory; never printed, copied or uploaded.
 //
-// 用法：islet-probe <命令> --host H --user U --key 私钥路径 [--port 22] [--fp SHA256:…] [--hc /abs/hc]
-//   selftest              不连网的单元自测（草稿计数、屏幕输入行、去抖、提醒去重、帧编码）
-//   list                  连上、列终端
-//   badfp                 用错的指纹连，应在发送凭据前断开
-//   e2e [--name N] [--cwd D] [--claude 路径] [--keep]
-//                         建测试会话、attach、状态、发送、草稿、改尺寸、测延迟
-//   reconnect [--name N]  经本地转发器连：冻结转发看判死和重连、重连后回放和不重复提醒
-//   cleanup --name N      结束并删除测试会话（名字必须以 islet- 开头）
-//   stats [--usage] [--watch 秒]
-//                         起主机上的读数助手，读每个会话的模型、思考强度、上下文、最近一行（第 2 步）
-//   attachmodes           建一个 shell 测试终端，测 observe / 可写 / resumed 三种 attach 对远端尺寸的影响
-//   step3 [--dir D]...    只读：新建会话用的读数（最近用过的目录、路径补全、模型清单、某目录下以前的对话），第 3 步
-//   step5 [--test-port P] [--no-answer]   添加主机的五步检查：成功、各种失败、跳板机、开发开关、演练、装密钥到临时目录（第 5 步）
-//   step5pw [--test-port P]                本机测试服务器上走密码登录、装 islet 密钥、用新钥匙登录
-//   testsshd --port P [--mode ssh|pubonly|silent|http|close] [--seconds N]   起本机测试服务器给界面测试用（密码读 ISLET6_TEST_PASSWORD）
-//   step5b --direct 地址:端口 --hostd 路径 --hostd-state 目录 [--name islet7-…] [--cwd /tmp/islet7-…] [--test-port P]
-//                         Tailscale 直连的端到端（第 5 步后一半）：主机那边的命令经 SSH 跑，islet 这边走直连
+// Usage: islet-probe <command> --host H --user U --key PRIVATE-KEY-PATH [--port 22] [--fp SHA256:…] [--hc /abs/hc]
+//   selftest              unit self-tests without network (draft count, input line on screen, debounce, alert dedupe, frame encoding)
+//   list                  connect, list terminals
+//   badfp                 connect with a wrong fingerprint; must disconnect before sending credentials
+//   e2e [--name N] [--cwd D] [--claude PATH] [--keep]
+//                         create a test session, attach, status, send, draft, resize, measure latency
+//   reconnect [--name N]  connect through a local relay; freezing it tests liveness detection and reconnect, then replay and no repeated alerts
+//   cleanup --name N      end and delete the test session (the name must start with islet-)
+//   stats [--usage] [--watch SECONDS]
+//                         start the stats helper on the host, read each session's model, effort, context and latest line (step 2)
+//   attachmodes           create a shell test terminal, check how observe / writable / resumed attaches affect the remote size
+//   step3 [--dir D]...    read-only: readings for a new session (recent folders, path completion, models, a folder's earlier conversations), step 3
+//   step5 [--test-port P] [--no-answer]   the 5-step host check: success, failures, jump host, dev switches, rehearsal, key into a temp dir (step 5)
+//   step5pw [--test-port P]                password sign-in to a local test server, install islet's key, sign in with the new key
+//   testsshd --port P [--mode ssh|pubonly|silent|http|close] [--seconds N]   local test server for UI tests (password in ISLET6_TEST_PASSWORD)
+//   step5b --direct ADDRESS:PORT --hostd PATH --hostd-state DIR [--name islet7-…] [--cwd /tmp/islet7-…] [--test-port P]
+//                         end-to-end test of the direct connection (second half of step 5): host commands run over SSH, islet connects directly
 import Foundation
 import IsletKit
 import NIOCore
@@ -27,7 +27,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 // The self-tests compare against the reviewed Chinese text, so the probe pins the UI language to Simplified Chinese (DESIGN.md §23)
 Localization.shared.set(.simplifiedChinese)
 
-// MARK: - 参数和输出
+// MARK: - Arguments and output
 
 struct Opts {
     var cmd = ""
@@ -36,33 +36,33 @@ struct Opts {
     var user = ""
     var key = ""
     var fp: String?
-    /// 主机上 hc、claude 的路径：--hc / --claude，或环境变量 ISLET_PROBE_HC / ISLET_PROBE_CLAUDE；
-    /// 都没给时按 --user 推成 /Users/<用户>/.local/bin/…（和 App 里 HostConfig 的默认一样）
+    /// Paths of hc and claude on the host: --hc / --claude, or the environment variables ISLET_PROBE_HC / ISLET_PROBE_CLAUDE;
+    /// without either, derived from --user as /Users/<user>/.local/bin/… (same as the HostConfig default in the app)
     var hc = ""
     var name = "islet-s1"
     var cwd = "/tmp/islet-s1-work"
     var claude = ""
     var keep = false
     var logDir = "logs/probe"
-    /// stats：再跑一次 `claude -p /usage`（E13 最多 3 次，别在循环里用）
+    /// stats: also run `claude -p /usage` once (E13 allows 3 runs at most, don't use it in a loop)
     var usageOnce = false
-    /// stats：只对这些名字前缀的会话打印最近一行的原文（别人的会话只打印模型和用量）
+    /// stats: print the text of the latest line only for sessions with this name prefix (for other sessions only model and usage)
     var showTextPrefix = "islet2-"
     var watch = 0.0
-    /// step3：列这些目录下以前的对话（可以给多次）
+    /// step3: list earlier conversations in these folders (can be given several times)
     var step3Dirs: [String] = []
-    /// 第 5 步：本机测试服务器
+    /// Step 5: local test server
     var mode = "ssh"
     var seconds = 0.0
     var testPort = 22460
     var noAnswer = false
-    /// 第 5 步后一半：islet-hostd 的地址（本机经 SSH 端口转发过去的那个）、它在主机上的路径和数据目录
+    /// Second half of step 5: address of islet-hostd (the local end of the SSH port forward), its path and data directory on the host
     var direct = "127.0.0.1:47811"
     var hostd = ""
     var hostdState = ""
-    /// 同时挂着的另一个会话（只 observe，不改尺寸）
+    /// Another session attached at the same time (observe only, no resize)
     var also = ""
-    /// step5b：主机自己的 Tailscale 地址（查「这个地址能听」，只查不 bind）；不给时用 --host
+    /// step5b: the host's own Tailscale address (checks that it may be listened on, without binding); --host if not given
     var tsAddr = ""
 }
 
@@ -155,7 +155,7 @@ func waitUntil(_ timeout: Double, _ step: Double = 0.05, _ cond: () async -> Boo
 
 func keyBytes(_ o: Opts) throws -> Data {
     guard !o.key.isEmpty else { throw TransportError.authFailed("没给 --key") }
-    // 只读字节；内容不打印、不落盘
+    // Only read the bytes; the content is not printed or written to disk
     return try Data(contentsOf: URL(fileURLWithPath: o.key))
 }
 
@@ -189,7 +189,7 @@ func connectDirect(_ o: Opts) async throws -> Conn {
     return Conn(transport: tr, client: c)
 }
 
-// MARK: - 线程安全的小记录器
+// MARK: - Small thread-safe recorders
 
 final class Box<T>: @unchecked Sendable {
     private let lock = NSLock()
@@ -205,7 +205,7 @@ struct Stamped<T> {
     let value: T
 }
 
-/// attach 字节记录：带时间戳，能查「某段字节第一次出现的时刻」
+/// Record of attach bytes with timestamps, to look up when a byte sequence first appeared
 final class StreamLog: @unchecked Sendable {
     private let lock = NSLock()
     private var chunks: [(Date, Data, Bool)] = []
@@ -213,7 +213,7 @@ final class StreamLog: @unchecked Sendable {
     private let file: FileHandle?
     private let index: FileHandle?
 
-    /// 和 App 一样把字节喂给屏幕模型：看草稿要区分暗色的占位提示，只看 `hc read` 的纯文字分不出来
+    /// Feed bytes to a screen model like the app does: finding the draft needs the dim placeholder told apart, which plain `hc read` text can't do
     private let model: ScreenModel
 
     init(path: String, cols: Int = 100, rows: Int = 30) {
@@ -228,7 +228,7 @@ final class StreamLog: @unchecked Sendable {
         lock.withLock {
             let now = Date()
             chunks.append((now, d, firstPaint))
-            // .idx 每行：时刻(秒) 偏移 长度 是否第一帧
+            // Each .idx line: time (s), offset, length, whether it is the first paint
             index?.write(Data(String(format: "%.3f %d %d %d\n", now.timeIntervalSince1970, total, d.count, firstPaint ? 1 : 0).utf8))
             total += d.count
             file?.write(d)
@@ -236,7 +236,7 @@ final class StreamLog: @unchecked Sendable {
         }
     }
 
-    /// 发 RESIZE 的同时调用，和 App 里 TerminalBox 的做法一致
+    /// Call together with sending RESIZE, as TerminalBox does in the app
     func resizeModel(cols: Int, rows: Int) { lock.withLock { model.resize(cols: cols, rows: rows) } }
     var draft: String? { lock.withLock { ClaudeScreen.inputDraft(model) } }
     var screenText: String { lock.withLock { model.text() } }
@@ -245,7 +245,7 @@ final class StreamLog: @unchecked Sendable {
     var firstPaintBytes: Int { lock.withLock { chunks.filter(\.2).map(\.1.count).reduce(0, +) } }
     var chunkCount: Int { lock.withLock { chunks.count } }
 
-    /// `after` 之后收到的字节里，`needle` 第一次完整出现时那一块的到达时刻
+    /// Among bytes received after `after`: arrival time of the chunk in which `needle` is first complete
     func firstAppearance(of needle: Data, after: Date) -> Date? {
         lock.withLock {
             var acc = Data()
@@ -257,7 +257,7 @@ final class StreamLog: @unchecked Sendable {
         }
     }
 
-    /// `after` 之后第一块到达的时刻
+    /// Arrival time of the first chunk after `after`
     func firstChunk(after: Date) -> Date? { lock.withLock { chunks.first { $0.0 > after }?.0 } }
 }
 
@@ -266,11 +266,7 @@ final class EventLog: @unchecked Sendable {
     private var items: [Stamped<HCEvent>] = []
     private let file: FileHandle?
 
-    /// 和 App 一样把字节喂给屏幕模型：看草稿要区分暗色的占位提示，只看 `hc read` 的纯文字分不出来
-    private let model: ScreenModel
-
-    init(path: String, cols: Int = 100, rows: Int = 30) {
-        model = ScreenModel(cols: cols, rows: rows)
+    init(path: String) {
         FileManager.default.createFile(atPath: path, contents: nil)
         file = FileHandle(forWritingAtPath: path)
     }
@@ -293,7 +289,7 @@ final class EventLog: @unchecked Sendable {
 
     func snapshot() -> [Stamped<HCEvent>] { lock.withLock { items } }
 
-    /// 某终端的状态事件：（到达时刻，状态；nil 表示 hc 报了 null）
+    /// Status events of one terminal: (arrival time, status; nil means hc reported null)
     func statuses(_ addr: String, after: Date = .distantPast) -> [(Date, HCStatus?)] {
         snapshot().compactMap { s in
             if s.at > after, case let .terminal(type, a, data, _) = s.value, type == "status", a == addr {
@@ -318,10 +314,10 @@ func describe(_ s: HCStatus?) -> String {
     return s.state + (s.kind.map { "/" + $0 } ?? "")
 }
 
-// MARK: - selftest（不连网）
+// MARK: - selftest (no network)
 
 func selftest() {
-    // 草稿计数：照搬 herdr crates/herdr-core/src/input/tests.rs:29-46 的期望值
+    // Draft count: expected values taken from herdr crates/herdr-core/src/input/tests.rs:29-46
     func draft(_ chunks: [String]) -> Int {
         var t = DraftTracker()
         for c in chunks { t.consume(Data(c.utf8)) }
@@ -356,11 +352,11 @@ func selftest() {
         bad.append("\(name) 得 \(draft(chunks)) 应为 \(want)")
     }
     check("draft.herdr-table", bad.isEmpty, "\(table.count) 条，不符 \(bad.count) 条 \(bad)")
-    // 反向：用错的期望跑同一张表，必须几乎全错（证明这张表真的在比）
+    // Reverse: run the same table with wrong expectations; almost all must fail (proves the table is really compared)
     let wrong = table.filter { draft($0.1) == $0.2 + 1 }.count
     check("draft.reverse", wrong == 0, "期望值全部加 1 后仍相符的条数 \(wrong)（应为 0）")
 
-    // 屏幕上的输入行
+    // The input line on screen
     let rule = String(repeating: "─", count: 40)
     let s1 = ["⏺ 好", "", rule, "❯ 这是半句", rule, "  ⏸ manual mode on"].joined(separator: "\n")
     check("screen.draft", ClaudeScreen.inputDraft(s1) == "这是半句", "\(ClaudeScreen.inputDraft(s1) ?? "nil")")
@@ -369,7 +365,7 @@ func selftest() {
     let s3 = [rule, "❯ 第一行", "  第二行", rule].joined(separator: "\n")
     check("screen.multiline", ClaudeScreen.inputDraft(s3) == "第一行\n第二行", "\(ClaudeScreen.inputDraft(s3) ?? "nil")")
     check("screen.no-box", ClaudeScreen.inputDraft("hello\nworld") == nil)
-    // 「允许」的键：信任框是第 1 次 e2e 实测抓到的屏幕（logs/probe/screen-1-blocked.txt），权限框是按 Claude Code 常见样子写的
+    // Keys for “allow”: the trust prompt was captured in the first e2e run (logs/probe/screen-1-blocked.txt), the permission prompt is a typical one
     let trust = [rule, " Trust this folder?", "", " /private/tmp/islet-s1-work", "", " Files here can run code without asking. Learn more", "",
                  " ❯ No, exit", "   Yes, I trust this folder", "", " enter to confirm · esc to cancel"].joined(separator: "\n")
     check("approve.trust", ClaudeScreen.approveKeys(trust) == ["down", "enter"], "\(ClaudeScreen.approveKeys(trust) ?? [])")
@@ -379,7 +375,7 @@ func selftest() {
     let noYes = [rule, " ❯ Dark mode", "   Light mode"].joined(separator: "\n")
     check("approve.no-yes", ClaudeScreen.approveKeys(noYes) == nil, "没有 Yes 选项时不替用户选")
 
-    // 去抖：blocked → null(200ms) → idle，中间不应出现 unknown；null 持续 1 秒才报 unknown
+    // Debounce: blocked → null (200ms) → idle must not show unknown in between; unknown is reported only after null lasts 1 second
     let q = DispatchQueue(label: "deb")
     let seen = Box<[String]>([])
     let deb = StatusDebouncer(holdMs: 600, queue: q) { _, p in seen.mutate { $0.append(p.tag) } }
@@ -392,7 +388,7 @@ func selftest() {
     q.sync { deb.update("t1", nil) }
     Thread.sleep(forTimeInterval: 1.0)
     check("debounce.long-null", seen.get() == ["needsApproval", "idle", "unknown"], "\(seen.get())")
-    // 反向：把等待调成 0，短的 null 也会被报出来
+    // Reverse: with the hold set to 0, a short null is reported too
     let seen0 = Box<[String]>([])
     let deb0 = StatusDebouncer(holdMs: 0, queue: q) { _, p in seen0.mutate { $0.append(p.tag) } }
     q.sync { deb0.update("t1", .needsApproval("x")) }
@@ -402,7 +398,7 @@ func selftest() {
     Thread.sleep(forTimeInterval: 0.2)
     check("debounce.reverse", seen0.get().contains("unknown"), "holdMs=0 时：\(seen0.get())")
 
-    // 提醒去重
+    // Alert dedupe
     let dd = AlertDeduper()
     let a1 = dd.shouldAlert(address: "t1", phase: .needsApproval("x"), statusMs: 100)
     let a2 = dd.shouldAlert(address: "t1", phase: .needsApproval("x"), statusMs: 100)
@@ -410,7 +406,7 @@ func selftest() {
     let a4 = dd.shouldAlert(address: "t1", phase: .working(nil), statusMs: 300)
     check("alert.dedupe", a1 && !a2 && a3 && !a4, "\(a1) \(a2) \(a3) \(a4)")
 
-    // 状态映射（DESIGN.md 13.2 规则 3）
+    // Status mapping (DESIGN.md §13.2 rule 3)
     check("phase.permission", SessionPhase.from(HCStatus(state: "blocked", kind: "permission", msg: "approve Bash: ls")) == .needsApproval("approve Bash: ls"))
     check("phase.question", SessionPhase.from(HCStatus(state: "blocked", msg: "dialog open")) == .question("dialog open"))
     check("phase.done", SessionPhase.from(HCStatus(state: "done")) == .done)
@@ -422,11 +418,11 @@ func selftest() {
     selftestStep5()
     selftestStep5b()
 
-    // 帧编码（wire.rs：channel u32 LE, kind u8, len u32 LE）
+    // Frame encoding (wire.rs: channel u32 LE, kind u8, len u32 LE)
     let f = HCFrame.encode(channel: 7, kind: HCFrame.resize, payload: Data([1, 2, 3, 4]))
     check("frame.encode", [UInt8](f) == [7, 0, 0, 0, 3, 4, 0, 0, 0, 1, 2, 3, 4], "\([UInt8](f))")
 
-    // 私钥解析的错误分支（不碰真私钥）
+    // Error branch of private key parsing (no real key involved)
     do {
         _ = try OpenSSHKey.parse(Data("not a key".utf8))
         check("key.reject-garbage", false)
@@ -471,7 +467,7 @@ func cmdBadFP(_ o: Opts) async {
     } catch {
         check("hostkey.mismatch", false, "\(error)")
     }
-    // 对照：用对的指纹能连上（证明上面的失败来自指纹，不是别的）
+    // Control: the right fingerprint connects (proves the failure above came from the fingerprint, nothing else)
     if o.fp != nil {
         do {
             let tr = try makeTransport(o)
@@ -510,7 +506,7 @@ func measureSend(_ c: Conn, _ addr: String, _ text: String, _ label: String, _ s
     return m
 }
 
-/// 等这一轮做完（done 或 idle）
+/// Wait for this turn to finish (done or idle)
 func waitTurnEnd(_ ev: EventLog, _ addr: String, after: Date, timeout: Double = 120) async -> Date? {
     var found: Date?
     _ = await waitUntil(timeout, 0.1) {
@@ -539,12 +535,12 @@ func cmdE2E(_ o: Opts) async throws {
         return
     }
 
-    // 1. 建会话：新目录 → Claude 会先问「信任这个目录吗」，不花额度就能得到一个 blocked kind=permission
+    // 1. Create a session: in a new folder Claude first asks whether to trust it, which gives a blocked kind=permission without using quota
     let t = try await c.client.run(name: o.name, cwd: o.cwd, argv: [o.claude, "--permission-mode", "manual"], cols: 100, rows: 30)
     let addr = t.address
     check("run", t.isLive, "\(addr) \(o.name) cwd=\(t.cwd) argv=\(t.argv)")
 
-    // 2. attach（不带 observe）
+    // 2. Attach (without observe)
     let stream = StreamLog(path: "\(o.logDir)/attach-\(o.name).raw")
     let ended = Box<String?>(nil)
     let ta = Date()
@@ -554,7 +550,7 @@ func cmdE2E(_ o: Opts) async throws {
     _ = await waitUntil(3) { stream.count > 0 }
     check("attach.first-paint", stream.firstPaintBytes > 0, "第一帧 \(stream.firstPaintBytes) 字节")
 
-    // 3. 等信任框
+    // 3. Wait for the trust prompt
     let gotBlocked = await waitUntil(40) { ev.statuses(addr).contains { $0.1?.state == "blocked" } }
     guard gotBlocked, let bs = ev.statuses(addr).last(where: { $0.1?.state == "blocked" })?.1 else {
         check("status.blocked", false, "40 秒内没等到 blocked")
@@ -564,7 +560,7 @@ func cmdE2E(_ o: Opts) async throws {
     let screenBlocked = try await c.client.read(addr)
     try? screenBlocked.write(toFile: "\(o.logDir)/screen-1-blocked.txt", atomically: true, encoding: .utf8)
 
-    // 4. blocked 时发送：hc 应拒绝，屏幕不变
+    // 4. Send while blocked: hc must refuse, the screen must not change
     do {
         _ = try await c.client.send(addr, text: "这句不应该被发出去")
         check("send.refused-when-blocked", false, "竟然发出去了")
@@ -574,7 +570,7 @@ func cmdE2E(_ o: Opts) async throws {
     let afterRefuse = try await c.client.read(addr)
     check("send.blocked-screen-unchanged", !afterRefuse.contains("这句不应该被发出去"), "屏幕里没有被拒的那句")
 
-    // 5. 回答信任框：按屏幕选项算出「允许」的键（默认选中的是 No, exit，不能直接回车）→ 看 null 有多长、去抖后会不会闪「未知」
+    // 5. Answer the trust prompt with the “allow” keys shown on screen (default is No, exit, so not just Return) → length of null, any unknown after debounce
     guard let approve = ClaudeScreen.approveKeys(screenBlocked) else {
         check("approve.keys-from-screen", false, "屏幕上找不到 Yes 选项")
         return
@@ -585,7 +581,7 @@ func cmdE2E(_ o: Opts) async throws {
     log("keys \(approve) 返回 \(f0(ms(tk))) ms")
     _ = await waitUntil(30) { ev.statuses(addr, after: tk).contains { $0.1?.state == "idle" || $0.1?.state == "done" } }
     await sleepS(1.5)
-    // 公告、主题选择一类的框（blocked 无 kind）：记下来，按 esc 关掉
+    // Prompts such as announcements or theme choice (blocked without kind): record them, close with esc
     var extra = 0
     while let last = ev.statuses(addr).last, last.1?.state == "blocked", extra < 3 {
         extra += 1
@@ -601,7 +597,7 @@ func cmdE2E(_ o: Opts) async throws {
         nulls.append(seg[i + 1].0.timeIntervalSince(at) * 1000)
     }
     log("回答信任框后的状态序列：\([describe(bs)] + seg.map { describe($0.1) })；null 持续 \(nulls.map(f0)) ms")
-    // 把这段事件按原来的到达间隔重放给去抖器
+    // Replay these events to the debouncer at their original intervals
     let q = DispatchQueue(label: "deb")
     let settled = Box<[String]>([])
     let deb = StatusDebouncer(holdMs: 600, queue: q) { _, p in settled.mutate { $0.append(p.tag) } }
@@ -620,7 +616,7 @@ func cmdE2E(_ o: Opts) async throws {
         return
     }
 
-    // 6. attach 能不能打字（13.3 推断）：DATA 帧敲字 → 屏幕输入行出现
+    // 6. Can attach type (inferred in §13.3): keys in DATA frames → they appear on the screen's input line
     await sleepS(1)
     var local = DraftTracker()
     let typed = "abc半句"
@@ -634,17 +630,17 @@ func cmdE2E(_ o: Opts) async throws {
           "屏幕模型输入行=\(stream.draft ?? "nil")；hc read 输入行=\(ClaudeScreen.inputDraft(scr) ?? "nil")")
     check("draft.local-count", local.count == 5, "本机计数 \(local.count)")
 
-    // ctrl+u 清掉
+    // Clear with ctrl+u
     att.send(Data([0x15]))
     local.consume(Data([0x15]))
     _ = await waitUntil(5, 0.2) { stream.draft == nil }
     scr = (try? await c.client.read(addr)) ?? ""
     try? scr.write(toFile: "\(o.logDir)/screen-3-cleared.txt", atomically: true, encoding: .utf8)
     check("draft.clear", stream.draft == nil && local.count == 0, "清掉后屏幕模型输入行=\(stream.draft ?? "空")，本机计数 \(local.count)")
-    // 反向对照：同一时刻只看 hc read 的纯文字，会把暗色的占位提示当成草稿
+    // Reverse control: at the same moment, plain hc read text alone would take the dim placeholder for a draft
     log("对照：hc read 纯文字此时认出的草稿=\(ClaudeScreen.inputDraft(scr) ?? "空")")
 
-    // 7. 改尺寸：RESIZE 帧 → hc 报 size 事件
+    // 7. Resize: RESIZE frame → hc reports a size event
     let tr0 = Date()
     att.resize(cols: 90, rows: 28)
     stream.resizeModel(cols: 90, rows: 28)
@@ -654,11 +650,11 @@ func cmdE2E(_ o: Opts) async throws {
     check("attach.resize", sized && g.cols == 90 && g.rows == 28, "size 事件 \(sized ? f0(sizedMs) + " ms 内收到" : "没收到")；terminal.get → \(g.cols)x\(g.rows)")
     att.resize(cols: 100, rows: 30)
     stream.resizeModel(cols: 100, rows: 30)
-    await sleepS(4) // 让「最后一次人按键」过去 3 秒以上
+    await sleepS(4) // Let more than 3 seconds pass since the last human key press
 
-    // 8. 发送延迟
+    // 8. Send latency
     var measures: [SendMeasure] = []
-    // A：3 秒内没有人按过键
+    // A: no human key press within 3 seconds
     let tA = Date()
     let mA = try await measureSend(c, addr, "只回复 1", "A-安静", stream, ev)
     measures.append(mA)
@@ -666,7 +662,7 @@ func cmdE2E(_ o: Opts) async throws {
     _ = await waitTurnEnd(ev, addr, after: tA.addingTimeInterval(mA.working.map { $0 / 1000 } ?? 0))
     await sleepS(4)
 
-    // B：刚按过一个键（方向键 ↓，不改输入）就发
+    // B: send right after a key press (arrow ↓, doesn't change the input)
     att.send(Data("\u{1b}[B".utf8))
     let tB = Date()
     let mB = try await measureSend(c, addr, "只回复 2", "B-刚按过键", stream, ev)
@@ -675,7 +671,7 @@ func cmdE2E(_ o: Opts) async throws {
     _ = await waitTurnEnd(ev, addr, after: tB.addingTimeInterval(mB.working.map { $0 / 1000 } ?? 0))
     await sleepS(4)
 
-    // C：有半句草稿 → 先清掉（ctrl+u）再发：不该等 60 秒，也不该拼在一起
+    // C: with a half-typed draft → clear it first (ctrl+u), then send: must not wait 60 seconds, must not join the two texts
     att.send(Data("半句".utf8))
     await sleepS(0.8)
     att.send(Data([0x15]))
@@ -687,7 +683,7 @@ func cmdE2E(_ o: Opts) async throws {
     check("send.C-no-concat", sc.contains("只回复 3") && !sc.contains("半句只回复"), "输入过的行：\(userLines(sc).suffix(3))")
     await sleepS(4)
 
-    // D：「接在后面」：草稿留着，经 attach 粘贴余下的字再回车（作为人的输入一起提交，不走 60 秒等待）
+    // D: append: keep the draft, paste the rest through attach, then Return (submitted together as human input, no 60-second wait)
     att.send(Data("只回复".utf8))
     await sleepS(0.5)
     let tD = Date()
@@ -704,7 +700,7 @@ func cmdE2E(_ o: Opts) async throws {
 
     await sleepS(4)
 
-    // E：真的权限请求 → 按屏幕算「允许」的键 → 跑完
+    // E: a real permission request → get the “allow” keys from the screen → run to the end
     let tE = Date()
     let mE = try await measureSend(c, addr, "用 Bash 运行 touch ok.txt，只回复 好", "E-会触发权限请求", stream, ev)
     measures.append(mE)
@@ -727,7 +723,7 @@ func cmdE2E(_ o: Opts) async throws {
         check("approve.permission", false, "60 秒内没等到权限请求")
     }
 
-    // 9. 离开
+    // 9. Leave
     att.detach()
     check("attach.detach", ended.get() != nil, "结束原因：\(ended.get() ?? "nil")；共收 \(stream.count) 字节 \(stream.chunkCount) 块")
     var csv = "case,rpc_ms,first_byte_ms,echo_ms,working_ms\n"
@@ -746,9 +742,9 @@ func cmdE2E(_ o: Opts) async throws {
     c.close()
 }
 
-// MARK: - reconnect（本地转发器）
+// MARK: - reconnect (local relay)
 
-/// 127.0.0.1 上的 TCP 转发器：`freeze()` 让现有连接不再转发但不关（模拟网断、对端不回），新连接照常转发
+/// TCP relay on 127.0.0.1: `freeze()` stops forwarding on existing connections without closing them (a network cut, a silent peer); new ones still work
 final class Relay: @unchecked Sendable {
     let targetHost: String
     let targetPort: Int
@@ -846,7 +842,7 @@ func cmdReconnect(_ o: Opts) async throws {
     let connects = Box<Int>(0)
     let alerts = Box<[String]>([])
     let deduper = AlertDeduper()
-    let attachLog = Box<[(Int, Int, Int)]>([]) // (第几次连接, 第一帧字节, 总字节)
+    let attachLog = Box<[(Int, Int, Int)]>([]) // (connection number, first-paint bytes, total bytes)
     let currentAtt = Box<HCAttachment?>(nil)
     let target = o.name
     let logDir = o.logDir
@@ -860,7 +856,7 @@ func cmdReconnect(_ o: Opts) async throws {
     hooks.onConnected = { client, snap in
         connects.mutate { $0 += 1 }
         let n = connects.get()
-        // 快照里的「等你 / 做完」按 status_ms 去重：重连后同一次状态不再提醒
+        // Dedupe “needs you” / “done” in the snapshot by status_ms: no new alert for the same status after a reconnect
         for t in snap.terminals {
             if let p = SessionPhase.from(t), deduper.shouldAlert(address: t.address, phase: p, statusMs: t.statusMs) {
                 alerts.mutate { $0.append("连接\(n):\(t.displayName):\(p.tag)") }
@@ -909,7 +905,7 @@ func cmdReconnect(_ o: Opts) async throws {
     await sleepS(3)
     let alertsAfterFirst = alerts.get()
 
-    // 冻结：TCP 连接还在，但字节不走了 → 存活检测应判死
+    // Freeze: the TCP connection stays but no bytes move → liveness detection must declare it dead
     let tf = Date()
     relay.freeze()
     log("relay: 冻结现有连接")
@@ -925,7 +921,7 @@ func cmdReconnect(_ o: Opts) async throws {
     let newAlerts = alerts.get().count - alertsAfterFirst.count
     check("reconnect.no-duplicate-alert", newAlerts == 0, "首次连接提醒 \(alertsAfterFirst.count) 条 \(alertsAfterFirst)；重连后新增 \(newAlerts) 条")
 
-    // 对端关闭：应很快发现
+    // Closed by the peer: must be noticed quickly
     let tk = Date()
     relay.killAll()
     log("relay: 关掉所有连接")
@@ -959,10 +955,10 @@ func cmdCleanup(_ o: Opts) async throws {
     c.close()
 }
 
-// MARK: - replay（把录下的 attach 字节重放给屏幕模型，不连网）
+// MARK: - replay (feed recorded attach bytes to the screen model, no network)
 
-/// 用法：replay <raw 文件> [--resize 偏移:列:行 ...] [--compare 屏幕文字文件]
-/// raw 文件旁边要有 .idx（e2e 写的：时刻 偏移 长度 是否第一帧）
+/// Usage: replay <raw file> [--resize OFFSET:COLS:ROWS ...] [--compare SCREEN-TEXT-FILE]
+/// Needs the .idx next to the raw file (written by e2e: time, offset, length, whether first paint)
 func cmdReplay(_ args: [String]) {
     guard let path = args.first else { usage() }
     var resizes: [(Int, Int, Int)] = []

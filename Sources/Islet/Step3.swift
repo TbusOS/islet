@@ -2,32 +2,32 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - 第 3 步「不用回别的终端开会话」：新建会话、⌘K、输入框（↑ 历史、草稿存盘、暂存托盘、/ 直通、Esc）、
-// 改名 / 结束 / 归档 / 接着聊、重启后恢复（DESIGN.md 第 19 节）
+// MARK: - Step 3: no need to start sessions in another terminal. New session, ⌘K, composer (↑ history, saved drafts, stash, / passthrough, Esc),
+// rename / end / archive / resume, and restoring after a relaunch (DESIGN.md §19)
 
-/// 新建会话的表单：占焦点格（终端区显示「在哪」，底部那条写第一句话），UI-PLAN-v5 B
+/// New Session form: takes the focused pane (the terminal area asks where, the bar at the bottom takes the first message), UI-PLAN-v5 B
 struct NewSessionForm: Equatable {
     enum Stage { case dir, message }
-    /// 占的是哪一格（⌘N 时的焦点格，或 ⌘D 刚分出来的那一格）
+    /// Which pane it takes (the focused one on ⌘N, or the one ⌘D just split off)
     var pane: Int
     var dir: String
-    /// 在 WHERE 里打过字：列表换成主机上的路径补全
+    /// Something was typed in WHERE: the list switches to path completion on the host
     var edited = false
     var stage: Stage = .dir
-    /// 列表里键盘停在第几项（-1 = 停在输入框本身）
+    /// Which list row the keyboard is on (-1 = on the text field itself)
     var index = -1
     var resume = false
     var resumeId: String?
     var options: NewSessionOptions
-    /// 目录还没信任过：开会话时替你回答「信任」（默认勾上）
+    /// The directory isn't trusted yet: answer “trust” for you when the session starts (checked by default)
     var autoTrust = true
     var creating = false
     var error: String?
-    /// ⌘N 按下的时刻（量「按键到新会话出字」）
+    /// When ⌘N was pressed (to measure the time from the key press to the first text in the new session)
     var keyAt = Date()
 }
 
-/// 新建会话用的主机数据（读数助手给的）
+/// Host data for the New Session form (from the stats helper)
 struct NewSessionData: Equatable {
     var dirs: [HostDir] = []
     var dirsLoaded = false
@@ -45,7 +45,7 @@ struct DirRow: Identifiable, Equatable {
     var id: String { path }
 }
 
-/// ⌘K：从输入框往上长的列表（UI-PLAN-v5 C）。有自己的查询框，输入框里的草稿不动，Esc 原样还回
+/// ⌘K: a list that grows upward from the composer (UI-PLAN-v5 C). It has its own query field; the composer's draft stays as it is and Esc brings it back
 struct PaletteState: Equatable {
     var query = ""
     var index = 0
@@ -63,7 +63,7 @@ enum PaletteItem: Identifiable, Equatable {
     }
 }
 
-/// 终端画面上：最后一行有字的是第几行（从 1 数，光标紧挨在下面时算光标那行），光标在第几行
+/// On the terminal screen: the last row that has text (from 1; if the cursor is right below it, the cursor's row), and the cursor's row
 struct ContentExtent: Equatable, CustomStringConvertible {
     var last: Int
     var cursor: Int
@@ -76,10 +76,10 @@ struct RenameState: Equatable {
 }
 
 extension AppModel {
-    /// 新建会话的输入框在 ComposerField 登记表里用的「地址」
+    /// The “address” the New Session composer uses in the ComposerField registry
     static let newSessionField = "__new_session__"
 
-    // MARK: 存盘
+    // MARK: Saving
 
     func loadStore() {
         storeEnabled = mode == .real && savesLayoutFlag
@@ -89,7 +89,7 @@ extension AppModel {
         drafts = store.drafts
         history = store.history
         tray = store.tray
-        // 第 4 步：托盘里重启前没传完的附件（只有名字、没有主机路径）标出来
+        // Step 4: mark stashed attachments that weren't uploaded before the relaunch (only a name, no host path)
         markLostTrayFiles()
         AppLog.write("读回存盘：草稿 \(store.drafts.filter { !$0.value.isEmpty }.count) 条、历史 \(store.history.values.map(\.count).reduce(0, +)) 条、暂存 \(store.tray.values.map(\.count).reduce(0, +)) 条、认识的会话 \(store.known.count) 个")
     }
@@ -102,7 +102,7 @@ extension AppModel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
-    /// 草稿存盘的上限：粘贴进来的大段文字不进 UserDefaults（第 19.12 节第 4 条）。超过的只留在内存里，重开就没了
+    /// Size limit for saved drafts: large pasted text stays out of UserDefaults (DESIGN.md §19.12, item 4). Larger ones are only in memory, gone after a relaunch
     static let maxStoredDraft = 16 * 1024
 
     func saveStoreNow() {
@@ -118,7 +118,7 @@ extension AppModel {
         store.save()
     }
 
-    /// 地址变了：草稿、历史、托盘、认识的会话跟着搬
+    /// The address changed: the draft, history, stash and known session move along
     func migrate(from old: String, to new: String) {
         guard old != new else { return }
         if let d = drafts.removeValue(forKey: old), !d.isEmpty, (drafts[new] ?? "").isEmpty { drafts[new] = d }
@@ -129,7 +129,7 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    /// 归档了：这个会话的草稿、暂存、历史、认识的记录都清掉
+    /// Archived: clears this session's draft, stash, history and known record
     func archived(_ addr: String) {
         for id in attachments[addr] ?? [] { removeAttachment(id) }
         drafts[addr] = nil
@@ -141,7 +141,7 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    /// 重开对完布局以后：主机上已经没有、格里也没留着「接着聊」入口的会话，它的草稿、暂存、历史、记录清掉（不然越存越多）
+    /// After a relaunch restored the layout: clears the draft, stash, history and record of sessions gone from the host with no “Resume” left in a pane (or they pile up)
     func pruneStore(keep: Set<String>) {
         let all = Set(drafts.keys).union(tray.keys).union(history.keys).union(store.known.keys)
         let drop = all.subtracting(keep)
@@ -158,15 +158,19 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    // MARK: 新建会话
+    // MARK: New session
 
-    /// ⌘N、侧栏 +、选人列表的「新建会话」：都走这里。占焦点格（或 ⌘D 刚分出来的那一格）
+    /// ⌘N, + in the sidebar and “New Session” in the session picker all come here. Takes the focused pane (or the one ⌘D just split off)
     func beginNewSession(in pane: Int? = nil, resume: Bool = false, keyAt: Date = Date()) {
-        guard mode == .real else { return }
+        guard mode == .real else {
+            // The demo has no host to start one on: say so, a button that does nothing looks broken
+            if mode == .demo { flash(pane ?? layout.focus, L("DEMO · ADD A HOST TO START SESSIONS"), seconds: 4) }
+            return
+        }
         if newSession != nil, pane == nil, !resume { return }
         palette = nil
         let target = pane ?? pendingPane ?? layout.focus
-        // 默认填当前会话的目录；没有就填最近用过的那个
+        // Defaults to the current session's directory; without one, the most recently used
         let cur = selected?.cwd ?? ""
         let dir = !cur.isEmpty ? cur : (newSessionData.dirs.first?.path ?? "")
         newSession = NewSessionForm(pane: target, dir: dir, resume: resume, options: store.lastOptions, keyAt: keyAt)
@@ -187,10 +191,10 @@ extension AppModel {
         }
     }
 
-    /// WHERE 里的字变了：问主机补全（停手 150 ms 才问）
+    /// The text in WHERE changed: ask the host for completions (after 150 ms without typing)
     func newSessionDirChanged(_ text: String, typed: Bool) {
         guard var f = newSession else { return }
-        // SwiftUI 的文本框拿到焦点时会把同样的字写回来一次：不算打字
+        // SwiftUI's text field writes the same text back once when it gets focus: that isn't typing
         if typed, f.dir == text { return }
         if f.dir != text || typed {
             f.dir = text
@@ -203,7 +207,7 @@ extension AppModel {
         DispatchQueue.main.asyncAfter(deadline: .now() + (typed ? 0.15 : 0), execute: w)
     }
 
-    /// 列表：没打过字时是最近用过的目录，打了字是主机上的路径补全
+    /// The list: recently used directories until something is typed, then path completion on the host
     var newSessionRows: [DirRow] {
         guard let f = newSession, !f.resume else { return [] }
         let d = newSessionData
@@ -213,7 +217,7 @@ extension AppModel {
         return d.dirs.map { DirRow(path: $0.path, info: $0) }
     }
 
-    /// 输入的目录在主机上的信息（是不是目录、分支、信任过没有）
+    /// What the host says about the typed directory (whether it is a directory, its branch, whether it is trusted)
     var newSessionDirInfo: HostDir? {
         guard let f = newSession else { return nil }
         let d = newSessionData
@@ -228,7 +232,7 @@ extension AppModel {
         return t
     }
 
-    /// 这个目录下开着几个会话
+    /// How many sessions are open in this directory
     func openCount(_ path: String) -> Int { sessions.filter { $0.cwd == path && !$0.ended }.count }
 
     func newSessionMove(_ step: Int) {
@@ -240,7 +244,7 @@ extension AppModel {
         newSession = f
     }
 
-    /// Tab：把键盘停着的那一项（没有就第一项）填进 WHERE，接着补全下一层
+    /// Tab: puts the row the keyboard is on (or the first one) into WHERE and completes the next level
     func newSessionTab() {
         guard let f = newSession, !f.resume else { return }
         let rows = newSessionRows
@@ -249,7 +253,7 @@ extension AppModel {
         newSessionDirChanged(p.hasSuffix("/") ? p : p + "/", typed: true)
     }
 
-    /// WHERE 里按 ↩：键盘停在列表某项就用那一项；目录确认后光标跳到底部输入框
+    /// ↩ in WHERE: uses the list row the keyboard is on, if any; once the directory is set, the cursor jumps to the composer at the bottom
     func confirmNewSessionDir() {
         guard var f = newSession else { return }
         if !f.resume, f.index >= 0, f.index < newSessionRows.count {
@@ -284,7 +288,7 @@ extension AppModel {
         newSession = f
     }
 
-    /// 底部输入框按 ↩：建会话；写了第一句就等它开好再发，空着只开会话
+    /// ↩ in the bottom composer: creates the session; a first message is sent once the session is ready, without one it just opens
     func submitNewSession() {
         guard var f = newSession, !f.creating else { return }
         let dir = Self.trimSlash(f.dir)
@@ -314,7 +318,7 @@ extension AppModel {
         backend?.createSession(form: f, dirInfo: info, message: message, cols: grid.cols, rows: grid.rows)
     }
 
-    /// 某一格的行列数：那一格正显示着终端就用它真实的（libghostty 报的），否则按格的大小算
+    /// Columns and rows of a pane: the real ones if it is showing a terminal (reported by libghostty), otherwise computed from the pane size
     func paneGrid(_ pane: Int) -> (cols: Int, rows: Int) {
         if let s = layout.panes[pane]?.session, let b = backend?.boxes[s], let sz = b.size, b.isVisible { return sz }
         let l = liveLayout ?? layout
@@ -324,12 +328,12 @@ extension AppModel {
         return (max(20, g.cols), max(8, g.rows))
     }
 
-    /// 后端建好了：新会话放进那一格（原来那格的会话退回侧栏继续跑）
+    /// The backend created it: the new session goes into that pane (the session that was there goes back to the sidebar and keeps running)
     func newSessionCreated(_ addr: String, pane: Int) {
         let message = drafts[Self.newSessionField] ?? ""
         drafts[Self.newSessionField] = nil
         newSession = nil
-        // 第 4 步：新建界面那一格的附件改成这个会话的，开好就传，传完跟第一句一起发
+        // Step 4: attachments in the New Session pane now belong to this session; they upload once it is open and are sent with the first message
         let files = moveNewSessionAttachments(to: addr)
         if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty {
             stash(addr, message, reason: .notReady, autoFor: 90, files: files)
@@ -375,7 +379,7 @@ extension AppModel {
         }
     }
 
-    /// 排序：等你的（等得最久在前）、做完没看过的、停了没看过的、干活中的（最近用过在前）、其余；当前会话不排第一
+    /// Order: needs you (longest wait first), done and unseen, stopped and unseen, working (most recent first), the rest; the current session never comes first
     var paletteSessions: [Session] {
         let rank = Dictionary(uniqueKeysWithValues: recent.items.enumerated().map { ($1, $0) })
         let entries = sessions.map { s -> PaletteOrder.Entry in
@@ -393,7 +397,7 @@ extension AppModel {
         return order.compactMap { byId[$0] }
     }
 
-    /// 先过滤会话，再过滤动作；最后一项是在主机上找以前的对话
+    /// Filters sessions first, then actions; the last item searches earlier conversations on the host
     var paletteItems: [PaletteItem] {
         let q = (palette?.query ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         func hit(_ s: String) -> Bool { q.isEmpty || s.lowercased().contains(q) }
@@ -415,7 +419,7 @@ extension AppModel {
             }
         }
         if mode == .real {
-            // 第 4 步：剪贴板和取回文件
+            // Step 4: clipboard and fetching files
             if let s = selected {
                 actions.append(.action(id: "copy-last", icon: "doc.on.doc", title: L("Copy Last Reply: %@", s.name), key: "⌥⌘C"))
             }
@@ -426,7 +430,7 @@ extension AppModel {
             actions.append(.action(id: "fetch-hint", icon: "arrow.down.doc", title: L("Fetch File from Host… (type a path)"), key: nil))
         }
         out += actions.filter { if case let .action(_, _, t, _) = $0 { return hit(t) } else { return false } }
-        // 第 4 步：输入的像路径（/、~、./ 开头，或带 /）：第一项是「从主机取回」
+        // Step 4: the query looks like a path (starts with /, ~ or ./, or contains /): the first item is “Fetch … from Host”
         let raw = (palette?.query ?? "").trimmingCharacters(in: .whitespaces)
         if mode == .real, Self.looksLikePath(raw) {
             out.insert(.action(id: "fetch:" + raw, icon: "arrow.down.doc", title: L("Fetch %@ from Host", raw), key: "↩"), at: 0)
@@ -481,13 +485,13 @@ extension AppModel {
         }
     }
 
-    /// ⌘K 里输入的像不像主机上的路径
+    /// Whether the ⌘K query looks like a path on the host
     static func looksLikePath(_ s: String) -> Bool {
         guard s.count >= 2, !s.contains(" ") || s.hasPrefix("/") || s.hasPrefix("~") else { return false }
         return s.hasPrefix("/") || s.hasPrefix("~/") || s.hasPrefix("./") || s.hasPrefix("../") || s.contains("/")
     }
 
-    // MARK: 暂存托盘
+    // MARK: Stash
 
     func stash(_ addr: String, _ text: String, reason: TrayItem.Reason, autoFor: TimeInterval? = nil, files: [TrayFile] = []) {
         var item = TrayItem(text: text, reason: reason, statusMs: backend?.statusMs(addr),
@@ -500,7 +504,7 @@ extension AppModel {
     }
 
     func trayRemove(_ addr: String, _ id: UUID) {
-        // 第 4 步：这条带的附件：还在传的停掉，传好的从附件表里拿掉（已经放回输入框的不动）
+        // Step 4: this message's attachments: stop those still uploading, drop the uploaded ones from the table (those already back in a composer stay)
         if let it = tray[addr]?.first(where: { $0.id == id }), !it.fileList.isEmpty {
             let inComposer = Set(attachments.values.flatMap { $0 })
             for f in it.fileList where !inComposer.contains(f.id) {
@@ -512,7 +516,7 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    /// [编辑]：放回输入框（输入框里有字时接在后面）
+    /// [Edit]: puts it back into the composer (after any text that is already there)
     func trayEdit(_ addr: String, _ id: UUID) {
         guard let it = tray[addr]?.first(where: { $0.id == id }) else { return }
         let cur = drafts[addr] ?? ""
@@ -522,10 +526,10 @@ extension AppModel {
         AppLog.write("暂存：\(addr) 一条放回输入框")
     }
 
-    /// [发送]：走和回车一样的路径（会再查一次状态，不行就留在托盘里写原因）
+    /// [Send]: same path as Return (checks the state again; if it can't send, it stays in the stash with the reason)
     func traySend(_ addr: String, _ id: UUID, auto: Bool = false) {
         guard let it = tray[addr]?.first(where: { $0.id == id }), let b = backend else { return }
-        // 第 4 步：带附件的拼上主机路径；附件没全传好时不发
+        // Step 4: with attachments, add the host paths; don't send until all are uploaded
         guard let text = trayComposed(it) else {
             let bad = it.fileList.filter { $0.remotePath == nil && (uploads[$0.id] == nil || uploads[$0.id]?.problem != nil) }
             notes[addr] = bad.isEmpty ? L("Attachments are still uploading; it sends when they finish")
@@ -539,13 +543,13 @@ extension AppModel {
         }
     }
 
-    /// 后端在合适的时刻叫这个（新会话第一次空闲、重连后）：能自动补发的发掉，过期的写一句
+    /// Called by the backend when a new session is first idle or after a reconnect: sends what may go automatically, leaves a note for what has expired
     func trayAutoSend(_ addr: String, when reasons: Set<TrayItem.Reason>, statusMs: UInt64?) {
         guard let items = tray[addr] else { return }
         let now = Date()
         for it in items where reasons.contains(it.reason) {
             guard let until = it.autoUntil else { continue }
-            // 第 4 步：附件还在传的先不发（传完时 trayFilesUpdated 再试），也不算过期
+            // Step 4: attachments still uploading: don't send yet (trayFilesUpdated tries again when they finish), and don't count it as expired
             guard it.filesReady else { continue }
             if now <= until, it.reason != .offline || it.statusMs == nil || it.statusMs == statusMs {
                 traySend(addr, it.id, auto: true)
@@ -557,7 +561,7 @@ extension AppModel {
         }
     }
 
-    // MARK: ↑ 历史
+    // MARK: ↑ history
 
     func recordHistory(_ addr: String, _ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -571,7 +575,7 @@ extension AppModel {
         scheduleStoreSave()
     }
 
-    /// 输入框为空（或正在翻）时 ↑ 取上一条，↓ 往回；返回 false 表示不管（交给文本框移动光标）
+    /// With an empty composer (or while browsing), ↑ takes the previous message and ↓ goes back; false = not handled (the text view moves the cursor)
     func historyStep(_ addr: String, _ step: Int) -> Bool {
         let h = history[addr] ?? []
         let cur = drafts[addr] ?? ""
@@ -594,9 +598,9 @@ extension AppModel {
         return true
     }
 
-    // MARK: / 直通
+    // MARK: / passthrough
 
-    /// 空输入框第一个字打 `/`：进一次性键盘直通，`/` 转给终端，用原版菜单；回车或 Esc 后自动回到输入框（UI-PLAN-v5 E 斜杠命令第 1 种）
+    /// `/` first in an empty composer: one-shot passthrough, `/` goes to the terminal for the original menu; Return or Esc comes back (UI-PLAN-v5 E, slash type 1)
     func slashPassthrough(_ addr: String) {
         guard mode == .real, let b = backend?.boxes[addr], b.attachment != nil else { return }
         slashOneShot = true
@@ -611,8 +615,8 @@ extension AppModel {
         slashOneShot = false
         passthrough = false
         AppLog.write("/ 直通：\(why)，回到输入框")
-        // Esc = 不用这条命令了：Claude Code 关掉菜单后输入行里还留着 `/…`，下一次从输入框发就会被「终端里还有半句」拦下。
-        // 只在输入行里剩的是斜杠开头时清掉（ctrl+u），别的不碰
+        // Esc = never mind: Claude Code closes its menu but leaves `/…` on the input line, and the next send would be stopped by “unsent text in the terminal”.
+        // Clear it (ctrl+u) only if what is left on the input line starts with a slash; leave anything else alone
         guard esc, let addr = layout.focusedSession, let b = backend?.boxes[addr] else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             if let d = b.screenDraft(), d.hasPrefix("/") {
@@ -622,9 +626,9 @@ extension AppModel {
         }
     }
 
-    // MARK: Esc 连按两次才中断
+    // MARK: Esc interrupts only when pressed twice
 
-    /// 返回 true 表示这一下 Esc 被用掉了
+    /// true = this Esc was used up
     func escInterrupt() -> Bool {
         guard let s = selected, s.status == .working, mode == .real else { return false }
         if let t = escHint[s.id], Date().timeIntervalSince(t) < 1.5 {
@@ -642,7 +646,7 @@ extension AppModel {
         return true
     }
 
-    // MARK: 改名、结束、归档、接着聊
+    // MARK: Rename, end, archive, resume
 
     func beginRename(_ id: String) {
         guard mode == .real, let s = sessions.first(where: { $0.id == id }) else { return }
@@ -663,7 +667,7 @@ extension AppModel {
         AppLog.write("改名：取消")
     }
 
-    /// 结束会话（hc：先挂断，再终止，再强杀）。在干活或在等你时先问一句
+    /// Ends a session (hc: hang up, then terminate, then kill). Asks first if it is working or waiting for you
     func endSession(_ id: String, confirm: Bool) {
         guard mode == .real, let s = sessions.first(where: { $0.id == id }), !s.ended else { return }
         if confirm, s.status == .working || s.status == .needsYou {
@@ -678,7 +682,7 @@ extension AppModel {
         backend?.end(id)
     }
 
-    /// 归档：结束了的从主机上移除（hc rm）；还在跑的先结束再移除
+    /// Archive: an ended session is removed from the host (hc rm); a running one is ended first, then removed
     func archive(_ id: String) {
         guard mode == .real, let s = sessions.first(where: { $0.id == id }) else { return }
         if !s.ended {
@@ -694,7 +698,7 @@ extension AppModel {
         backend?.archive(id)
     }
 
-    /// 会话结束后那一格的「接着聊」：同一目录、同一名字起一个新终端，`claude --resume <对话号>`，放回同一格
+    /// “Resume” in a pane whose session ended: new terminal, same directory and name, `claude --resume <conversation ID>`, back in the same pane
     func continueSession(_ id: String) {
         guard mode == .real else { return }
         let pane = layout.pane(showing: id) ?? layout.focus
@@ -702,14 +706,14 @@ extension AppModel {
         backend?.continueSession(id, pane: pane, cols: g.cols, rows: g.rows)
     }
 
-    /// 重开后格里原来的会话在主机上没了：用存着的目录和对话号接着聊
+    /// After a relaunch the pane's session is gone from the host: resume with the saved directory and conversation ID
     func continueGone(pane: Int) {
         guard mode == .real, let old = goneSessions[pane], let k = store.known[old] else { return }
         let g = paneGrid(pane)
         backend?.continueKnown(old: old, known: k, pane: pane, cols: g.cols, rows: g.rows)
     }
 
-    /// 接着聊建好了：放进原来那一格，草稿、历史跟着搬
+    /// The resumed session is ready: it goes into the same pane, and the draft and history move along
     func continued(old: String, new: String, pane: Int) {
         migrate(from: old, to: new)
         goneSessions[pane] = nil

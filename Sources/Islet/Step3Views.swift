@@ -2,9 +2,9 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - 第 3 步的界面：新建会话、⌘K 列表、暂存托盘、会话结束那一格（DESIGN.md 第 19 节）
+// MARK: - Step 3 UI: new session, ⌘K list, stash tray, the pane of an ended session (DESIGN.md §19)
 
-/// 新建会话：占焦点格的终端区，显示「在哪」（UI-PLAN-v5 B）。第一句话写在底部那条（NewSessionBar）
+/// New session: takes the focused pane's terminal area and shows WHERE (UI-PLAN-v5 B). The first message goes in the bar at the bottom (NewSessionBar)
 struct NewSessionPanel: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
@@ -29,7 +29,7 @@ struct NewSessionPanel: View {
                     .foregroundStyle(Theme.t3)
                     .help(L("Cancel (Esc)"))
             }
-            // WHERE：默认是当前会话的目录；打字时列表换成主机上的路径补全
+            // WHERE: the current session's folder by default; while typing, the list becomes path completion on the host
             HStack(spacing: 10) {
                 Text("WHERE").readout(.label).foregroundStyle(Theme.t3).frame(width: Theme.s(52), alignment: .leading)
                 TextField("~/work/…", text: Binding(
@@ -170,7 +170,7 @@ struct NewSessionPanel: View {
             if !f.resume, let info, info.isGit {
                 HStack(spacing: 8) {
                     Spacer().frame(width: Theme.s(52))
-                    // claude --worktree 要求目录先信任过（实测原话：Workspace trust not yet accepted…，logs/step3/B-app.log）
+                    // claude --worktree needs an already trusted folder (its words: Workspace trust not yet accepted…, logs/step3/B-app.log)
                     Toggle(L("In a new git worktree (claude --worktree)"), isOn: Binding(
                         get: { info.trusted && (model.newSession?.options.worktree ?? false) },
                         set: { v in model.setNewSessionOption { $0.options.worktree = v } }))
@@ -226,7 +226,7 @@ struct NewSessionPanel: View {
     }
 }
 
-/// 新建会话时底部那一条：写第一句话；模型、思考强度、权限模式放在原来模式标签的位置（记住上次的选择）
+/// Bottom bar for a new session: first message, plus model, effort and permission mode where the mode label usually is (keeps the last choice)
 struct NewSessionBar: View {
     @ObservedObject var model: AppModel
     var compact = false
@@ -242,8 +242,14 @@ struct NewSessionBar: View {
         HStack(alignment: .bottom, spacing: 8) {
             ZStack(alignment: .topLeading) {
                 if text.wrappedValue.isEmpty {
-                    Text(f?.resume == true ? L("First message when resuming (optional)…") : L("First message (optional; ↩ just starts the session)…"))
-                        .font(Theme.ui(14)).foregroundStyle(Theme.t3).padding(.top, 2).allowsHitTesting(false)
+                    // In a split pane the long version doesn't fit next to the menus: use the short one instead of cutting it off
+                    ViewThatFits(in: .horizontal) {
+                        Text(f?.resume == true ? L("First message when resuming (optional)…") : L("First message (optional; ↩ just starts the session)…")).fixedSize()
+                        Text(L("First message (optional)…")).fixedSize()
+                        Text(L("First message…"))
+                    }
+                    .lineLimit(1)
+                    .font(Theme.ui(14)).foregroundStyle(Theme.t3).padding(.top, 2).allowsHitTesting(false)
                 }
                 ComposerField(address: AppModel.newSessionField, text: text, height: $fieldHeight, submitsEmpty: true,
                               grabsFocus: false) {
@@ -286,7 +292,7 @@ struct NewSessionBar: View {
         .modifier(ComposerSurface(shape: shape, compact: compact, multiline: fieldHeight > 22))
         .overlay(shape.strokeBorder(Theme.coral.opacity(f?.stage == .message ? 0.55 : 0.18), lineWidth: 1))
         .overlay(alignment: .bottom) {
-            // 第 4 步：新建界面这一格的附件（会话开好再传，跟第一句一起发）
+            // Step 4: attachments of this new-session pane (uploaded once the session is up, sent with the first message)
             if !(model.attachments[AppModel.newSessionField] ?? []).isEmpty {
                 let h = min(max(baseHeight, fieldHeight + Theme.s(compact ? 18 : 30)), 200)
                 AttachmentStrip(model: model, address: AppModel.newSessionField)
@@ -319,7 +325,7 @@ struct NewSessionBar: View {
     }
 }
 
-/// ⌘K：查询框（占输入框那一行），列表从它往上长
+/// ⌘K: the query field (takes the composer's row); the list grows upward from it
 struct PaletteQueryRow: View {
     @ObservedObject var model: AppModel
     @FocusState private var focused: Bool
@@ -399,7 +405,7 @@ struct PaletteList: View {
         .contentShape(Rectangle())
     }
 
-    /// 会话那一行的第二栏：等你的写在等什么（列表里不能批准），干活的写在做什么，做完写结论
+    /// Second column of a session row: what it's waiting for (no approving from the list), what it's working on, or how it ended
     static func line(_ s: Session) -> String {
         if let p = s.permission { return "\(p.tool) \(p.command)" }
         if let q = s.question { return q }
@@ -409,7 +415,7 @@ struct PaletteList: View {
     }
 }
 
-/// 暂存托盘：输入框上面一行一条，带原因、第一行文字、[发送][编辑][×]（UI-PLAN-v5 E 第 4 条）
+/// Stash tray: one row per item above the composer, with reason, first line and [Send][Edit][×] (UI-PLAN-v5 E item 4)
 struct TrayList: View {
     @ObservedObject var model: AppModel
     let address: String
@@ -423,7 +429,7 @@ struct TrayList: View {
                     Text("NOT SENT").readout(.label).foregroundStyle(Theme.amber)
                     Text(it.reason.label).font(Theme.ui(11, .medium)).foregroundStyle(Theme.t2)
                     if !it.fileList.isEmpty {
-                        // 第 4 步：附件几个传好了；有问题的标红
+                        // Step 4: how many attachments are uploaded; red if one has a problem
                         let ready = it.fileList.filter { $0.remotePath != nil }.count
                         let bad = it.fileList.contains { $0.problem != nil && $0.remotePath == nil }
                         Text(bad ? L("Files %@/%@ · some failed", ready, it.fileList.count) : L("Files %@/%@", ready, it.fileList.count))
@@ -453,7 +459,7 @@ struct TrayList: View {
     }
 }
 
-/// 会话结束了：那一格底部一条「接着聊 / 归档」（最后一帧画面还在上面）
+/// The session ended: a Resume / Archive bar at the bottom of its pane (the last frame is still above it)
 struct EndedBar: View {
     let session: Session
     @ObservedObject var model: AppModel

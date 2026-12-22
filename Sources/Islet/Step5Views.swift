@@ -2,15 +2,14 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - 第 5 步的几块界面（DESIGN.md 第 21 节）：主机问题、截图权限引导、演示说明条
+// MARK: - Step 5 views (DESIGN.md §21): host problems, screenshot permission guide, demo banner
 
-/// 主机连不上时的一块说明：出了什么事、哪样没问题、你能做什么，加按钮（UI-PLAN-v5 G）。
-/// 用在终端岛（没选会话、连不上时）和坞的弹层里；红色只在坞的主机行，这里标题用白字
+/// Explanation shown when the host can't be reached: what happened, what is fine, what you can do, plus buttons (UI-PLAN-v5 G).
+/// Used in the terminal island (no session selected, not connected) and the dock's popover; red is only for the dock's host row, so the title is white
 struct HostProblemBlock: View {
     let problem: HostProblem
     @ObservedObject var model: AppModel
     var compact = false
-    @State private var copied = false
 
     private var method: HostConfig.Kind { model.backend?.config.kind ?? .ssh }
 
@@ -39,15 +38,8 @@ struct HostProblemBlock: View {
                 InstallCommandRow()
             }
             if let cmd = DirectHelp.command(for: problem, kind: method) {
-                CommandBox(command: cmd, copied: copied) {
-                    let pb = LocalClip.board
-                    pb.clearContents()
-                    pb.setString(cmd, forType: .string)
-                    copied = true
-                    AppLog.write("复制了命令 \(cmd)（\(LocalClip.label)）")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-                }
-                .background(DevMarker(id: "problem-copy-hostd"))
+                HelpCommandBox(command: cmd)
+                    .background(DevMarker(id: "problem-copy-hostd"))
             }
             // The English labels don't fit one row in the dock popover (about 300 pt):
             // there the main button gets its own row. Chinese keeps the single row
@@ -84,12 +76,12 @@ struct HostProblemBlock: View {
     }
 }
 
-/// UI-PLAN-v5 G「五步检查停在出错那步」：主窗口里一行五个标签，出错那步之前打勾、那步打叉、之后的灰掉。
-/// G 的规矩是红色只在坞的主机行，所以这里不用红
+/// UI-PLAN-v5 G, 5-step check stopped at the failed step: five labels in a row, check marks before the failed step, a cross on it, grey after it.
+/// G's rule is that red is only for the dock's host row, so no red here
 struct StepStrip: View {
     let failedAt: CheckStep
     var atJump = false
-    /// SSH 五步；Tailscale 直连四步（主机指纹、登录换成配对）
+    /// Five steps for SSH; four for a direct connection (pairing replaces host fingerprint and sign-in)
     var method: HostConfig.Kind = .ssh
 
     var body: some View {
@@ -111,7 +103,7 @@ struct StepStrip: View {
     }
 }
 
-/// herdr-core 的安装命令，加「复制」（主机上没装、或装过又没了的时候）
+/// The herdr-core install command with a “Copy” button (when it isn't on the host, or was installed and is gone)
 struct InstallCommandRow: View {
     @State private var copied = false
 
@@ -138,7 +130,7 @@ struct InstallCommandRow: View {
     }
 }
 
-/// 两种按钮样式二选一
+/// Picks one of two button styles
 struct AnyButtonStyle: ButtonStyle {
     private let make: (Configuration) -> AnyView
     init<S: ButtonStyle>(_ s: S) { make = { AnyView(s.makeBody(configuration: $0)) } }
@@ -146,7 +138,7 @@ struct AnyButtonStyle: ButtonStyle {
 }
 
 extension AppModel {
-    /// 坞、终端岛、断线胶囊上的「修复…」：对现在这台跑一遍五步检查，停在出错那步
+    /// “Fix…” in the dock, the terminal island and the disconnect capsule: runs the 5-step check on the current host, stops at the failed step
     func openFix() {
         guard let id = activeHostID, let cfg = hosts.first(where: { $0.id == id }) ?? backend?.config else {
             SettingsNav.shared.open(.hosts)
@@ -157,12 +149,12 @@ extension AppModel {
     }
 }
 
-// MARK: - 截图权限引导
+// MARK: - Screenshot permission guide
 
-/// 第一次点截图、还没有录屏权限时先说明（UI-PLAN-v5 A 之外的系统权限引导，DESIGN.md 21 节）
+/// Explanation before the first screenshot without Screen Recording permission (a system permission guide outside UI-PLAN-v5 A, DESIGN.md §21)
 struct ScreenCaptureGuide: Identifiable, Equatable {
     let id = UUID()
-    /// 截好的图挂到哪个输入框
+    /// Which composer the captured image is attached to
     let target: String
     let region: String?
 }
@@ -190,7 +182,7 @@ struct ScreenCaptureGuideView: View {
                 Button(L("Capture Now, Let macOS Ask")) {
                     model.screenCaptureGuide = nil
                     UserDefaults.standard.set(true, forKey: AppModel.screenGuideKey)
-                    // 系统只问一次；问过之后这一句直接返回 false，截图照样能框选（只是看不到别的 App）
+                    // macOS asks only once; after that this just returns false, and an area can still be captured (other apps just don't show in it)
                     let granted = CGRequestScreenCaptureAccess()
                     AppLog.write("截图权限：请求系统授权，返回 \(granted)")
                     model.screenshot(for: guide.target, region: guide.region, skipGuide: true)
@@ -218,10 +210,10 @@ struct ScreenCaptureGuideView: View {
     }
 }
 
-// MARK: - 演示说明条
+// MARK: - Demo banner
 
-/// 从空状态点「先看演示」进来时，侧栏底部、坞上面一张卡：数据是假的、能去添加主机、能退出（UI-PLAN-v5 H1）。
-/// 一开始放在工具栏右边，会盖住终端岛标题条（会话名、分支），所以挪到侧栏
+/// After “Try the Demo First” in the empty state: a card low in the sidebar, above the dock. The data is fake; add a host or exit (UI-PLAN-v5 H1).
+/// It was first on the right of the toolbar, where it covered the terminal island's title strip (session name, branch), so it moved to the sidebar
 struct DemoBanner: View {
     @ObservedObject var model: AppModel
     static let height: CGFloat = 92

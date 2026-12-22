@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 收集"选中卡片 / 终端岛 / 卡片列表"的位置，用来画靠岸桥
+/// Collects the positions of the selected card, the terminal island and the card list, for drawing the docking bridge
 struct BridgeAnchors: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] = [:]
 
@@ -9,14 +9,14 @@ struct BridgeAnchors: PreferenceKey {
     }
 }
 
-/// 靠岸：选中的卡穿过 20pt 水道和终端岛连成一体，
-/// 与终端相接处上下各一个半径 10 的内凹圆角（刘海与菜单栏相接的形状）。
-/// 桥只覆盖描边、圆角外侧的缺口和水道，不压住卡片内容。描边永远是中性色。
-/// 选中卡与未选中卡的填充对比只有 1.05:1，"选中"只能靠这个形状来说。
+/// Docking: the selected card crosses the 20pt channel and joins the terminal island,
+/// with a concave corner of radius 10 above and below where it meets the terminal (the shape where the notch meets the menu bar).
+/// The bridge covers only the outlines, the gaps outside the rounded corners and the channel, not the card's content. Its outline is always neutral.
+/// The fill contrast between selected and unselected cards is only 1.05:1, so this shape alone has to say “selected”.
 struct BridgeOverlay: View {
     let anchors: [String: Anchor<CGRect>]
     let topInset: CGFloat
-    /// 分屏时：桥够不着右边或下面的格，收成伸进水道 10 pt 的短桥，不碰分屏区（UI-PLAN-split.md 第 4 节）
+    /// Split view: the bridge can't reach panes on the right or below, so it is a stub 10 pt into the channel, clear of the panes (UI-PLAN-split.md §4)
     var split = false
 
     var body: some View {
@@ -49,7 +49,7 @@ struct BridgeOverlay: View {
                     ZStack {
                         BridgeShape(card: card, termX: term.minX, y0: y0, y1: y1)
                             .fill(Theme.solid)
-                        // 上沿接卡片描边的亮端，下沿接暗端（描边上亮下暗）
+                        // The top edge meets the bright end of the card's outline, the bottom edge the dark end (outlines are bright at the top)
                         BridgeEdges(card: card, termX: term.minX, y0: y0, y1: y1, part: .top)
                             .stroke(Theme.ink(0.14), lineWidth: 1)
                         BridgeEdges(card: card, termX: term.minX, y0: y0, y1: y1, part: .bottom)
@@ -62,7 +62,7 @@ struct BridgeOverlay: View {
     }
 }
 
-/// continuous 圆角的曲线大约从 1.53 × 半径处开始，桥要从那里接上
+/// The curve of a continuous corner starts at about 1.53 × the radius; the bridge has to join there
 /// The bridge exists only in the islet style, so it uses islet's radius (18) directly
 private let isletRadius: CGFloat = 18
 private let cornerExtent: CGFloat = isletRadius * 1.55
@@ -100,7 +100,7 @@ struct BridgeShape: Shape {
         p.addLine(to: CGPoint(x: x0, y: y1))
         p.closeSubpath()
 
-        // 减掉卡片内部（保留 1pt 描边带），内容就不会被盖住
+        // Subtract the inside of the card (keep a 1pt band for the outline), so the content isn't covered
         let inner = Path(
             roundedRect: card.insetBy(dx: 1, dy: 1),
             cornerRadius: isletRadius - 1,
@@ -109,7 +109,7 @@ struct BridgeShape: Shape {
     }
 }
 
-/// 只描桥的外缘（上沿 + 上内凹，下内凹 + 下沿），和卡片、终端的描边接上
+/// Strokes only the bridge's outer edges (top edge + upper concave corner, lower concave corner + bottom edge), joining card and terminal outlines
 struct BridgeEdges: Shape {
     enum Part { case top, bottom }
 
@@ -150,12 +150,12 @@ struct BridgeEdges: Shape {
     }
 }
 
-/// 短桥：从卡片右边伸出 10 pt（水道的一半），头上两个半径 6 的圆角，中段和卡片一样高（减去卡片的圆角）
+/// Stub bridge: sticks out 10 pt right of the card (half the channel), two corners of radius 6 at its end, as tall as the card minus its corners
 struct StubBridgeShape: Shape {
     var card: CGRect
     var y0: CGFloat
     var y1: CGFloat
-    /// 只描外缘（上沿、头、下沿），不描和卡片相接的那边
+    /// Stroke only the outer edges (top, end, bottom), not the side that meets the card
     var outline = false
 
     static let reach: CGFloat = 10

@@ -24,20 +24,20 @@ struct IsletApp: App {
     }
 
     var body: some Scene {
-        // 单窗口：关掉只是收起，App 和会话照常在后台跑；再打开（Dock、菜单栏）回到同一个窗口
+        // Single window: closing only hides it, the app and sessions keep running; reopening (Dock, menu bar) returns to the same window
         Window("islet", id: "main") {
             RootView(model: model)
                 .environmentObject(ticker)
-                // 固定简体中文，汉字不会走日文字形
+                // Was fixed to Simplified Chinese so Chinese characters don't get Japanese glyphs
                 // Now follows the UI language: zh-Hans in Chinese (same as before), en in English
                 .environment(\.locale, uiLocale)
-                // 最小尺寸跟着布局走：每格不低于 60 列 × 12 行（UI-PLAN-split.md 规格清单第 4 条），单屏时还是 1040×640
+                // Minimum size follows the layout: no pane below 60 columns × 12 rows (UI-PLAN-split.md, spec list item 4); one pane: still 1040×640
                 .frame(minWidth: model.minWindowSize.width, minHeight: model.minWindowSize.height)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1320, height: 840)
         .commands {
-            // 做成菜单项是为了好找；按键本身由 KeyRouter 在最前面接住（终端拿着焦点时也有效）
+            // Menu items make these easy to find; KeyRouter catches the keys first (they also work with the terminal focused)
             CommandMenu(L("Sessions")) {
                 ForEach(1 ..< 10) { n in
                     Button(L("Card %@", n)) { model.goToCard(n) }
@@ -47,13 +47,13 @@ struct IsletApp: App {
                 Button(L("Last Used Session")) { model.goToRecent() }
                     .keyboardShortcut(.tab, modifiers: .control)
                 Divider()
-                // 第 3 步：按键由 KeyRouter 接（终端拿着焦点时 Ghostty 的 ⌘N 是开新窗口、⌘K 是清屏）
+                // Step 3: KeyRouter handles the keys (with the terminal focused, Ghostty's ⌘N opens a new window and ⌘K clears the screen)
                 Button(L("New Session")) { model.beginNewSession() }
                     .keyboardShortcut("n", modifiers: .command)
                 Button(L("Sessions and Actions")) { model.openPalette() }
                     .keyboardShortcut("k", modifiers: .command)
             }
-            // 分屏：键位照 Ghostty。按键由 KeyRouter 接（终端拿着焦点时 Ghostty 会先吃掉这些键），菜单里列出来是为了好找
+            // Split view: Ghostty's bindings. KeyRouter handles the keys (a focused terminal would take them first); the menu makes them easy to find
             CommandMenu(L("Split")) {
                 Button(L("Split Right")) { model.splitFocused(.horizontal) }
                     .keyboardShortcut("d", modifiers: .command)
@@ -91,7 +91,7 @@ struct IsletApp: App {
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                     .disabled(!model.isSplit)
             }
-            // 第 4 步：两台电脑之间的剪贴板和文件。按键由 KeyRouter 接（终端拿着焦点时也有效）
+            // Step 4: clipboard and files between the two Macs. KeyRouter handles the keys (they also work with the terminal focused)
             CommandMenu(L("Clipboard")) {
                 Button(L("Push This Mac's Clipboard to %@", model.hostLabel)) { model.pushClipboard() }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
@@ -115,13 +115,13 @@ struct IsletApp: App {
             }
         }
 
-        // 设置窗口（⌘,）：主机、剪贴板、通知、外观（Settings.swift）
+        // Settings window (⌘,): hosts, clipboard, notifications, appearance (Settings.swift)
         Settings {
             SettingsView(model: model)
                 .environment(\.locale, uiLocale)
         }
 
-        // 菜单栏小图标：窗口关着时也能看到谁在等你
+        // Menu bar icon: shows who needs you even while the window is closed
         MenuBarExtra {
             MenuBarMenu(model: model)
         } label: {
@@ -130,7 +130,7 @@ struct IsletApp: App {
     }
 }
 
-/// 整窗：毛玻璃底板上摆黑色的"岛"
+/// The whole window: black “islands” on a frosted glass base
 struct RootView: View {
     @ObservedObject var model: AppModel
     @EnvironmentObject private var ticker: Ticker
@@ -169,7 +169,7 @@ struct RootView: View {
         .onChange(of: model.anyAwake) { _, awake in
             ticker.setActive(awake && !ReviewMode.isOn)
         }
-        // 第 5 步：坞、终端岛上点「修复…」弹的五步检查；第一次截图前的录屏权限说明
+        // Step 5: the 5-step check opened by “Fix…” in the dock or terminal island; the Screen Recording explanation before the first screenshot
         .sheet(item: $model.fixSetup) { s in
             HostSetupView(setup: s)
         }
@@ -181,7 +181,7 @@ struct RootView: View {
     private func content(topInset: CGFloat) -> some View {
         HStack(alignment: .top, spacing: Theme.channel) {
             SidebarColumn(model: model, topInset: topInset)
-            // 右边整块：单屏时和原来一样（终端岛 + 底部一条输入框）；分屏时几格，输入条在焦点格底部（SplitStage.swift）
+            // Right side. One pane: terminal island + one composer below, as before; split: composer at the bottom of the focused pane (SplitStage.swift)
             StageView(model: model)
         }
         .padding(Theme.gap)
@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SandboxStep4Test.run(dir: dir)
             return
         }
-        // 第 5 步：--sandbox-step5 主机地址 指纹（Step5Dev.swift）
+        // Step 5: --sandbox-step5 with a host address and a fingerprint (Step5Dev.swift)
         if let host = DevArgs.value("--sandbox-step5"), let fp = DevArgs.value("--sandbox-fp") {
             SandboxStep5Test.run(host: host, fingerprint: fp)
             return
@@ -220,18 +220,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         // Saved style and light/dark (DESIGN.md §26)
         MainActor.assumeIsolated { ThemeStore.shared.apply() }
-        // 开发用：--dev-no-activate 启动时不抢前台（测「App 在后台」的提醒、不打扰正在用这台电脑的人）
+        // Dev: --dev-no-activate launches in the background (tests alerts in that state, doesn't disturb whoever uses this Mac)
         if !CommandLine.arguments.contains("--dev-no-activate") {
             NSApp.activate(ignoringOtherApps: true)
         }
-        // 不抢前台启动时（--dev-no-activate），SwiftUI 有时不开主窗口，只有菜单栏图标（logs/step2/W-app.log）；补开一次
+        // Launched in the background (--dev-no-activate), SwiftUI sometimes shows only the menu bar icon (logs/step2/W-app.log); open the window once
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             guard Snapshot.mainWindow == nil, DevArgs.value("--dev-font-sample") == nil, DevArgs.value("--dev-term-theme") == nil,
                   DevArgs.value("--sandbox-selftest") == nil else { return }
             AppLog.write("启动后没有主窗口，补开一次")
             AppDelegate.reopen?()
         }
-        // 开发用：--dev-font-sample 路径.png，画一段中英文混排截图后退出（对比中文字间距）
+        // Dev: --dev-font-sample PATH.png draws a Chinese/English sample, saves a snapshot and quits (compares Chinese character spacing)
         if let path = DevArgs.value("--dev-font-sample") {
             MainActor.assumeIsolated { FontSample.run(path: path) }
             return
@@ -243,11 +243,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let args = CommandLine.arguments
-        // 开发用：--size 1040x640 把窗口内容区设成指定大小（检查最小宽度下的排版）
+        // Dev: --size 1040x640 sets the window's content area to this size (checks the layout at minimum width)
         if let i = args.firstIndex(of: "--size"), i + 1 < args.count {
             let wh = args[i + 1].split(separator: "x").compactMap { Double($0) }
             if wh.count == 2 {
-                // 1.8 秒再设一次：主窗口是补开的时候（见上面），0.3 秒时还没有窗口
+                // Set again at 1.8 seconds: when the main window had to be opened again (see above), it doesn't exist yet at 0.3 seconds
                 for t in [0.3, 1.8] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) {
                         Snapshot.mainWindow?.setContentSize(NSSize(width: wh[0], height: wh[1]))
@@ -255,10 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        // 开发用：--snapshot <path> 把窗口画面存成 PNG 后退出（不需要录屏权限）
+        // Dev: --snapshot <path> saves the window as a PNG and quits (no Screen Recording permission needed)
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             let path = args[i + 1]
-            // --snapshot-delay 秒数：连真主机截图时要等连上（默认 2.5 秒）
+            // --snapshot-delay SECONDS: with a real host, wait until it is connected (default 2.5 seconds)
             let delay = DevArgs.value("--snapshot-delay").flatMap(Double.init) ?? 2.5
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 Snapshot.write(to: path)
@@ -267,22 +267,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 关窗不退出：通知、角标、菜单栏照常工作，会话在主机上照常跑
+    /// Closing the window doesn't quit: notifications, badge and menu bar keep working, sessions keep running on the host
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
-    /// 由 RootView 设置：退出前把布局立刻存一次（平时是定下来 1 秒后存，退出时等不了）
+    /// Set by RootView: save the layout right before quitting (normally saved 1 second after it settles, too late when quitting)
     static weak var model: AppModel?
 
     func applicationWillTerminate(_ notification: Notification) {
         Self.model?.saveLayoutNow()
     }
 
-    /// 由 RootView 设置：重新打开主窗口
+    /// Set by RootView: reopen the main window
     static var reopen: (() -> Void)?
 
-    /// 点 Dock 图标时窗口已关：重新打开
+    /// Dock icon clicked while the window is closed: reopen it
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag, let reopen = Self.reopen {
             reopen()
@@ -293,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum Snapshot {
-    /// 主窗口（带标题栏的那个；菜单栏图标也有自己的窗口，要排除）
+    /// The main window (the one with a title bar; the menu bar icon has its own window, which must be excluded)
     static var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) }
     }
@@ -308,18 +308,18 @@ enum Snapshot {
             do {
                 try data.write(to: URL(fileURLWithPath: path))
             } catch {
-                // 开沙盒后写不了 /tmp：改写到容器的 tmp，scripts/snapshot.sh 会从那里拷出来
+                // With the sandbox on, /tmp isn't writable: write to the container's tmp instead, scripts/snapshot.sh copies it from there
                 let alt = NSTemporaryDirectory() + (path as NSString).lastPathComponent
                 try? data.write(to: URL(fileURLWithPath: alt))
                 AppLog.write("截图写不了 \(path)，改写到 \(alt)")
             }
         }
-        // 同时记下窗口编号，方便用 screencapture -l 截真实画面（需要录屏权限）
+        // Also save the window number, for real screenshots with screencapture -l (needs Screen Recording permission)
         try? "\(window.windowNumber)".write(toFile: path + ".wid", atomically: true, encoding: .utf8)
     }
 }
 
-// MARK: - 菜单栏
+// MARK: - Menu bar
 
 /// Menu bar icon: the islander sitting on its island, as an 18 × 18 pt template image (follows the menu bar's
 /// light or dark look). When sessions need you, the amber glow from the app icon becomes an extra dot top right
@@ -336,7 +336,7 @@ struct MenuBarLabel: View {
             }
         }
         .onAppear {
-            // 菜单栏图标启动就画；主窗口没出来时（RootView 还没出现过）也能从这里把它打开
+            // The menu bar icon is drawn at launch, so the main window can be opened from here even if it never came up (RootView hasn't appeared yet)
             if AppDelegate.reopen == nil { AppDelegate.reopen = { openWindow(id: "main") } }
         }
     }
@@ -406,7 +406,7 @@ private extension NSBezierPath {
     }
 }
 
-/// 菜单：等你的会话（点了打开窗口并选中它，不在菜单里批准——不批准没看过的命令）、打开、退出
+/// Menu: sessions that need you (a click opens the window and selects one; no approving here, so no command is approved unread), open, quit
 struct MenuBarMenu: View {
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -442,8 +442,8 @@ struct MenuBarMenu: View {
     }
 }
 
-/// 开发用：`--sandbox-selftest <主机>` 在开沙盒的版本里查三件事，结果写进日志后退出：
-/// 钥匙串能存能读、能连出去（读主机 22 端口的 SSH 横幅，不登录）、读不了 ~/.ssh（反向检查沙盒真的开着）
+/// Dev: `--sandbox-selftest <host>` checks three things in the sandboxed build, logs the results and quits:
+/// the Keychain can be written and read, the network works (reads the SSH banner on port 22, no sign-in), ~/.ssh is unreadable (the sandbox is on)
 // l10n-ignore-begin: dev sandbox self-test; results go to the log only
 enum SandboxSelfTest {
     static func run(host: String) {
@@ -483,9 +483,9 @@ enum SandboxSelfTest {
 }
 // l10n-ignore-end
 
-/// 开发用：`--sandbox-step4 <目录>` 在开沙盒的版本里查第 4 步只有沙盒才有的几件事，结果写进日志后退出（DESIGN.md 第 20 节）：
-/// 权限（entitlements）、容器里的临时目录、单独命名的剪贴板读图片、截图程序起不起得来、存储面板能不能存到用户选的位置、
-/// Quick Look 面板、拖出用的 NSItemProvider。`<目录>` 是存储面板默认打开、要存进去的地方（测完由脚本删）
+/// Dev: `--sandbox-step4 <dir>` checks the step 4 things that only matter in the sandboxed build, logs the results and quits (DESIGN.md §20):
+/// entitlements, temp folder in the container, reading an image from a named pasteboard, launching the screenshot tool, saving where the user picks in
+/// a save panel, Quick Look panel, NSItemProvider for dragging out. `<dir>` is where the save panel opens and saves (a script deletes the files later)
 // l10n-ignore-begin: dev sandbox self-test; results go to the log only
 enum SandboxStep4Test {
     private static var lines: [String] = []
@@ -504,14 +504,14 @@ enum SandboxStep4Test {
             let ro = ent("com.apple.security.files.user-selected.read-only")
             check("entitlements", sandbox && rw, "app-sandbox=\(sandbox) user-selected.read-write=\(rw) user-selected.read-only=\(ro)")
         }
-        // 2. 容器里的临时目录（取回的文件、截图放这里）
+        // 2. Temp folder in the container (fetched files and screenshots go here)
         let tmp = FileManager.default.temporaryDirectory
         let probe = tmp.appendingPathComponent("islet-step4-probe.txt")
         let body = Data("islet step4 sandbox probe".utf8)
         let wrote = (try? body.write(to: probe)) != nil
         let back = try? Data(contentsOf: probe)
         check("container-tmp", wrote && back == body, tmp.path)
-        // 3. 单独命名的剪贴板：放一张 1×1 的 PNG，按粘贴的规则读出来应该是图片
+        // 3. Named pasteboard: put a 1×1 PNG on it; read by the paste rules it must come back as an image
         let pb = NSPasteboard(name: NSPasteboard.Name("local.islet.test.sbtest"))
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
@@ -524,15 +524,15 @@ enum SandboxStep4Test {
             check("named-pasteboard-image", false, "读回不是图片：\(pb.types?.map(\.rawValue) ?? [])")
         }
         pb.releaseGlobally()
-        // 4. 拖出：NSItemProvider 带不带文件地址
+        // 4. Drag out: does NSItemProvider carry a file URL
         if let p = NSItemProvider(contentsOf: probe) {
             check("drag-out-provider", p.registeredTypeIdentifiers.contains("public.file-url") || p.hasItemConformingToTypeIdentifier("public.file-url"),
                   "类型 \(p.registeredTypeIdentifiers)")
         } else {
             check("drag-out-provider", false, "建不出 NSItemProvider")
         }
-        // 5. 截图程序：先只做录屏权限的预检（不弹框）。有权限才截左上角 4×4 像素（不交互），看能不能起、能不能写进容器；
-        //    没权限就不跑，免得在正用这台电脑的人面前弹系统授权框
+        // 5. Screenshot tool: first only the Screen Recording preflight (no prompt). With permission, capture the top left 4×4 pixels (no interaction)
+        //    to see if it launches and can write to the container; without it, skip, so no system prompt appears in front of whoever uses this Mac
         let granted = CGPreflightScreenCaptureAccess()
         if granted {
             let shot = tmp.appendingPathComponent("islet-step4-shot.png")
@@ -550,7 +550,7 @@ enum SandboxStep4Test {
         } else {
             lines.append("INFO screencapture 录屏权限预检 false：不跑，免得弹系统授权框")
         }
-        // 6. Quick Look 面板
+        // 6. Quick Look panel
         ql.url = probe
         NSApp.activate(ignoringOtherApps: true)
         if let panel = QLPreviewPanel.shared() {
@@ -568,9 +568,9 @@ enum SandboxStep4Test {
         }
     }
 
-    /// 7. 存储面板。先做负对照：不经面板直接写 <目录>（容器外），沙盒应该拦下。
-    ///    再弹存储面板（默认打开 <目录>），2 秒后记下它弹没弹出来就结束：沙盒里的存储面板由系统代管，
-    ///    程序替人按「存储」会抛异常（`-[NSSavePanel ok:]`，2026-12-19 实测崩在这里），所以「选好位置、写进去」这半段要人点
+    /// 7. Save panel. Negative control first: write straight to <dir> (outside the container) without the panel; the sandbox must block it.
+    ///    Then show the save panel (opens at <dir>), record after 2 seconds whether it appeared, and finish: in the sandbox the system runs the panel,
+    ///    and pressing Save from code throws (`-[NSSavePanel ok:]`, crashed here in a test on 2026-12-19), so picking a place and saving needs a person
     private static func savePanel(dir: String) {
         let direct = URL(fileURLWithPath: dir).appendingPathComponent("islet-sbtest-direct.txt")
         do {

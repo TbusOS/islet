@@ -2,8 +2,8 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-/// 添加主机的粗表单（第 1 步；完整流程在第 5 步）：地址、端口、用户、hc 路径，再选一把私钥。
-/// 私钥经「选择私钥…」由用户亲手选（开沙盒后 App 只能读用户选中的文件），读进来后存进钥匙串。
+/// Rough form for adding a host (step 1; the full flow comes in step 5): address, port, user, hc path, and a private key.
+/// The user picks the key with "Choose Private Key…" (sandboxed, the app can read only files the user selected); it's then saved in Keychain.
 struct HostForm: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -83,7 +83,7 @@ struct HostForm: View {
         }
     }
 
-    /// 打开 ~/.ssh（沙盒里 NSHomeDirectory 是容器目录，所以按用户记录取真实的家目录）
+    /// Opens ~/.ssh (in the sandbox NSHomeDirectory is the container, so the real home comes from the user record)
     private func pickKey() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

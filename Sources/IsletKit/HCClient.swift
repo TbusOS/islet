@@ -1,17 +1,17 @@
 import Foundation
 
-/// herdr-core 帧格式（`crates/herdr-core/src/wire.rs:1`）：`[channel u32 LE][kind u8][len u32 LE][payload]`。
-/// 通道 0 走 JSON-RPC；attach 和事件各占一个通道。
+/// herdr-core frame format (`crates/herdr-core/src/wire.rs:1`): `[channel u32 LE][kind u8][len u32 LE][payload]`.
+/// Channel 0 is JSON-RPC; each attach and the events have a channel of their own.
 public enum HCFrame {
     public static let data: UInt8 = 0
-    /// u32 LE：接收方已消化这么多字节，发送方可以再发（attach 和事件通道都有流控）
+    /// u32 LE: the receiver has consumed this many bytes, so the sender may send more (attach and event channels both have flow control)
     public static let credit: UInt8 = 1
     public static let close: UInt8 = 2
-    /// u16 LE 列、u16 LE 行
+    /// u16 LE columns, u16 LE rows
     public static let resize: UInt8 = 3
     public static let focus: UInt8 = 4
     public static let facts: UInt8 = 5
-    /// 终端自动产生的回复（不是人敲的键，不算草稿、不算「刚有人按键」）
+    /// Replies the terminal generates by itself (not keys a person typed: not a draft, not "someone just pressed a key")
     public static let automaticInput: UInt8 = 6
     public static let sizeControl: UInt8 = 7
 
@@ -26,7 +26,7 @@ public enum HCFrame {
         return out
     }
 
-    /// 流式拆帧
+    /// Splits a stream into frames
     struct Parser {
         private var buf = Data()
 
@@ -50,13 +50,13 @@ public enum HCFrame {
     }
 }
 
-/// `hc connect` 的 JSON-RPC 客户端（分帧模式）。字节流来自任意 `ByteStream`（第 1 步是 SSH exec 通道）。
-/// 回调都在传输层线程上调用，并且按收到的顺序；界面要自己切回主线程（规则 6）。
+/// JSON-RPC client for `hc connect` (framed mode). The bytes come from any `ByteStream` (an SSH exec channel in step 1).
+/// Callbacks run on the transport's thread, in the order received; the UI has to switch to the main thread itself (rule 6).
 public final class HCClient: @unchecked Sendable {
     public struct RPCError: Error, CustomStringConvertible, Equatable, Sendable {
         public let code: Int
         public let message: String
-        /// herdr 的错误种类：blocked、not_found、status_mismatch、finished……
+        /// herdr's error kinds: blocked, not_found, status_mismatch, finished…
         public let kind: String
         public let hint: String?
 
@@ -82,7 +82,7 @@ public final class HCClient: @unchecked Sendable {
     private struct Pending {
         let method: String
         let cont: CheckedContinuation<(JSONValue, AnyObject?), Error>
-        /// 收到回复时在读线程上同步执行（在处理下一帧之前），用来登记 attach / 事件通道，免得第一帧先到被丢掉
+        /// Runs on the reading thread when the reply arrives (before the next frame), to register attach / event channels so the first frame isn't lost
         let install: ((JSONValue) -> AnyObject?)?
     }
 
@@ -105,14 +105,14 @@ public final class HCClient: @unchecked Sendable {
         self.stream = stream
     }
 
-    /// 连接断开时回调一次（主动 close() 也会回调）
+    /// Called once when the connection closes (also after close())
     public func setOnClose(_ h: @escaping @Sendable (Error?) -> Void) {
         lock.withLock { onClose = h }
     }
 
     public var isClosed: Bool { lock.withLock { closedReason != nil } }
 
-    /// 握手：明文发 hello（framed: true），收到一行回复后切到分帧模式
+    /// Handshake: send hello in plain text (framed: true), then switch to framed mode after the one-line reply
     @discardableResult
     public func start(timeout: Double = 20) async throws -> JSONValue {
         stream.setHandlers(
@@ -147,7 +147,7 @@ public final class HCClient: @unchecked Sendable {
         return hello
     }
 
-    // MARK: 调用
+    // MARK: Calls
 
     public func call(_ method: String, _ params: JSONValue = .object([:]), timeout: Double = 15) async throws -> JSONValue {
         try await callWithInstall(method, params, timeout: timeout, install: nil).0
@@ -186,7 +186,7 @@ public final class HCClient: @unchecked Sendable {
         streamClosed(ClientError.disconnected(L("closed by islet")))
     }
 
-    // MARK: 收
+    // MARK: Receiving
 
     private func received(_ d: Data) {
         var frames: [(channel: UInt32, kind: UInt8, payload: Data)] = []
@@ -238,14 +238,14 @@ public final class HCClient: @unchecked Sendable {
                 return
             }
             let result = msg["result"]
-            // 登记通道要在处理下一帧之前做完（attach 的第一帧紧跟在回复后面）
+            // Register the channel before handling the next frame (the first attach frame comes right after the reply)
             let installed = p.install?(result)
             p.cont.resume(returning: (result, installed))
             return
         }
         let sink: ChannelSink? = lock.withLock {
             if let s = sinks[ch] { return s }
-            // 还没登记的通道先存着（最多 256 帧），登记时补发
+            // Keep frames for a channel that isn't registered yet (at most 256) and deliver them when it is
             if stash[ch, default: []].count < 256 { stash[ch, default: []].append((kind, payload)) }
             return nil
         }
@@ -291,10 +291,10 @@ protocol ChannelSink: AnyObject {
     func connectionLost()
 }
 
-// MARK: - 类型化的方法
+// MARK: - Typed methods
 
 extension HCClient {
-    /// 活着的终端
+    /// Live terminals
     public func list(all: Bool = false) async throws -> [HCTerminal] {
         let r = try await call("terminal.list", ["all": .bool(all)])
         return (r["terminals"].array ?? []).map(HCTerminal.init(json:))
@@ -304,27 +304,27 @@ extension HCClient {
         HCTerminal(json: try await call("terminal.get", ["terminal": .string(terminal)]))
     }
 
-    /// 屏幕文字（加上 lines 行历史）
+    /// Screen text (plus `lines` rows of history)
     public func read(_ terminal: String, lines: Int = 0) async throws -> String {
         try await call("terminal.read", ["terminal": .string(terminal), "lines": .number(Double(lines))])["text"].string ?? ""
     }
 
-    /// 粘贴文字再回车（DESIGN.md 13.2 规则 1）。`ifStatus` 只能是 idle / working：状态正好是它才打字。
-    /// 有草稿时 hc 最多等 60 秒，所以超时给 90 秒。
+    /// Pastes the text, then Return (DESIGN.md §13.2 rule 1). `ifStatus` can only be idle / working: types only if that's the current status.
+    /// With a draft in place hc waits up to 60 seconds, hence the 90-second timeout.
     public func send(_ terminal: String, text: String, ifStatus: String? = nil, timeout: Double = 90) async throws -> HCSendResult {
         var p: [String: JSONValue] = ["terminal": .string(terminal), "text": .string(text)]
         if let s = ifStatus { p["if"] = .string(s) }
         return HCSendResult(json: try await call("terminal.send", .object(p), timeout: timeout))
     }
 
-    /// 按键名：enter、esc、tab、up、ctrl+c……（hc 按程序当前的键盘模式编码）
+    /// Key names: enter, esc, tab, up, ctrl+c… (hc encodes them for the program's current keyboard mode)
     @discardableResult
     public func keys(_ terminal: String, _ keys: [String], timeout: Double = 30) async throws -> JSONValue {
         try await call("terminal.keys", ["terminal": .string(terminal), "keys": .array(keys.map { .string($0) })], timeout: timeout)
     }
 
-    /// 起一个终端（`terminal.run`，等于 `hc run --bg --no-parent --no-notify`）。
-    /// `cols`/`rows` 是程序启动前的尺寸：新建会话时给它那一格的行列数，attach 时就不用再改（DESIGN.md 第 19 节）
+    /// Starts a terminal (`terminal.run`, same as `hc run --bg --no-parent --no-notify`).
+    /// `cols`/`rows` is the size before the program starts: a new session gets its pane's size, so the attach needn't change it (DESIGN.md §19)
     public func run(name: String?, cwd: String?, argv: [String], cols: Int? = nil, rows: Int? = nil,
                     labels: [String: String] = [:]) async throws -> HCTerminal {
         var p: [String: JSONValue] = ["argv": .array(argv.map { .string($0) }), "no_parent": true, "no_notify": true]
@@ -335,7 +335,7 @@ extension HCClient {
         return HCTerminal(json: try await call("terminal.run", .object(p), timeout: 30))
     }
 
-    /// 设标签（`terminal.label`）；值为空串是删掉这一个
+    /// Sets labels (`terminal.label`); an empty value removes that label
     public func label(_ terminal: String, _ labels: [String: String]) async throws {
         _ = try await call("terminal.label", ["terminal": .string(terminal), "labels": .object(labels.mapValues { .string($0) })])
     }
@@ -348,13 +348,13 @@ extension HCClient {
         _ = try await call("terminal.rm", ["terminal": .string(terminal)])
     }
 
-    /// 服务器状态（也用来量往返时间）
+    /// Server status (also used to measure the round trip)
     public func serverStatus() async throws -> JSONValue {
         try await call("server.status")
     }
 
-    /// 订阅事件：先回一份快照，之后每个变化一条（`events.subscribe`）。
-    /// `onEvent` 在传输层线程上按顺序调用。
+    /// Subscribes to events: first a snapshot, then one event per change (`events.subscribe`).
+    /// `onEvent` is called in order on the transport's thread.
     public func subscribe(terminal: String? = nil, onEvent: @escaping @Sendable (HCEvent) -> Void) async throws -> HCSnapshot {
         var p: [String: JSONValue] = [:]
         if let terminal { p["terminal"] = .string(terminal) }
@@ -367,12 +367,12 @@ extension HCClient {
         return HCSnapshot(json: r)
     }
 
-    /// 挂到一个终端上拿字节流（`terminal.attach`）。不带 observe 就能打字和改尺寸。
-    /// 回复里的通道在处理下一帧之前就登记好，第一帧（当前屏幕 + 状态）不会丢。
-    /// - `resumed`：被动加入。没有别人在管尺寸、并且网格和 islet 一样（或从没设过）时才接管尺寸；
-    ///   否则不改远端尺寸，等 islet 自己发 RESIZE 或打字时再接管（`viewers.rs` 的 leader 规则）
-    /// - `sizeControl`：要 SIZE_CONTROL（kind 7）通知，知道现在谁在管尺寸
-    /// - `resizeNotifications`：observe 时远端改尺寸先收到 RESIZE（kind 3）再收重画
+    /// Attaches to a terminal to get its byte stream (`terminal.attach`). Without observe it can type and resize.
+    /// The channel in the reply is registered before the next frame is handled, so the first frame (current screen + state) isn't lost.
+    /// - `resumed`: joins passively. Takes over the size only if nobody else controls it and the grid equals islet's (or was never set);
+    ///   otherwise the remote size stays until islet sends RESIZE or types (the leader rule in `viewers.rs`)
+    /// - `sizeControl`: ask for SIZE_CONTROL (kind 7) notifications, to know who controls the size now
+    /// - `resizeNotifications`: with observe, a remote resize sends RESIZE (kind 3) before the repaint
     public func attach(_ terminal: String, cols: Int, rows: Int, observe: Bool = false, history: Int = 0,
                        resumed: Bool = false, sizeControl: Bool = false, resizeNotifications: Bool = false) async throws -> HCAttachment {
         var p: [String: JSONValue] = [
@@ -394,7 +394,7 @@ extension HCClient {
     }
 }
 
-// MARK: - 事件通道
+// MARK: - Event channel
 
 final class EventChannel: ChannelSink, @unchecked Sendable {
     weak var client: HCClient?
@@ -432,14 +432,14 @@ func le32(_ n: Int) -> Data {
     withUnsafeBytes(of: UInt32(truncatingIfNeeded: n).littleEndian) { Data($0) }
 }
 
-// MARK: - attach 字节流
+// MARK: - attach byte stream
 
-/// 一个终端的原始字节流：第一帧是当前屏幕 + 状态，之后是实时输出。
-/// 发键走 DATA（人敲的）或 AUTOMATIC_INPUT（终端自动回复），改尺寸走 RESIZE。
+/// The raw byte stream of one terminal: the first frame is the current screen + state, then live output.
+/// Keys go out as DATA (typed by a person) or AUTOMATIC_INPUT (the terminal's automatic replies), size changes as RESIZE.
 public final class HCAttachment: ChannelSink, @unchecked Sendable {
     public let channel: UInt32
     public let terminal: HCTerminal
-    /// 整条路径接受 AUTOMATIC_INPUT（kind 6）
+    /// The whole path accepts AUTOMATIC_INPUT (kind 6)
     public let automaticInputSupported: Bool
     public let attachedAt = Date()
 
@@ -464,8 +464,8 @@ public final class HCAttachment: ChannelSink, @unchecked Sendable {
         self.automaticInputSupported = result["automatic_input"].bool ?? false
     }
 
-    /// `onOutput(bytes, isFirstPaint)`：第一帧（当前屏幕）的字节 isFirstPaint 为 true，宿主要用
-    /// `receiveReplay` 喂（规则 4），免得里面的查询再触发回复。`onEnd(reason)` 只调一次。
+    /// `onOutput(bytes, isFirstPaint)`: isFirstPaint is true for the bytes of the first frame (current screen); the host view must feed them
+    /// with `receiveReplay` (rule 4) so queries in them don't trigger replies again. `onEnd(reason)` is called only once.
     public func setHandlers(onOutput: @escaping @Sendable (Data, Bool) -> Void, onEnd: @escaping @Sendable (String) -> Void) {
         let (early, ended): ([(Data, Bool)], String?) = lock.withLock {
             self.onOutput = onOutput
@@ -478,7 +478,7 @@ public final class HCAttachment: ChannelSink, @unchecked Sendable {
         if let r = ended { onEnd(r) }
     }
 
-    /// 远端发来的控制帧：RESIZE（kind 3，observe 时远端改了尺寸）、SIZE_CONTROL（kind 7）、FACTS（kind 5）
+    /// Control frames from the remote: RESIZE (kind 3, a remote resize while observing), SIZE_CONTROL (kind 7), FACTS (kind 5)
     public func setControlHandler(_ h: @escaping @Sendable (UInt8, Data) -> Void) {
         let early: [(UInt8, Data)] = lock.withLock {
             onControl = h
@@ -516,8 +516,8 @@ public final class HCAttachment: ChannelSink, @unchecked Sendable {
         }
     }
 
-    /// 第一帧的结尾一定有 `ESC[?9001h/l`（`viewers.rs` 的 `paint_state` 总会加上），见到它之前都算第一帧。
-    /// 兜底：attach 后 2 秒还没见到就当作已经结束。
+    /// The first frame always ends with `ESC[?9001h/l` (`paint_state` in `viewers.rs` always adds it); everything up to it is the first frame.
+    /// Fallback: if it hasn't shown up 2 seconds after the attach, the first frame counts as over.
     private func classify(_ payload: Data) -> Bool {
         lock.withLock {
             if paintDone { return false }
@@ -547,7 +547,7 @@ public final class HCAttachment: ChannelSink, @unchecked Sendable {
 
     public var isEnded: Bool { lock.withLock { endReason != nil } }
 
-    /// 发给终端的字节。`automatic` 为 true 表示终端自己产生的回复（查询应答、焦点报告），不是人敲的键。
+    /// Bytes for the terminal. `automatic` true means a reply the terminal made itself (query answers, focus reports), not keys a person typed.
     public func send(_ data: Data, automatic: Bool = false) {
         guard !data.isEmpty, !lock.withLock({ closed }) else { return }
         let kind = automatic && automaticInputSupported ? HCFrame.automaticInput : HCFrame.data
@@ -567,7 +567,7 @@ public final class HCAttachment: ChannelSink, @unchecked Sendable {
         client?.sendFrame(channel: channel, kind: HCFrame.focus, payload: Data([focused ? 1 : 0]))
     }
 
-    /// 离开这个终端（不影响终端本身）
+    /// Leaves this terminal (the terminal itself isn't affected)
     public func detach() {
         let was: Bool = lock.withLock {
             let w = closed

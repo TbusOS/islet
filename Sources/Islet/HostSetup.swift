@@ -3,13 +3,13 @@ import IsletKit
 import NIOSSH
 import SwiftUI
 
-// MARK: - 第 5 步：添加、修改、修复主机（UI-PLAN-v5 A；DESIGN.md 第 21 节）
+// MARK: - Step 5: add, edit, fix hosts (UI-PLAN-v5 A; DESIGN.md §21)
 //
-// 同一个部件用在四处：空状态的终端岛（添加）、设置里的「添加…」「修改…」、坞和断线页的「修复…」。
-// 一页表单，下面五步检查；出错只展开那一步，写清哪几样没问题、哪一样有问题、你能做什么。
-// 密码只在内存里用一次：登录成功、点「连接」时，islet 生成自己的密钥装到那台 Mac 上，之后用钥匙登录，密码清掉。
-// Tailscale 直连（第 5 步后一半，DESIGN.md 第 22 节）用同一个模型、另一套字段（DirectSetup.swift）：
-// 地址、端口、6 位配对码，下面四步（能连通 → 配对 → 服务 → Claude）。
+// One component used in four places: the empty state's terminal island (add), “Add Host…” and “Edit…” in Settings, “Fix…” in the dock and disconnected view.
+// A one-page form with the 5-step check below; on an error only that step expands and says what is fine, what is wrong and what you can do.
+// The password is used once, in memory, then cleared: after sign-in, “Connect” creates islet's own key and installs it on that Mac for later sign-ins.
+// The direct connection (second half of step 5, DESIGN.md §22) uses the same model with other fields (DirectSetup.swift):
+// address, port and 6-digit pairing code, with four steps below (reachable → pairing → service → Claude).
 
 final class HostSetupModel: ObservableObject, Identifiable {
     enum Mode: Equatable {
@@ -22,9 +22,9 @@ final class HostSetupModel: ObservableObject, Identifiable {
 
     let id = UUID()
     let mode: Mode
-    /// SSH 还是 Tailscale 直连（一个表单只管一种；设置里改方式是开另一种的表单）
+    /// SSH or direct connection (a form handles only one kind; changing the kind in Settings opens the other form)
     let kind: HostConfig.Kind
-    /// 修改、修复时那台主机原来的设置
+    /// When editing or fixing: the host's existing settings
     let existing: HostConfig?
 
     @Published var name = "mac mini" { didSet { if name != oldValue { invalidate() } } }
@@ -32,9 +32,9 @@ final class HostSetupModel: ObservableObject, Identifiable {
     @Published var port = "22" { didSet { if port != oldValue { invalidate(fingerprint: true) } } }
     @Published var user = "" { didSet { if user != oldValue { invalidate() } } }
     @Published var auth: Auth = .key { didSet { if auth != oldValue { invalidate() } } }
-    /// 只在内存里；用完（装好密钥或关掉表单）清空，不写日志、不存盘
+    /// In memory only; cleared after use (key installed or form closed), never logged or saved
     @Published var password = "" { didSet { if password != oldValue { invalidate() } } }
-    /// 用户选的私钥文件的字节（不写日志）
+    /// Bytes of the private key file the user picked (never logged)
     @Published var keyData: Data? { didSet { invalidate() } }
     @Published var keyLabel = ""
     @Published var useJump = false { didSet { if useJump != oldValue { invalidate(fingerprint: true) } } }
@@ -43,41 +43,41 @@ final class HostSetupModel: ObservableObject, Identifiable {
     @Published var jumpUser = "" { didSet { if jumpUser != oldValue { invalidate() } } }
     @Published var hcPath = "" { didSet { if hcPath != oldValue { invalidate() } } }
     @Published var showAdvanced = false
-    /// Tailscale 直连：6 位配对码（只在内存里，配对成功就清掉）
+    /// Direct connection: 6-digit pairing code (in memory only, cleared once pairing succeeds)
     @Published var code = "" { didSet { if code != oldValue, !quietCode { invalidate() } } }
-    /// Tailscale 直连：这次配对拿到的设备号（「已配对」那一行显示）
+    /// Direct connection: device ID from this pairing (shown on the “Paired” line)
     @Published var pairedDevice: String?
-    /// 刚复制了哪条命令（按钮上显示「已复制」）
+    /// The command that was just copied (its button shows “Copied”)
     @Published var copiedCommand: String?
-    /// 让配对码格子拿焦点（「重新配对」「清空配对码」时）
+    /// Gives focus to the pairing code boxes (on “Pair Again” and “Enter Pairing Code Again”)
     @Published var codeFocusTick = 0
-    /// Tailscale 直连：这次配对拿到的令牌（点「连接」才存钥匙串；关掉表单没连就请主机吊销它）
+    /// Direct connection: token from this pairing (saved to the Keychain only on “Connect”; closing the form without it asks the host to revoke it)
     var pairedToken: String?
-    /// 修改、修复时钥匙串里原来那个令牌；点了「重新配对」就不用它了
+    /// When editing or fixing: the token already in the Keychain; no longer used after “Pair Again”
     var existingToken: String?
     var quietCode = false
 
     @Published var steps: [CheckStep: StepState] = Dictionary(uniqueKeysWithValues: CheckStep.allCases.map { ($0, .pending) })
     @Published var running = false
     @Published var report: HostCheckReport?
-    /// 已信任的指纹（「信任」点过，或修改、修复时存着的）
+    /// Trusted fingerprint (“Trust” was clicked, or saved earlier when editing or fixing)
     @Published var fingerprint: String?
     @Published var jumpFingerprint: String?
-    /// 「替你装好」的演练结果
+    /// Result of the “Install for Me (Rehearsal)” run
     @Published var rehearsal: [String]?
     @Published var busy: String?
     @Published var formError: String?
-    /// 刚复制了安装命令
+    /// The install command was just copied
     @Published var copied = false
 
     var checker: HostChecker?
     var task: Task<Void, Never>?
     let faults = DevFaults.parse(DevArgs.value("--dev-host-fault"))
     weak var model: AppModel?
-    /// 关掉表单（sheet）用
+    /// Closes the form (sheet)
     var onClose: (() -> Void)?
 
-    /// 开发脚本找得到「现在这个表单」
+    /// Lets the dev script find the current form
     static weak var current: HostSetupModel?
 
     init(mode: Mode, existing: HostConfig? = nil, kind: HostConfig.Kind = .ssh) {
@@ -107,7 +107,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
                 jumpUser = j.ssh.user
                 jumpFingerprint = j.fingerprint
             }
-            // 从直连改回 SSH 的主机，钥匙串里不一定有私钥
+            // A host switched from direct connection back to SSH may have no private key in the Keychain
             if KeyStore.load(account: e.keyAccount, kind: .sshKey) != nil {
                 keyLabel = e.keySource == .islet ? L("islet's own key (in Keychain)") : L("The existing key (in Keychain)")
             }
@@ -129,10 +129,11 @@ final class HostSetupModel: ObservableObject, Identifiable {
         }
     }
 
-    /// 这种方式走哪几步
+    /// The steps for this kind of connection
     var checkSteps: [CheckStep] { CheckStep.steps(for: kind) }
 
-    /// 表单一改，之前的检查结果就不作数了（换了地址连指纹也作废）
+    /// Any change in the form invalidates the previous check result (when adding a host, a new address also drops the fingerprint;
+    /// a saved host keeps it, so another Mac at the new address is reported as “fingerprint changed” instead of being trusted silently)
     func invalidate(fingerprint fp: Bool = false) {
         guard !running else { return }
         if report != nil || steps.values.contains(where: { $0 != .pending }) {
@@ -147,9 +148,9 @@ final class HostSetupModel: ObservableObject, Identifiable {
         formError = nil
     }
 
-    // MARK: 表单
+    // MARK: Form
 
-    /// 用哪把钥匙：新选的文件；修改、修复时没重新选就用钥匙串里原来那把
+    /// Which key to use: the newly picked file; when editing or fixing without a new pick, the one already in the Keychain
     private var keyBytes: Data? {
         if let k = keyData { return k }
         if let e = existing { return KeyStore.load(account: e.keyAccount, kind: .sshKey) }
@@ -168,7 +169,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
             && !(useJump && auth == .password)
     }
 
-    /// 为什么「测试」按不了（按钮旁边的一句灰字）
+    /// Why “Test” is disabled (a line of grey text next to the button)
     var formHint: String? {
         if kind == .tailscale { return directFormHint }
         if host.trimmingCharacters(in: .whitespaces).isEmpty { return L("Enter an address: 100.x, a LAN IP or a host name") }
@@ -195,7 +196,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         loadKey(url)
     }
 
-    /// 读私钥文件：只在内存里解析一次看格式对不对，内容不记日志
+    /// Read a private key file: parsed once in memory to check the format, the content is never logged
     func loadKey(_ url: URL) {
         do {
             let data = try Data(contentsOf: url)
@@ -215,7 +216,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         }
     }
 
-    /// 开发用：生成一把谁都没授权过的私钥（测「私钥被拒」）
+    /// Dev: generate a private key nobody has authorized (tests a rejected key)
     func useRandomKey() {
         keyData = OpenSSHKey.generateEd25519(comment: "islet-dev-unauthorized").privateFile
         keyLabel = L("A random key (for development; not installed on any host)")
@@ -232,7 +233,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
                         fingerprint: jumpFingerprint)
     }
 
-    // MARK: 检查
+    // MARK: Check
 
     func test() {
         guard formReady, !running else {
@@ -295,7 +296,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
     }
     // l10n-ignore-end
 
-    /// 第一次连：用户核对后点「信任」，记下指纹再查一遍
+    /// First connection: once the user has checked the fingerprint and clicked “Trust”, remember it and run the check again
     func trust() {
         guard case let .needsTrust(fp, _, atJump)? = steps[.identity] else { return }
         if atJump { jumpFingerprint = fp } else { fingerprint = fp }
@@ -303,7 +304,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         test()
     }
 
-    /// 指纹变了：核对过新指纹后改信新的（不是默认按钮，要再确认一次）
+    /// The fingerprint changed: trust the new one after it was checked (not the default button, needs a second confirmation)
     func retrustChanged() {
         guard case let .failed(p)? = steps[.identity], p.kind == .hostKeyChanged else { return }
         let alert = NSAlert()
@@ -333,7 +334,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.copied = false }
     }
 
-    /// 「替你装好」：这一版只演练（查装得上装不上、会装到哪），不下载、不写文件
+    /// “Install for Me”: this version only rehearses (whether it can be installed and where), without downloading or writing files
     func rehearse() {
         guard let ch = checker, busy == nil else { return }
         busy = L("Rehearsing…")
@@ -354,9 +355,9 @@ final class HostSetupModel: ObservableObject, Identifiable {
         }
     }
 
-    // MARK: 连接
+    // MARK: Connect
 
-    /// 五步过了：存设置、存钥匙、连。密码方式先生成 islet 自己的密钥、装到那台 Mac、用它再登录一次确认
+    /// All five steps passed: save settings and key, connect. With a password: create islet's own key, install it on that Mac, sign in with it to check
     func connect() {
         guard let r = report, r.canConnect, busy == nil, let model else { return }
         if kind == .tailscale {
@@ -389,7 +390,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
                 let how = try await ch.installKey(publicLine: pub, homeOverride: home)
                 AppLog.write("添加主机：islet 的公钥\(how == "already" ? "已经在" : "加进了")\(home.map { " \($0)/.ssh/authorized_keys（开发：临时目录）" } ?? " ~/.ssh/authorized_keys")")
                 if home == nil {
-                    // 用新钥匙再登录一次，确认装好了再丢掉密码
+                    // Sign in once more with the new key; drop the password only when that confirms the key is installed
                     let t = SSHTransport(target: base.ssh, credential: .key(try OpenSSHKey.parse(priv)),
                                          hostKey: base.fingerprint.map { .pinned($0) } ?? .trustOnFirstUse, serviceCommand: "")
                     try await t.connect()
@@ -420,7 +421,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         checker?.close()
         checker = nil
         password = ""
-        // 令牌交给 AppModel 存了，关表单时不再吊销它
+        // AppModel now stores the token, so closing the form must not revoke it
         pairedToken = nil
         if !connectsOnSave {
             AppLog.write("添加主机：只保存 \(cfg.name)（\(cfg.displayAddress)），它现在没连着，不换连接")
@@ -432,7 +433,7 @@ final class HostSetupModel: ObservableObject, Identifiable {
         onClose?()
     }
 
-    /// 修改的是现在没连着的那台：只保存（一次只连一台，不顺手换过去）
+    /// Editing a host that isn't connected now: only save (only one host is connected at a time, don't switch to it as a side effect)
     var connectsOnSave: Bool {
         if case let .edit(id) = mode, let m = model, m.activeHostID != id || m.mode != .real { return false }
         return true
@@ -455,9 +456,9 @@ final class HostSetupModel: ObservableObject, Identifiable {
     }
 }
 
-// MARK: - 视图
+// MARK: - Views
 
-/// 表单 + 五步检查。`embedded`：放在空状态的终端岛里（没有自己的底色）；否则是弹出的一页
+/// Form + 5-step check. `embedded`: inside the empty state's terminal island (no background of its own); otherwise a sheet
 struct HostSetupView: View {
     @ObservedObject var setup: HostSetupModel
     var embedded = false
@@ -558,7 +559,7 @@ struct HostSetupView: View {
     }
 }
 
-/// 表单的字段（UI-PLAN-v5 A 的上半）
+/// The form fields (upper half of UI-PLAN-v5 A)
 struct HostFormFields: View {
     @ObservedObject var setup: HostSetupModel
 
@@ -681,7 +682,7 @@ struct HostFormFields: View {
     }
 }
 
-/// 五步里的一行。出错、要确认、有提醒时展开
+/// One row of the five steps. Expands on an error, a confirmation or a warning
 struct StepRow: View {
     let step: CheckStep
     let state: StepState
@@ -754,7 +755,7 @@ struct StepRow: View {
     private var trailing: some View {
         switch state {
         case let .ok(_, t?):
-            // "12 MS" or "Trusted" / 已信任: a readout in English, PingFang 12 (via .word) in Chinese
+            // `12 MS` or `Trusted` / 「已信任」: a readout in English, PingFang 12 (via .word) in Chinese
             Text(t.string).readout(Localization.shared.isChinese ? .word : .value).foregroundStyle(Theme.t3)
         case .needsTrust:
             Button(L("Trust")) { setup.trust() }
@@ -790,7 +791,7 @@ struct StepRow: View {
     }
 }
 
-/// 出错那一步展开的内容：哪样没问题、哪样有问题、你能做什么，加按钮
+/// Expanded content of the failed step: what is fine, what is wrong, what you can do, plus buttons
 struct ProblemDetail: View {
     let problem: HostProblem
     @ObservedObject var setup: HostSetupModel
@@ -836,7 +837,7 @@ struct ProblemDetail: View {
     private var buttons: some View {
         switch problem.kind {
         case .hostKeyChanged:
-            // 不给默认按钮（UI-PLAN-v5 A）：改信新指纹要核对、要再确认一次
+            // No default button (UI-PLAN-v5 A): trusting a new fingerprint needs a check and a second confirmation
             Button(L("I've Verified It, Trust the New Fingerprint…")) { setup.retrustChanged() }
                 .buttonStyle(PlainTextButtonStyle())
         case .passwordWrong:

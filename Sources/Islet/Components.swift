@@ -7,10 +7,10 @@ enum Motion {
     static var reduced: Bool { devReduced || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
-// MARK: - 翻牌字
+// MARK: - Flip text
 
-/// 机场出发牌式换字：每个字符先跳两个乱码再落定，每帧 45ms，字符间错开 25ms。
-/// 只在文字变化时发生；"减少动态效果"打开时直接换。
+/// Changes text like an airport departure board: each character shows two random glyphs, then settles; 45ms per frame, 25ms between characters.
+/// Only when the text changes; with “Reduce Motion” on it changes at once.
 final class FlipModel: ObservableObject {
     @Published private(set) var shown: String
     private var pending: [DispatchWorkItem] = []
@@ -62,9 +62,9 @@ struct FlipText: View {
     }
 }
 
-// MARK: - 状态药丸
+// MARK: - Status pill
 
-/// 整圆胶囊，高 18。NEEDS YOU 是实心琥珀（全卡唯一的状态色标记）；
+/// Full capsule, 18 high. NEEDS YOU is solid amber (the only mark in a status color on the card);
 /// The others: ink α0.07 background and a 6 pt round status lamp (a 5 × 5 square in the pixel days).
 struct StatusPill: View {
     let status: SessionStatus
@@ -182,7 +182,7 @@ struct Meter: View {
     }
 }
 
-// MARK: - 按钮
+// MARK: - Buttons
 
 struct PrimaryButtonStyle: ButtonStyle {
     var minWidth: CGFloat = 84
@@ -203,7 +203,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// 按钮被 `.disabled` 时变淡。第 5 步加：主机表单的「连接」在五步没过时是禁用的，原来看起来和能点时一样
+/// Dims a `.disabled` button. Added in step 5: “Connect” in the host form is disabled until the checks pass, and used to look the same as enabled
 struct DimWhenDisabled: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View { content.opacity(enabled ? 1 : 0.38) }
@@ -235,7 +235,7 @@ struct PlainTextButtonStyle: ButtonStyle {
     }
 }
 
-/// 剩余时间：40 → "40M"，70 → "1H10M"（读数大写）
+/// Time left: 40 → "40M", 70 → "1H10M" (readouts are uppercase)
 func formatMinutes(_ m: Double) -> String {
     let total = max(Int(m.rounded()), 1)
     return total < 60 ? "\(total)M" : "\(total / 60)H\(String(format: "%02d", total % 60))M"
@@ -280,9 +280,9 @@ struct Keycap: View {
     }
 }
 
-// MARK: - 噪点
+// MARK: - Noise
 
-/// 128×128 灰度噪点，平铺在海和玻璃上，防止大面积暗色渐变出现色带。黑岛和终端上不加
+/// 128×128 grayscale noise, tiled over the backdrop and the glass to keep large dark gradients from banding. Not on the black islands or the terminal
 enum Noise {
     static let image: Image = {
         let n = 128

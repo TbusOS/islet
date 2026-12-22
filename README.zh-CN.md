@@ -77,28 +77,36 @@ islet 用自己的 SSH 客户端（SwiftNIO SSH），不读 `~/.ssh/config`。
 
 两台 Mac 在同一个 [Tailscale](https://tailscale.com) 网络里时可以用这种方式。islet 不带 Tailscale，两台 Mac 都要自己装。
 
-1. 编译 `islet-hostd`，见[从源码编译](#从源码编译)。把它拷到主机上的 `~/.local/bin/islet-hostd`。
-2. 在主机上运行：
+1. 在主机上运行：
 
    ```sh
-   ~/.local/bin/islet-hostd up
+   curl -fsSL https://raw.githubusercontent.com/TbusOS/islet/main/scripts/install-hostd.sh | sh
    ```
 
-   它会找到主机的 Tailscale 地址，在 47811 端口上监听。然后打出地址、端口和一个 6 位配对码。让它一直开着。
-3. 在 islet 里选 Tailscale 直连，填地址和端口，再输入配对码。地址可以是 100 开头的地址，也可以是 MagicDNS 名字。
+   [这个脚本](scripts/install-hostd.sh)从本仓库的 Releases 下载 `islet-hostd`，M 芯片和 Intel 用同一个文件。它核对 SHA-256，把程序放到 `~/.local/bin`，马上启动，以后每次登录也自动启动。不需要 `sudo`。最后它打出主机的 Tailscale 地址、端口（47811）和一个 6 位配对码。
+2. 在 islet 里选 Tailscale 直连，填地址和端口，再输入配对码。地址可以是 100 开头的地址，也可以是 MagicDNS 名字。
 
-配对码只能用一次，10 分钟内有效，最多输错 5 次。配对成功后 islet 拿到一个长期令牌，以后每次连接都先出示令牌。`islet-hostd` 现在还没有安装程序，也不会自己在后台常驻，主机重启后要再启动一次。
+配对码只能用一次，10 分钟内有效，最多输错 5 次。配对成功后 islet 拿到一个长期令牌，以后每次连接都先出示令牌。
 
-`islet-hostd` 的其他命令：
+- **升级**：再运行一次同一条命令。已配对的设备不用重新配对，正在跑的会话不会中断。
+- **换端口**：`… | sh -s -- --port 5000`。以后升级会保留这个端口。
+- **Tailscale 关了或换了地址**：服务每 5 秒查一次。地址没了就停止监听，有了再开始。
+- **主机重启后**：要有人登录主机的桌面，服务才会启动。如果有人在「系统设置 → 通用 → 登录项与扩展」里关掉了 `islet-hostd`，它就不会启动。
+- **卸载**：`~/.local/bin/islet-hostd uninstall`。加上 `--purge` 会连已配对的设备和日志一起删。
+
+`~/.local/bin/islet-hostd` 的命令：
 
 | 命令 | 做什么 |
 |---|---|
-| `islet-hostd pair` | 打出一个新的配对码（旧的作废） |
-| `islet-hostd devices` | 列出已配对的设备 |
-| `islet-hostd revoke <设备号>` / `revoke all` | 吊销设备，它连着的连接马上断开 |
-| `islet-hostd check-listen <地址>` | 只检查这个地址允不允许监听，不真的绑定 |
-| `islet-hostd serve --listen <地址:端口>` | 只跑服务，配合你自己写的 launchd 配置使用 |
-| `islet-hostd version` | 打出版本号 |
+| `status` | 说明服务在不在跑、听在哪个地址、日志在哪 |
+| `pair` | 打出一个新的配对码（旧的作废） |
+| `devices` | 列出已配对的设备 |
+| `revoke <设备号>` / `revoke all` | 吊销设备，它连着的连接马上断开 |
+| `install` / `uninstall` | 打开（或重启）后台服务 / 卸载 |
+| `up` | 只在当前终端里跑，什么都不装 |
+| `serve --listen <地址:端口>` | 只跑服务，配合你自己写的 launchd 配置使用 |
+| `check-listen <地址>` | 只检查这个地址允不允许监听，不真的绑定 |
+| `version` | 打出版本号 |
 
 ## 从源码编译
 
@@ -119,7 +127,7 @@ swift build -c release --product islet-probe
 .build/release/islet-probe selftest            # 离线自检，不需要主机
 ```
 
-`islet-hostd` 的最低系统是 macOS 26，也就是包的部署目标。它的 CPU 架构跟编译它的那台 Mac 一样。主机是 Intel 的 Mac 时，加上 `--arch x86_64`。
+`islet-hostd` 的最低系统是 macOS 26，也就是包的部署目标。它的 CPU 架构跟编译它的那台 Mac 一样。主机是 Intel 的 Mac 时，加上 `--arch x86_64`。要装自己编的这一个，就在主机上运行 `.build/release/islet-hostd install`。
 
 ## 安全和隐私
 

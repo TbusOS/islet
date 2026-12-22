@@ -4,15 +4,15 @@ import IsletWire
 import Darwin
 #endif
 
-// MARK: - 监听、每条连接
+// MARK: - Listening, one object per connection
 //
-//   accept ──> 发欢迎行 ──> 读一行请求
-//                            ├ pair    用配对码换令牌，回完就关
-//                            ├ unpair  吊销自己，回完就关
-//                            ├ auth    验令牌，之后只收发心跳（App 用它看主机还在不在）
-//                            └ open    验令牌，起子进程（hc connect 或 sh -c 命令），之后分帧转发
-// 每条连接一个串行队列，套接字和三根管子都是非阻塞的 DispatchSource；
-// 发给客户端的缓冲超过 1 MiB 就先不读子进程的输出（背压），降到 256 KiB 再读。
+//   accept ──> send banner ──> read one request line
+//                            ├ pair    trade a pairing code for a token, reply, close
+//                            ├ unpair  revoke itself, reply, close
+//                            ├ auth    check the token, then only pings (the app uses it to see whether the host is still there)
+//                            └ open    check the token, start a child (hc connect or sh -c command), then forward frames
+// Each connection has one serial queue; the socket and the three pipes are non-blocking DispatchSources.
+// Over 1 MiB buffered for the client, it stops reading the child's output (backpressure) until the buffer is down to 256 KiB.
 
 func logLine(_ s: String) {
     let f = ISO8601DateFormatter()
@@ -22,32 +22,37 @@ func logLine(_ s: String) {
 
 final class Server {
     let store: Store
-    let info: HostdHostInfo
+    /// Looked up every time it is needed: as a background service it can run for weeks, and herdr-core may be
+    /// installed or moved after it started
+    private let makeInfo: () -> HostdHostInfo
+    var info: HostdHostInfo { makeInfo() }
     let maxConns: Int
     let childEnv: [String: String]
     private let q = DispatchQueue(label: "hostd.server")
-    private var listeners: [(fd: Int32, src: DispatchSourceRead)] = []
+    /// Only touched on the main queue (start-up, AddressWatch, signal handlers)
+    private var listeners: [(shown: String, src: DispatchSourceRead)] = []
     private var conns: [Int: Conn] = [:]
     private var nextID = 1
     private var devicesMTime: Date?
     private var watch: DispatchSourceTimer?
-    private(set) var listening: [String] = []
+    var listening: [String] { listeners.map(\.shown) }
 
-    init(store: Store, info: HostdHostInfo, maxConns: Int) {
+    init(store: Store, maxConns: Int, info makeInfo: @escaping () -> HostdHostInfo) {
         self.store = store
-        self.info = info
+        self.makeInfo = makeInfo
+        let info = makeInfo()
         self.maxConns = maxConns
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = env["HOME"] ?? info.home
         env["USER"] = env["USER"] ?? info.user
         env["LOGNAME"] = env["LOGNAME"] ?? info.user
         env["PATH"] = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-        // 服务自己的这几个不传给子进程
+        // The service's own variable isn't passed to children
         env["ISLET_HOSTD_STATE"] = nil
         childEnv = env
     }
 
-    /// bind + listen。地址已经按 ListenPolicy 查过
+    /// bind + listen. The address was already checked by ListenPolicy
     func listen(host: String, port: Int) throws {
         let v6 = host.contains(":")
         let fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0)
@@ -85,16 +90,17 @@ final class Server {
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: q)
         src.setEventHandler { [weak self] in self?.acceptAll(fd) }
+        // Close in the cancel handler: an accept may still be running on `q` when we cancel
+        src.setCancelHandler { close(fd) }
         src.resume()
-        listeners.append((fd, src))
         let shown = v6 ? "[\(host)]:\(port)" : "\(host):\(port)"
-        listening.append(shown)
+        listeners.append((shown, src))
         logLine("在听 \(shown)")
     }
 
     func start() {
         devicesMTime = store.devicesMTime()
-        // 吊销马上生效：设备表一变，令牌已经不在表里的连接全关掉
+        // Revoking takes effect within 2 seconds: when the device list changes, close every connection whose token is no longer in it
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now() + 2, repeating: 2)
         t.setEventHandler { [weak self] in self?.checkRevoked() }
@@ -103,10 +109,7 @@ final class Server {
     }
 
     func stopListening() {
-        for l in listeners {
-            l.src.cancel()
-            close(l.fd)
-        }
+        for l in listeners { l.src.cancel() }
         listeners = []
     }
 
@@ -136,7 +139,7 @@ final class Server {
             nextID += 1
             if conns.count >= maxConns {
                 logLine("#\(id) \(peer) 连接太多（\(conns.count)），拒绝")
-                var d = Data(HostdWire.banner(version: info.hostd).utf8)
+                var d = Data(HostdWire.banner(version: hostdVersion).utf8)
                 d.append(HostdResponse(ok: false, err: .busy, msg: HL("islet-hostd on this machine already has \(conns.count) connections", "这台机器上的 islet-hostd 已经有 \(conns.count) 条连接了")).line())
                 _ = d.withUnsafeBytes { Darwin_write(fd, $0.baseAddress, $0.count) }
                 close(fd)
@@ -183,7 +186,7 @@ final class Conn {
     private var deviceID: String?
     private var what = "握手"  // l10n-ignore: what the connection is doing; log only
 
-    // 子进程
+    // Child process
     private var child: Child?
     private var outSrc: DispatchSourceRead?
     private var errSrc: DispatchSourceRead?
@@ -198,7 +201,7 @@ final class Conn {
     private var outPaused = false
     private var bytesIn = 0
     private var bytesOut = 0
-    /// 套接字上挂着两个 DispatchSource（读、写），两个都取消了才关描述符（在取消回调里关，见 Apple 文档）
+    /// The socket has two DispatchSources (read, write); its descriptor closes only after both are cancelled (in the cancel handler, see Apple's docs)
     private var fdUsers = 2
 
     init(id: Int, fd: Int32, peer: String, server: Server) {
@@ -233,7 +236,7 @@ final class Conn {
             t.resume()
             timer = t
             log("连上")
-            send(Data(HostdWire.banner(version: server.info.hostd).utf8))
+            send(Data(HostdWire.banner(version: hostdVersion).utf8))
         }
     }
 
@@ -254,7 +257,7 @@ final class Conn {
         }
     }
 
-    // MARK: 套接字
+    // MARK: Socket
 
     private func readSocket() {
         var buf = [UInt8](repeating: 0, count: 65536)
@@ -337,7 +340,7 @@ final class Conn {
         }
     }
 
-    // MARK: 请求
+    // MARK: Requests
 
     private func handle(_ raw: Data) {
         guard let r = try? JSONDecoder().decode(HostdRequest.self, from: raw) else {
@@ -415,7 +418,7 @@ final class Conn {
         }
     }
 
-    // MARK: 分帧
+    // MARK: Framing
 
     private func framedBytes(_ d: Data) {
         let frames: [HostdFrame]
@@ -440,10 +443,10 @@ final class Conn {
         }
     }
 
-    // MARK: 子进程
+    // MARK: Child process
 
     private func watchChild(_ c: Child) {
-        // 三根管子的描述符都在各自 DispatchSource 的取消回调里关
+        // Each pipe's descriptor is closed in the cancel handler of its own DispatchSource
         let o = DispatchSource.makeReadSource(fileDescriptor: c.stdout, queue: q)
         o.setEventHandler { [weak self] in self?.readChild(c.stdout, stderr: false) }
         o.setCancelHandler { close(c.stdout) }
@@ -507,14 +510,14 @@ final class Conn {
                     inArmed = true
                     inSrc?.resume()
                 }
-                // 子进程读得慢：先不读套接字（背压）
+                // The child reads slowly: stop reading the socket for now (backpressure)
                 if !readPaused, inBuf.count > 1024 * 1024 {
                     readPaused = true
                     readSrc?.suspend()
                 }
                 return
             } else {
-                // 子进程关了标准输入：丢掉
+                // The child closed its stdin: drop the data
                 inBuf = Data()
                 break
             }
@@ -530,7 +533,7 @@ final class Conn {
         if inEOF { closeChildIn() }
     }
 
-    /// 关子进程的标准输入（取消回调里关描述符）
+    /// Closes the child's stdin (the cancel handler closes the descriptor)
     private func closeChildIn() {
         guard let c = child, c.stdin >= 0 else { return }
         if let s = inSrc {
@@ -547,7 +550,7 @@ final class Conn {
         var st: Int32 = 0
         let r = waitpid(c.pid, &st, WNOHANG)
         guard r == c.pid else { return }
-        // WIFEXITED / WEXITSTATUS / WTERMSIG 在 Swift 里没有，按 <sys/wait.h> 的定义算
+        // Swift has no WIFEXITED / WEXITSTATUS / WTERMSIG, so compute them as <sys/wait.h> defines them
         let sig = st & 0x7F
         exitCode = sig == 0 ? (st >> 8) & 0xFF : 128 + sig
         procSrc?.cancel()
@@ -563,7 +566,7 @@ final class Conn {
         if out.isEmpty { shutdown(nil) }
     }
 
-    // MARK: 关
+    // MARK: Closing
 
     private func shutdown(_ reason: String?) {
         guard !closed else { return }
@@ -582,7 +585,7 @@ final class Conn {
         }
         writeSrc = nil
         if let c = child {
-            // 标准输入关了、输出管子的读端关了：hc connect、读数助手读到头会自己退
+            // stdin is closed and so are our read ends of the output pipes: hc connect and the stats helper exit by themselves at end of input
             closeChildIn()
             cancelRead(&outSrc)
             cancelRead(&errSrc)

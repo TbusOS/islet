@@ -2,23 +2,23 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - Tailscale 直连的添加、修改、修复（第 5 步后一半，UI-PLAN-v5 A 第二张图；DESIGN.md 第 22 节）
+// MARK: - Adding, editing and fixing a Tailscale direct connection (second half of step 5, second figure in UI-PLAN-v5 A; DESIGN.md §22)
 //
-//   1 在那台 Mac 上运行一次 `~/.local/bin/islet-hostd up`（复制）：它打出地址、端口和 6 位配对码
-//   2 名称、地址、端口
-//   3 配对码：六个格子
+//   1 Run `curl … | sh` once on the host Mac (with Copy): installs the background service and prints the address, port and 6-digit pairing code
+//   2 Name, address, port
+//   3 Pairing code: six boxes
 //   ─────────
-//   REACH · PAIR · SERVICE · CLAUDE（和 SSH 共用 StepRow、ProblemDetail）
+//   REACH · PAIR · SERVICE · CLAUDE (shares StepRow and ProblemDetail with SSH)
 //
-// 令牌只在点「连接」时存进钥匙串（服务名 `….direct-token`，KeyStore）。配对了但没点连接就关掉表单的，
-// 请那台 Mac 吊销这个令牌，免得那边的设备表里留一条没人用的。
+// The token goes into the Keychain only on “Connect” (service name `….direct-token`, KeyStore). If the form is closed after pairing without connecting,
+// the host Mac is asked to revoke the token, so its device list doesn't keep one that nobody uses.
 
 extension HostSetupModel {
     var directTarget: DirectTarget {
         DirectTarget(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? HostdInstall.defaultPort)
     }
 
-    /// 现在手里的令牌：这次配的优先，其次是钥匙串里原来那个
+    /// The token we have now: the one from this pairing first, then the one already in the Keychain
     var directToken: String? { pairedToken ?? existingToken }
 
     var directFormReady: Bool {
@@ -57,7 +57,7 @@ extension HostSetupModel {
         let t0 = Date()
         AppLog.write("添加主机：开始检查 Tailscale 直连 \(target.display)，\(codeNow != nil ? "用配对码配对（码不记日志）" : "用存着的令牌")\(f == DevFaults() ? "" : "，开发开关 \(DevArgs.value("--dev-host-fault") ?? "")")")
         task = Task { [weak self] in
-            // 报给主机的这台电脑的名字（那边 `islet-hostd devices` 列出来的）
+            // This computer's name as reported to the host (the one `islet-hostd devices` lists there)
             let device = Host.current().localizedName ?? "Mac"
             var input = DirectCheckInput(name: nm, target: target, token: token, code: codeNow, deviceName: device)
             input.faults = f
@@ -67,17 +67,17 @@ extension HostSetupModel {
                 guard let self else { return }
                 self.running = false
                 if let t = fresh {
-                    // 同一个表单里配了第二次：前一个没用上，请主机吊销
+                    // Paired a second time in the same form: the first token was never used, ask the host to revoke it
                     if let old = self.pairedToken, old != t { Self.unpairQuietly(target, old, why: "同一个表单里重新配对") }
                     self.pairedToken = t
                     self.pairedDevice = r.deviceID
-                    // 码用掉了：清空格子，但不让「表单改了」把刚跑完的检查结果清掉
+                    // The code is used up: clear the boxes, but don't let “the form changed” clear the check results that just came in
                     self.quietCode = true
                     self.code = ""
                     self.quietCode = false
                 }
                 self.report = r
-                // 令牌被拒：手里这个没用了，不再显示「已配对」，焦点放进配对码格子（钥匙串里的那条等连上新令牌时才换）
+                // Token rejected: this one is no use, stop showing “Paired” and focus the code boxes (the Keychain item changes only once a new token connects)
                 if case .failed(let p)? = self.steps[.pair], p.kind == .tokenRejected, fresh == nil {
                     self.pairedToken = nil
                     self.existingToken = nil
@@ -101,18 +101,18 @@ extension HostSetupModel {
             id: e?.id ?? UUID().uuidString,
             name: name.trimmingCharacters(in: .whitespaces).isEmpty ? L("Host") : name.trimmingCharacters(in: .whitespaces),
             kind: .tailscale,
-            // SSH 那几项留着（从 SSH 改过来的主机，改回去还能用）；新加的用 islet-hostd 报的用户名
+            // Keep the SSH fields (a host switched over from SSH can be switched back); for a new host use the user name islet-hostd reports
             ssh: e?.kind == .ssh ? e!.ssh : SSHTarget(host: target.host, port: 22, user: r.user ?? e?.ssh.user ?? NSUserName()),
             hcPath: r.hcPath ?? e?.hcPath ?? "",
             fingerprint: e?.fingerprint, jump: e?.jump, keySource: e?.keySource ?? .islet,
             keyAccount: e?.keyAccount, claudePath: r.claude?.path,
             direct: target, deviceID: r.deviceID ?? pairedDevice ?? e?.deviceID)
-        // 重新配对过：原来那个令牌没用了，请主机吊销（多半已经吊销了，那就什么都不发生）
+        // Paired again: the old token is no longer needed, ask the host to revoke it (it usually is already, and then nothing happens)
         if let old = existingToken, old != tok { Self.unpairQuietly(target, old, why: "换了新令牌") }
         finish(model, cfg, Data(tok.utf8))
     }
 
-    /// 「重新配对」：不再用原来的令牌，等新的配对码
+    /// “Pair Again”: stop using the old token and wait for a new pairing code
     func startRepair() {
         if let t = pairedToken { Self.unpairQuietly(directTarget, t, why: "重新配对") }
         pairedToken = nil
@@ -130,7 +130,7 @@ extension HostSetupModel {
         codeFocusTick += 1
     }
 
-    /// 关掉表单、没点连接：这次配出来的令牌请主机吊销
+    /// The form is closed without “Connect”: ask the host to revoke the token from this pairing
     func abandonPairing() {
         guard let t = pairedToken else { return }
         pairedToken = nil
@@ -160,21 +160,23 @@ extension HostSetupModel {
     }
 }
 
-/// 直连出问题时给哪条命令（报错块里带「复制」）
+/// Which command to offer when a direct connection has a problem (shown with “Copy” in the problem block)
 enum DirectHelp {
     static func command(for p: HostProblem, kind: HostConfig.Kind) -> String? {
         guard kind == .tailscale else { return nil }
         switch p.kind {
-        case .refused, .hostdSilent, .notIslet: return HostdInstall.upCommand
+        // Not installed, stopped, or too old: installing again fixes all three and keeps the paired devices
+        case .refused, .hostdSilent, .protocolOld: return HostdInstall.installCommand
+        case .notIslet: return HostdInstall.statusCommand
         case .tokenRejected, .codeExpired, .codeDead, .noCode: return HostdInstall.pairCommand
         default: return nil
         }
     }
 }
 
-// MARK: - 视图
+// MARK: - Views
 
-/// 直连表单（UI-PLAN-v5 A「TAILSCALE DIRECT」）：三个编号的小节
+/// Direct connection form (“TAILSCALE DIRECT” in UI-PLAN-v5 A): three numbered sections
 struct DirectFormFields: View {
     @ObservedObject var setup: HostSetupModel
 
@@ -182,14 +184,14 @@ struct DirectFormFields: View {
         VStack(alignment: .leading, spacing: 16) {
             section(1, L("Run Once on That Mac")) {
                 VStack(alignment: .leading, spacing: 6) {
-                    CommandBox(command: HostdInstall.upCommand, copied: setup.copiedCommand == HostdInstall.upCommand) {
-                        setup.copy(HostdInstall.upCommand)
+                    CommandBox(command: HostdInstall.installCommand, copied: setup.copiedCommand == HostdInstall.installCommand) {
+                        setup.copy(HostdInstall.installCommand)
                     }
                     .background(DevMarker(id: "ts-copy-up"))
-                    Text(L("It prints the address, port and a 6-digit pairing code. If the service is already running, run islet-hostd pair for a new code."))
+                    Text(L("It installs a small service that starts at login, then prints the address, port and a 6-digit pairing code. Already installed? ~/.local/bin/islet-hostd pair prints a new code."))
                         .font(Theme.ui(11.5)).foregroundStyle(Theme.t3)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("islet-hostd has no download link yet: for now, copy it to ~/.local/bin on that Mac. Both Macs need Tailscale on."))
+                    Text(L("Both Macs need Tailscale on."))
                         .font(Theme.ui(11)).foregroundStyle(Theme.t4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -264,8 +266,8 @@ struct DirectFormFields: View {
     }
 }
 
-/// 6 位配对码：六个格子（三个一组），上面盖一个看不见的输入框收键盘和粘贴（「481 902」「481-902」都行）。
-/// 填满 6 位就自动点「测试」
+/// 6-digit pairing code: six boxes (in threes) under an invisible text field that takes typing and pasting (“481 902” and “481-902” both work).
+/// Clicks “Test” by itself once all 6 digits are in
 struct CodeBoxes: View {
     @ObservedObject var setup: HostSetupModel
     @FocusState private var focused: Bool
@@ -291,13 +293,15 @@ struct CodeBoxes: View {
             }))
             .textFieldStyle(.plain)
             .focused($focused)
+            // Clear text too: at 2% the digits still showed through behind the boxes
+            .foregroundStyle(.clear)
             .opacity(0.02)
             .accessibilityLabel(L("Pairing Code"))
         )
         .background(DevMarker(id: "ts-code"))
         .onChange(of: setup.codeFocusTick) { _, _ in focused = true }
         .onAppear {
-            // 修复、新加的表单：没有令牌时直接把焦点放进格子
+            // Fixing or adding a host: without a token, put the focus straight into the boxes
             if setup.directToken == nil, !setup.host.isEmpty { focused = true }
         }
     }
@@ -313,7 +317,7 @@ struct CodeBoxes: View {
     }
 }
 
-/// 一条要在那台 Mac 上跑的命令，加「复制」
+/// A command to run on the host Mac, with “Copy”
 struct CommandBox: View {
     let command: String
     var copied = false
@@ -325,12 +329,30 @@ struct CommandBox: View {
                 .font(Theme.mono(11.5))
                 .foregroundStyle(Theme.t1)
                 .textSelection(.enabled)
-                .lineLimit(1)
+                // The install command wraps: people should see all of what they paste into a terminal
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Theme.ink(0.06)))
             Button(copied ? L("Copied") : L("Copy")) { onCopy() }
                 .buttonStyle(SecondaryButtonStyle())
+        }
+    }
+}
+
+/// A command box that copies by itself, for places without a setup form
+struct HelpCommandBox: View {
+    let command: String
+    @State private var copied = false
+
+    var body: some View {
+        CommandBox(command: command, copied: copied) {
+            let pb = LocalClip.board
+            pb.clearContents()
+            pb.setString(command, forType: .string)
+            copied = true
+            AppLog.write("复制了命令 \(command)（\(LocalClip.label)）")  // l10n-ignore: log only
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
         }
     }
 }

@@ -1,12 +1,12 @@
-// 第 3 步的自测和实测：会话起名、claude 启动参数、⌘K 排序、输入条上移量、画面内容行数、标签；新建会话用的主机读数
+// Step 3 self-tests and live checks: session naming, claude arguments, ⌘K order, composer shift, content rows, labels; host readings for new sessions
 import CoreGraphics
 import Foundation
 import IsletKit
 
-// MARK: - 不连网的自测
+// MARK: - Self-tests without network
 
 func selftestStep3() {
-    // 起名：目录最后一段、非法字符换成 -、同一目录第二个先带分支再带序号
+    // Naming: last path component, invalid characters become -, a second session in the same folder adds the branch first, then a number
     check("name.sanitize", SessionNaming.sanitize("My Project (v2)") == "my-project-v2", SessionNaming.sanitize("My Project (v2)"))
     check("name.cjk", SessionNaming.unique(forDirectory: "/tmp/中文目录", branch: nil, taken: []) == "claude",
           SessionNaming.unique(forDirectory: "/tmp/中文目录", branch: nil, taken: []))
@@ -15,10 +15,10 @@ func selftestStep3() {
     check("name.seq", SessionNaming.unique(forDirectory: "/tmp/islet4-a", branch: nil, taken: ["islet4-a", "islet4-a-2"]) == "islet4-a-3")
     let long = SessionNaming.unique(forDirectory: "/x/" + String(repeating: "a", count: 40), branch: nil, taken: [String(repeating: "a", count: 28)])
     check("name.len", long.count <= 32 && SessionNaming.isValid(long), long)
-    // 反向：带空格的名字必须判不合法
+    // Reverse: a name with a space must be invalid
     check("name.reverse", !SessionNaming.isValid("a b"))
 
-    // 启动参数（mini 上 claude --help 2.1.353 核对过的那几个）
+    // Launch arguments (the ones checked against claude --help 2.1.353 on the host Mac)
     let fresh = ClaudeLaunch(claudePath: "/c", start: .fresh(sessionId: "S"), model: "opus", effort: "high", permissionMode: "plan", worktree: true)
     check("argv.fresh", fresh.argv == ["/c", "--session-id", "S", "--model", "opus", "--effort", "high", "--permission-mode", "plan", "--worktree"],
           fresh.argv.joined(separator: " "))
@@ -31,7 +31,7 @@ func selftestStep3() {
     let cont2 = ClaudeLaunch.resumeArgv(from: ["claude"], sessionId: nil)
     check("argv.continue-last", cont2 == ["claude", "--continue"], cont2.joined(separator: " "))
 
-    // ⌘K 排序：等你的（等得久的在前）> 做完没看 > 停了没看 > 干活（最近用过在前）> 其余；当前会话不排第一
+    // ⌘K order: needs you (longest wait first) > done unread > stopped unread > working (recently used first) > rest; the current session never first
     typealias E = PaletteOrder.Entry
     let items = [
         E(id: "work-old", urgency: .working, sinceMs: 1, recentRank: 3),
@@ -47,21 +47,21 @@ func selftestStep3() {
     let order2 = PaletteOrder.order(items, current: "wait-old")
     check("palette.current-not-first", order2.first == "wait-new" && order2.last == "wait-old", "\(order2)")
 
-    // 输入条上移量：只占上半截的画面不移；内容到底时移满 46；中间移到刚好露出来
+    // Composer shift: no shift when only the upper half has content; the full 46 when content reaches the bottom; in between just enough to show it
     let cell: CGFloat = 14.5, pad: CGFloat = 12, h: CGFloat = 400, bar: CGFloat = 46
     check("shift.short", BarShift.needed(contentRows: 10, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar) == 0)
-    // 400 pt 高的终端整屏是 25 行（(400-24)/14.5 取整）：写满时底边 374.5，要露出来只需移 21（原来一律 46，多移了 25）
+    // A 400 pt terminal holds 25 rows ((400-24)/14.5 rounded down): when full its bottom is at 374.5, so 21 is enough (it used to be 46, 25 too many)
     let full = BarShift.needed(contentRows: 25, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar)
     check("shift.fullscreen", full == 21, "\(full)")
-    // 上限：算出来超过 46 也只移 46
+    // Upper limit: never more than 46, even if the result is larger
     let cap = BarShift.needed(contentRows: 30, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar)
     check("shift.cap", cap == 46, "\(cap)")
-    // 22 行：底边 12+22*14.5=331，可用 400-46=354 → 不移；24 行：360 → 移 6
+    // 22 rows: bottom 12+22*14.5=331, available 400-46=354 → no shift; 24 rows: 360 → shift 6
     check("shift.edge", BarShift.needed(contentRows: 22, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar) == 0
           && BarShift.needed(contentRows: 24, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar) == 6)
     check("shift.unknown", BarShift.needed(contentRows: 0, cellHeight: cell, padTop: pad, viewHeight: h, bar: bar) == 0)
 
-    // 画面内容行数：最后一行有字的行和光标行取大
+    // Content rows: the larger of the last row with text and the cursor row
     let sm = ScreenModel(cols: 20, rows: 10)
     sm.feed(Data("a\r\nb\r\nc".utf8))
     check("rows.text", sm.contentRows() == 3, "\(sm.contentRows())")
@@ -72,7 +72,7 @@ func selftestStep3() {
     let empty = ScreenModel(cols: 20, rows: 10)
     check("rows.empty", empty.contentRows() == 1, "空屏光标在第 1 行：\(empty.contentRows())")
 
-    // 标签：hc 的 labels 对象 → 改过的名字、对话号；改名事件
+    // Labels: hc's labels object → the changed name and the conversation ID; rename event
     var t = HCTerminal(json: .object(["address": .string("t9"), "name": .string("islet4-a"),
                                       "labels": .object(["islet.title": .string("改过的名字"), "islet.sid": .string("abc")])]))
     check("labels.parse", t.shownName == "改过的名字" && t.claudeSessionId == "abc", "\(t.shownName) \(t.claudeSessionId ?? "nil")")
@@ -81,9 +81,9 @@ func selftestStep3() {
     check("hex", HexArg.encode("/tmp/a b") == "2f746d702f612062", HexArg.encode("/tmp/a b"))
 }
 
-// MARK: - 连 mini：新建会话用的读数（最近用过的目录、补全、历史对话、模型清单）
+// MARK: - Connect to the host: readings for new sessions (recent folders, completion, earlier conversations, models)
 
-/// 只读。日志里只写个数，和 /tmp/islet4 开头的目录（测试目录）；别的目录不打印
+/// Read-only. Logs only counts, and folders starting with /tmp/islet4 (test folders); other folders are not printed
 func cmdStep3(_ o: Opts) async throws {
     let c = try await connectDirect(o)
     let hs = try await HostStats.start(on: c.transport, claudePath: o.claude, hcPath: o.hc)

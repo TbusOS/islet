@@ -1,11 +1,11 @@
 import IsletKit
 import SwiftUI
 
-/// 第一次打开（没有主机、没有会话）：终端岛当舞台。岛本来就管「那台 Mac 上的东西」，
-/// 没有会话时它是空的，占用它不改任何终端的列数。没有会话就没有输入框。
-/// 两张选项卡各写一句那台 Mac 要准备什么；App 不内置 Tailscale。
-/// 第 5 步：SSH 卡在岛里换成一页表单 + 五步检查（HostSetup.swift）；Tailscale 卡是直连表单 + 四步检查
-/// （DirectSetup.swift，第 5 步后一半）；「先看演示」能用。
+/// First launch (no host, no sessions): the terminal island is the stage. The island already stands for what is on the host Mac,
+/// and without sessions it is empty, so using it changes no terminal's columns. No sessions means no composer.
+/// Each of the two option cards says in one sentence what the host Mac needs; the app doesn't include Tailscale.
+/// Step 5: the SSH card turns the island into a form + 5-step check (HostSetup.swift); the Tailscale card is the direct connection form + 4-step check
+/// (DirectSetup.swift, second half of step 5); “Try the Demo First” works.
 struct EmptyStage: View {
     @ObservedObject var model: AppModel
 
@@ -65,7 +65,7 @@ struct EmptyStage: View {
                     OptionCard(
                         tag: "TAILSCALE DIRECT", title: L("Address + Pairing Code"),
                         lines: [L("Tailscale installed on both Macs"), L("Run one command on that Mac")],
-                        hint: L("Run islet-hostd on that Mac; it prints the address and pairing code")) { open(.tailscale) }
+                        hint: L("Run one install command on that Mac; it prints the address and a pairing code")) { open(.tailscale) }
                         .background(DevMarker(id: "option-ts"))
                 }
                 .padding(.top, 6)
@@ -80,7 +80,7 @@ struct EmptyStage: View {
     }
 }
 
-/// 连接方式选项卡：黑岛里抬一层墨色，不用玻璃（玻璃不放在黑岛上）
+/// Option card for a connection type: one layer of ink on the black island, no glass (glass doesn't go on a black island)
 private struct OptionCard: View {
     let tag: String
     let title: String
@@ -94,7 +94,7 @@ private struct OptionCard: View {
     }
 
     var body: some View {
-        // 按钮而不是点按手势：键盘（Tab、空格）也能选，开发脚本合成的点击也认（第 5 步）
+        // A button, not a tap gesture: works from the keyboard (Tab, Space) and with clicks synthesized by the dev script (step 5)
         Button(action: onTap) { card }
             .buttonStyle(.plain)
             .onHover { hovered = $0 }

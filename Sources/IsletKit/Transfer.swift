@@ -1,15 +1,15 @@
 import Foundation
 
-// MARK: - 第 4 步：两台电脑之间传文件、读写 mini 的剪贴板（DESIGN.md 第 20 节）
+// MARK: - Step 4: transferring files between the two computers, reading and writing the host's clipboard (DESIGN.md §20)
 //
-// 全走 hc 的同一条连接（`hc connect`），不另开通道：
-//   本机 → 主机：`terminal.put_begin / put_chunk / put_finish`（文件落在那个终端自己的文件夹，随终端一起删）
-//   主机 → 本机：`machine.exec` 跑 `tail -c +N | head -c M`，一块一块读
-//   主机的剪贴板：`machine.exec` 跑 pbcopy / pbpaste / osascript（E20：SSH 会话和 hc 核心进程都读写得到图形界面那边的剪贴板）
-// 每一块只占线路约 0.35 秒（照 herdr-core `put.rs` 的 next_piece），传文件时打字、终端出字最多多等这么久。
+// Everything uses the one hc connection (`hc connect`), no extra channels:
+//   this Mac → host: `terminal.put_begin / put_chunk / put_finish` (the file goes into that terminal's own folder and is deleted with the terminal)
+//   host → this Mac: `machine.exec` runs `tail -c +N | head -c M`, one piece at a time
+//   host clipboard: `machine.exec` runs pbcopy / pbpaste / osascript (E20: SSH sessions and the hc core process can both access the GUI's clipboard)
+// Each piece holds the line for only about 0.35 s (as next_piece in herdr-core's `put.rs`): the longest typing and output wait during a transfer.
 
-/// 一个文件最大多少：herdr-core 的 terminal.put 上限 8 MB（`put.rs` MAX_BYTES，put_begin 超过就报 invalid_params）。
-/// 取回也用同一个上限：开发时经 Tailscale 上的 SSH 实测约 13 KB/s（DESIGN.md 20.3），8 MB 要十分钟，再大不如让 Claude 按路径在主机上读
+/// Maximum file size: herdr-core's terminal.put stops at 8 MB (`put.rs` MAX_BYTES; above that put_begin returns invalid_params). Fetching has the same
+/// limit: in development SSH over Tailscale measured about 13 KB/s (DESIGN.md §20.3), ten minutes for 8 MB; let Claude read larger ones there by path
 public enum TransferLimits {
     public static let maxBytes = 8 << 20
 
@@ -21,8 +21,8 @@ public enum TransferLimits {
     }
 }
 
-/// 下一块多大：照搬 herdr-core `put.rs` 的 `next_piece`。上一块用了多久减去最快的一次往返 = 真正在传的时间，
-/// 按它算出约 0.35 秒能传多少；最多是上一块的两倍、不超过 1 MB，最少 4 KB
+/// Size of the next piece: a copy of `next_piece` in herdr-core's `put.rs`. Time of the last piece minus the fastest round trip = real sending time;
+/// from that, how much fits into about 0.35 s. At most twice the last piece and 1 MB, at least 4 KB
 public enum PieceSizer {
     public static let first = 4 << 10
     public static let maxPiece = 1 << 20
@@ -80,7 +80,7 @@ public enum TransferError: Error, CustomStringConvertible, Equatable {
 }
 
 extension HCClient {
-    /// `machine.exec`：在主机上跑一个程序（不开终端），回退出码和输出。`timeout` 秒（hc 默认 60，最多 600）
+    /// `machine.exec`: runs a program on the host (no terminal), returns exit code and output. `timeout` in seconds (hc: default 60, maximum 600)
     public func exec(_ argv: [String], input: Data? = nil, env: [String: String] = [:], timeout: Double = 30) async throws -> ExecResult {
         var p: [String: JSONValue] = ["argv": .array(argv.map { .string($0) }), "timeout": .number(timeout)]
         if let input { p["input"] = .string(input.base64EncodedString()) }
@@ -88,8 +88,8 @@ extension HCClient {
         return ExecResult(json: try await call("machine.exec", .object(p), timeout: timeout + 20))
     }
 
-    /// 本机 → 主机：把一个文件分块放到终端旁边（`terminal.put_begin/_chunk/_finish`），返回它在主机上的绝对路径。
-    /// `progress(已传字节)` 每传完一块调一次（传输层线程）。任务取消时发 put_abort，主机上的半截文件会删掉
+    /// This Mac → host: puts a file next to the terminal in pieces (`terminal.put_begin/_chunk/_finish`), returns its absolute path on the host.
+    /// `progress(bytes sent)` is called after each piece (on the transport's thread). Cancelling the task sends put_abort, deleting the partial file
     public func putFile(terminal: String, name: String, data: Data,
                         progress: @escaping @Sendable (Int) -> Void) async throws -> String {
         guard data.count <= TransferLimits.maxBytes else { throw TransferError.tooBig(data.count) }
@@ -123,12 +123,12 @@ extension HCClient {
     }
 }
 
-// MARK: - mini 上的文件：查、读、写（machine.exec）
+// MARK: - Files on the host: stat, read, write (machine.exec)
 
 public struct RemoteFileInfo: Sendable, Equatable {
     public enum Kind: String, Sendable { case file, directory, missing }
     public var kind: Kind
-    /// 解析后的绝对路径（`~/`、相对路径、行号后缀都处理过）
+    /// Resolved absolute path (`~/`, relative paths and line number suffixes have been handled)
     public var path: String
     public var size: Int
     public var name: String { (path as NSString).lastPathComponent }
@@ -141,8 +141,8 @@ public struct RemoteFileInfo: Sendable, Equatable {
 }
 
 public enum RemoteFiles {
-    /// 参数：$1 路径（可以是 ~/…、相对路径、带 :行号[:列号]），$2 相对路径的起点（会话的目录）。
-    /// 输出一行：F<TAB>大小<TAB>绝对路径 / D<TAB>0<TAB>路径 / N<TAB>0<TAB>路径
+    /// Arguments: $1 path (may be ~/…, relative, or end in :line[:column]), $2 base for relative paths (the session's directory).
+    /// Prints one line: F<TAB>size<TAB>absolute path / D<TAB>0<TAB>path / N<TAB>0<TAB>path
     static let statScript = #"""
     p=$1; d=$2
     case "$p" in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; /*) ;; *) [ -n "$d" ] && p=$d/$p ;; esac
@@ -170,8 +170,8 @@ public enum RemoteFiles {
         return RemoteFileInfo(kind: kind, path: p[2], size: Int(p[1]) ?? 0)
     }
 
-    /// 主机 → 本机：分块读，同时最多两块在路上（一块在传、下一块的请求已经发出，往返的空档不浪费）。
-    /// `progress(已收字节)` 在任意线程调
+    /// Host → this Mac: reads in pieces, at most two on the way (one is arriving while the next is already requested, so the round trip isn't wasted).
+    /// `progress(bytes received)` is called on any thread
     public static func read(_ c: HCClient, path: String, size: Int,
                             progress: @escaping @Sendable (Int) -> Void) async throws -> Data {
         guard size <= TransferLimits.maxBytes else { throw TransferError.tooBig(size) }
@@ -203,7 +203,7 @@ public enum RemoteFiles {
                 out.replaceSubrange(off ..< off + d.count, with: d)
                 got += d.count
                 progress(got)
-                // 两块同时在路上时，一块的耗时里含着排在另一块后面的时间：按一半算，免得块越算越小
+                // With two pieces on the way, the time of one includes waiting behind the other: count half of it, or the pieces keep getting smaller
                 base = min(base, took)
                 piece = PieceSizer.next(size: d.count, took: took / 2 + base / 2, base: base)
                 launch()
@@ -212,7 +212,7 @@ public enum RemoteFiles {
         return out
     }
 
-    /// 本机 → 主机的一个临时文件（剪贴板图片用）：分块追加，umask 077。先清空再写
+    /// This Mac → a temporary file on the host (for clipboard images): appended in pieces, umask 077. The file is emptied first
     public static func write(_ c: HCClient, path: String, data: Data, progress: @escaping @Sendable (Int) -> Void) async throws {
         guard data.count <= TransferLimits.maxBytes else { throw TransferError.tooBig(data.count) }
         let r0 = try await c.exec(["/bin/sh", "-c", "umask 077; : > \"$1\"", "sh", path], timeout: 15)
@@ -239,10 +239,10 @@ public enum RemoteFiles {
     }
 }
 
-// MARK: - 终端里 ⌘ 点到的字
+// MARK: - Text ⌘-clicked in the terminal
 
-/// libghostty 认出来的链接（`vendor/ghostty/src/config/url.zig` 的默认正则：网址、绝对路径、./ ../ ~/ 开头的、`a/b.c` 这样的相对路径）。
-/// islet 只管路径：网址交还给系统打开
+/// Links libghostty recognises (default regex in `vendor/ghostty/src/config/url.zig`: URLs, absolute paths, ./ ../ ~/, relative paths like `a/b.c`).
+/// islet only handles paths; URLs are handed back to the system to open
 public enum TerminalLink: Equatable, Sendable {
     case url(String)
     case path(String)
@@ -252,16 +252,16 @@ public enum TerminalLink: Equatable, Sendable {
         let lower = s.lowercased()
         if lower.hasPrefix("file://") { return .path(URL(string: s)?.path ?? String(s.dropFirst(7))) }
         if lower.hasPrefix("file:") { return .path(String(s.dropFirst(5))) }
-        // 带 `://` 的协议（http、ssh、git……）和 url.zig 里另外几个不带 `//` 的
+        // Schemes with `://` (http, ssh, git…) and the few in url.zig without `//`
         if s.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil { return .url(s) }
         for p in ["mailto:", "tel:", "magnet:", "news:", "ssh:"] where lower.hasPrefix(p) { return .url(s) }
         return .path(s)
     }
 }
 
-// MARK: - 剪贴板（两台电脑之间，DESIGN.md 14.2）
+// MARK: - Clipboard (between the two computers, DESIGN.md §14.2)
 
-/// 不同步的剪贴板内容：nspasteboard.org 的三个标记（机密、临时、不是用户复制的）和 1Password 自己的标记（http://nspasteboard.org/）
+/// Content that isn't synced: three nspasteboard.org markers (concealed, transient, not copied by the user), 1Password's own (http://nspasteboard.org/)
 public enum PasteboardPolicy {
     public static let skipTypes = [
         "org.nspasteboard.ConcealedType",
@@ -270,15 +270,15 @@ public enum PasteboardPolicy {
         "com.agilebits.onepassword",
     ]
 
-    /// 返回命中的那个标记（nil = 可以同步）
+    /// Returns the marker that matched (nil = may be synced)
     public static func skipReason(types: [String]) -> String? {
         skipTypes.first { types.contains($0) }
     }
 }
 
-/// mini 剪贴板的读写脚本（osascript 的 JavaScript，主机是 macOS）。E20：SSH 会话里和 hc 核心进程里都能读写图形界面那边的剪贴板
+/// Scripts to read and write the host's clipboard (osascript JavaScript; the host is macOS). E20: works in SSH sessions and in the hc core process
 public enum MiniClipboard {
-    /// `peek`：只回 changeCount 和标记；`pull <临时文件>`：文字直接回，图片写进临时文件回路径，文件回路径列表
+    /// `peek`: only changeCount and markers; `pull <temp file>`: text directly, an image via the temp file (returns its path), files as a path list
     static let script = #"""
     ObjC.import('AppKit');
     function run(argv) {
@@ -309,7 +309,7 @@ public enum MiniClipboard {
     }
     """#
 
-    /// `image <文件>`：图片放进剪贴板；`files <路径>...`：文件放进剪贴板（Finder 里能粘贴）。都回新的 changeCount
+    /// `image <file>`: puts an image on the clipboard; `files <path>...`: puts files on it (can be pasted in Finder). Both return the new changeCount
     static let writeScript = #"""
     ObjC.import('AppKit');
     function run(argv) {
@@ -334,7 +334,7 @@ public enum MiniClipboard {
         public var skip: String?
         public var text: String?
         public var textTruncated: Int?
-        /// 图片在 mini 上的临时文件（读完要删）
+        /// Temporary file with the image on the host (delete after reading)
         public var imagePath: String?
         public var imageBytes: Int?
         public var files: [String]
@@ -351,7 +351,7 @@ public enum MiniClipboard {
         }
     }
 
-    /// JXA 把 NSInteger 桥成字符串（实测 `{"cc":"1","imageBytes":"78"}`，2026-12-19）：数字、字符串两种都认
+    /// JXA bridges NSInteger to a string (tested: `{"cc":"1","imageBytes":"78"}`, 2026-12-19): accept both numbers and strings
     static func number(_ v: JSONValue) -> Int? {
         v.int ?? v.string.flatMap { Int($0) }
     }
@@ -368,13 +368,13 @@ public enum MiniClipboard {
         Content(json: try await runJS(c, script, ["peek"]))
     }
 
-    /// 读 mini 的剪贴板。图片先写进 mini 上的临时文件，调用方再分块取回、删掉
+    /// Reads the host's clipboard. An image is first written to a temporary file on the host; the caller then fetches it in pieces and deletes it
     public static func pull(_ c: HCClient) async throws -> Content {
         let tmp = "/tmp/islet-clip-\(UUID().uuidString.prefix(8)).png"
         return Content(json: try await runJS(c, script, ["pull", tmp]))
     }
 
-    /// 文字写进 mini 的剪贴板（pbcopy，按 UTF-8），回新的 changeCount
+    /// Writes text to the host's clipboard (pbcopy, as UTF-8), returns the new changeCount
     public static func pushText(_ c: HCClient, _ text: String) async throws -> Int {
         let r = try await c.exec(["/bin/sh", "-c", "/usr/bin/pbcopy && /usr/bin/osascript -l JavaScript -e 'ObjC.import(\"AppKit\"); $.NSPasteboard.generalPasteboard.changeCount'"],
                                  input: Data(text.utf8), env: ["LANG": "en_US.UTF-8"], timeout: 20)
@@ -382,7 +382,7 @@ public enum MiniClipboard {
         return Int(r.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
     }
 
-    /// 图片（已经写到 mini 上的 PNG 临时文件）或文件放进 mini 的剪贴板
+    /// Puts an image (a temporary PNG already written to the host) or files on the host's clipboard
     public static func pushImage(_ c: HCClient, path: String) async throws -> Int {
         let v = try await runJS(c, writeScript, ["image", path])
         if let e = v["err"].string { throw TransferError.remote(L("Couldn't put the image on the clipboard: %@", e)) }
@@ -395,11 +395,11 @@ public enum MiniClipboard {
     }
 }
 
-// MARK: - 发给 Claude 的那句话
+// MARK: - The message sent to Claude
 
 public enum AttachmentText {
-    /// 正文后面每个附件一行 `[图1] /绝对路径`（DESIGN.md 8.3 的格式；E1 实测 Claude 按路径读图）。
-    /// 只有附件没有字时，只发这几行
+    /// After the text, one line per attachment: `[Image 1] /absolute/path` (the format in DESIGN.md §8.3; tested in E1: Claude reads images by path).
+    /// With attachments but no text, only these lines are sent
     public static func compose(text: String, files: [(isImage: Bool, path: String)]) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var img = 0, doc = 0

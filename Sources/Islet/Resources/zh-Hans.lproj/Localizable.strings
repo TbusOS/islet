@@ -45,7 +45,7 @@
 "Address + Pairing Code" = "地址 + 6 位配对码";
 "Tailscale installed on both Macs" = "两台 Mac 都装好 Tailscale";
 "Run one command on that Mac" = "在那台 Mac 上跑一条命令";
-"Run islet-hostd on that Mac; it prints the address and pairing code" = "那台 Mac 上运行 islet-hostd，打出地址和配对码";
+"Run one install command on that Mac; it prints the address and a pairing code" = "在那台 Mac 上运行一条安装命令，它会打出地址和配对码";
 "Try the Demo First" = "先看演示";
 
 /* SessionCard.swift */
@@ -546,8 +546,8 @@
 "The pairing code has 6 digits; %@ to go" = "配对码是 6 位数字，还差 %@ 位";
 "Not paired yet" = "还没配对";
 "Run Once on That Mac" = "在那台 Mac 上运行一次";
-"It prints the address, port and a 6-digit pairing code. If the service is already running, run islet-hostd pair for a new code." = "它会打出地址、端口和 6 位配对码。服务已经在跑的话，运行 islet-hostd pair 再要一个码。";
-"islet-hostd has no download link yet: for now, copy it to ~/.local/bin on that Mac. Both Macs need Tailscale on." = "islet-hostd 还没有下载地址：这一版先把它拷到那台 Mac 的 ~/.local/bin。两台都要开着 Tailscale。";
+"It installs a small service that starts at login, then prints the address, port and a 6-digit pairing code. Already installed? ~/.local/bin/islet-hostd pair prints a new code." = "它装一个登录时自动启动的小服务，然后打出地址、端口和 6 位配对码。已经装过的话，运行 ~/.local/bin/islet-hostd pair 就能拿到新的配对码。";
+"Both Macs need Tailscale on." = "两台 Mac 都要开着 Tailscale。";
 "Enter the Address and Port It Prints" = "填它打出的地址和端口";
 "100.x.x.x or mac-mini.your-tailnet.ts.net" = "100.x.x.x 或 mac-mini.你的网名.ts.net";
 "Pairing Code" = "配对码";
@@ -594,3 +594,11 @@
 "Standard" = "标准";
 "Large" = "大";
 "Extra Large" = "特大";
+"READING…" = "读取中…";
+"TOO NARROW · ⌘⇧D SPLITS BELOW" = "太窄，分不了左右 · ⌘⇧D 可以分上下";
+"TOO SHORT · ⌘D SPLITS RIGHT" = "太矮，分不了上下 · ⌘D 可以分左右";
+"NO ROOM · MAKE THE WINDOW BIGGER" = "分不下 · 把窗口拉大一些";
+"NO ROOM · CLOSE A PANE OR ENLARGE THE WINDOW" = "分不下 · 先关掉一格，或把窗口拉大";
+"First message (optional)…" = "第一句话（可以空着）…";
+"First message…" = "第一句话…";
+"DEMO · ADD A HOST TO START SESSIONS" = "演示模式 · 添加主机后才能新建会话";

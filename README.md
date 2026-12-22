@@ -130,34 +130,48 @@ islet has its own SSH client (SwiftNIO SSH) and does not read `~/.ssh/config`.
 Use this when both Macs are on the same [Tailscale](https://tailscale.com)
 network. islet does not include Tailscale; install it on both Macs yourself.
 
-1. Build `islet-hostd` (see [Build from source](#build-from-source)) and copy it
-   to the host as `~/.local/bin/islet-hostd`.
-2. On the host, run:
+1. On the host, run:
 
    ```sh
-   ~/.local/bin/islet-hostd up
+   curl -fsSL https://raw.githubusercontent.com/TbusOS/islet/main/scripts/install-hostd.sh | sh
    ```
 
-   It finds the host's Tailscale address, listens on port 47811, and prints the
-   address, the port and a 6-digit pairing code. Keep it running.
-3. In islet, choose Tailscale direct, enter the address (a 100.x address or the
+   [The script](scripts/install-hostd.sh) downloads `islet-hostd` (one program
+   for Apple silicon and Intel) from this repository's releases, checks its
+   SHA-256, puts it in `~/.local/bin`, and starts it now and at every login. It
+   does not need `sudo`. At the end it prints the host's Tailscale address, the
+   port (47811) and a 6-digit pairing code.
+2. In islet, choose Tailscale direct, enter the address (a 100.x address or the
    MagicDNS name) and the port, and type the pairing code.
 
 The code works once, for 10 minutes, and allows 5 wrong tries. Pairing gives
 islet a long-term token; after that, every connection starts with the token.
-There is no installer or background service for `islet-hostd` yet, so start it
-again after the host restarts.
 
-Other `islet-hostd` commands:
+- **Upgrade**: run the same command again. Paired devices stay paired, and
+  running sessions are not interrupted.
+- **Another port**: `… | sh -s -- --port 5000`. Upgrades keep it.
+- **Tailscale off or a new address**: the service checks every 5 seconds. It
+  stops listening when the Tailscale address is gone and starts again when there
+  is one.
+- **After a restart**: the service starts when you log in to the host's desktop,
+  not before. If someone switches `islet-hostd` off under System Settings →
+  General → Login Items & Extensions, it does not start.
+- **Uninstall**: `~/.local/bin/islet-hostd uninstall`. Add `--purge` to delete the
+  paired devices and logs too.
+
+`~/.local/bin/islet-hostd` commands:
 
 | Command | What it does |
 |---|---|
-| `islet-hostd pair` | Print a new pairing code (the old one stops working) |
-| `islet-hostd devices` | List paired devices |
-| `islet-hostd revoke <device>` / `revoke all` | Revoke a device; its open connections close |
-| `islet-hostd check-listen <address>` | Tell whether an address is allowed for listening, without binding |
-| `islet-hostd serve --listen <address:port>` | Run only the service, for use under your own launchd agent |
-| `islet-hostd version` | Print the version |
+| `status` | Tell whether the service runs, on which address, and where its log is |
+| `pair` | Print a new pairing code (the old one stops working) |
+| `devices` | List paired devices |
+| `revoke <device>` / `revoke all` | Revoke a device; its open connections close |
+| `install` / `uninstall` | Turn the background service on (or restart it) / remove it |
+| `up` | Run in this terminal only, without installing anything |
+| `serve --listen <address:port>` | Run only the service, for use under your own launchd agent |
+| `check-listen <address>` | Tell whether an address is allowed for listening, without binding |
+| `version` | Print the version |
 
 ## Build from source
 
@@ -182,7 +196,8 @@ swift build -c release --product islet-probe
 
 `islet-hostd` targets macOS 26 (the package's deployment target) and the CPU
 architecture of the Mac you build it on; for an Intel host, add
-`--arch x86_64`.
+`--arch x86_64`. To install the one you built, run
+`.build/release/islet-hostd install` on the host.
 
 ## Security and privacy
 

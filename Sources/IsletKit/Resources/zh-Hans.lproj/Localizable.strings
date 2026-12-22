@@ -49,7 +49,7 @@
 "Check the spelling. With Tailscale, make sure Tailscale is on on this Mac and MagicDNS is enabled, or enter the 100.x address directly" = "查一下拼写。用 Tailscale 的话，确认这台 Mac 的 Tailscale 开着、MagicDNS 打开了，或者直接填 100.x 开头的地址";
 "%@:%@ refused the connection" = "%@:%@ 拒绝连接";
 "The machine is online (it answered “refused”)" = "那台机器在线（是它回的「拒绝」）";
-"The islet service isn't running on this port. In Terminal on the host Mac, run `%@` (it prints the address, port and pairing code), or check the port (default %@)" = "islet 服务没在这个端口上运行：在那台 Mac 的终端里运行 `%@`（它会打出地址、端口和配对码），或者核对端口（默认 %@）";
+"The islet service isn't running on this port. Run the install command in Terminal on the host Mac: it installs the service or starts it again, and prints the address and port to enter (default %@). Paired devices stay paired" = "这个端口上没有 islet 的服务。在那台 Mac 的终端里运行安装命令：没装就装上，没在跑就重新启动，还会打出要填的地址和端口（默认 %@）。已经配对的不用重新配对";
 "On the host Mac, turn on System Settings → General → Sharing → Remote Login" = "在那台 Mac 上打开「系统设置 → 通用 → 共享 → 远程登录」";
 "No SSH on port %@. macOS Remote Login uses port 22; or turn on Remote Login on the host Mac" = "端口 %@ 上没有 SSH：macOS 的远程登录在 22 端口；或者在那台 Mac 上打开「远程登录」";
 "%@ isn't responding; it may be asleep" = "%@ 没有回应，可能睡着了";
@@ -88,7 +88,7 @@
 "This is an SSH port. Direct needs the islet-hostd port (default %@); to use SSH, go back and choose SSH" = "这是 SSH 的端口。直连要填 islet-hostd 的端口（默认 %@）；想走 SSH 就回去选 SSH 方式";
 "Wrong port? islet-hostd uses %@ by default; running `%@` on the host Mac prints the address and port it listens on" = "端口填错了？islet-hostd 默认 %@，在那台 Mac 上运行 `%@` 会打出它在听的地址和端口";
 "Connected to %@:%@, but the islet service didn't answer" = "%@:%@ 连上了，但 islet 服务没有回话";
-"There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run `%@` on the host Mac, then click “Retry”" = "中间多半有一层转发（端口转发、代理），后面的 islet-hostd 没在运行：在那台 Mac 上运行 `%@`，再点「重试」";
+"There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run the install command in Terminal on the host Mac to start it, then click “Retry”" = "中间多半有一层转发（端口转发、代理），后面的 islet-hostd 没在运行。在那台 Mac 的终端里运行安装命令把它启动，再点「重试」";
 "%@ no longer accepts this computer's token" = "%@ 不认这台电脑的令牌了";
 "The address is reachable and the islet service is running" = "地址能连通，islet 服务在运行";
 "The token was revoked, or islet-hostd on the host Mac changed its data directory. Run `%@` on the host Mac to get a new 6-digit pairing code, click “Pair Again” and enter it" = "令牌被吊销了，或者那台 Mac 上的 islet-hostd 换过数据目录。在那台 Mac 上运行 `%@` 拿一个新的 6 位配对码，点「重新配对」填进去";

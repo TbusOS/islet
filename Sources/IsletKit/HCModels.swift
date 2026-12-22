@@ -1,10 +1,10 @@
 import Foundation
 
-/// 一条 7501 记录：程序自己说的状态（`schema/hc.openrpc.json` 的 `Status`）。字是程序原话，不翻译。
+/// One 7501 record: the status a program reports about itself (`Status` in `schema/hc.openrpc.json`). The text is the program's own, not translated.
 public struct HCStatus: Sendable, Equatable {
-    /// idle、working、done、blocked、error
+    /// idle, working, done, blocked, error
     public var state: String
-    /// permission、question、auth（只有 blocked 时、并且程序说了才有）
+    /// permission, question, auth (only when blocked, and only if the program says so)
     public var kind: String?
     public var msg: String?
     public var app: String?
@@ -31,7 +31,7 @@ public struct HCStatus: Sendable, Equatable {
     }
 }
 
-/// 一个终端（`schema/hc.openrpc.json` 的 `Terminal`）。只取 islet 用得到的字段。
+/// One terminal (`Terminal` in `schema/hc.openrpc.json`). Only the fields islet uses.
 public struct HCTerminal: Sendable, Equatable, Identifiable {
     public var address: String
     public var name: String?
@@ -48,31 +48,31 @@ public struct HCTerminal: Sendable, Equatable, Identifiable {
     public var reported: Bool
     public var createdMs: UInt64
     public var foregroundName: String?
-    /// 终端里起的那个程序的进程号（`hc run … claude` 时就是 claude）；读数助手用它找会话文件
+    /// pid of the program started in the terminal (for `hc run … claude` that's claude); the stats helper finds the session files with it
     public var pid: Int?
-    /// 前台进程的进程号（程序里又起了别的程序时会变）
+    /// pid of the foreground process (changes when the program starts another one)
     public var foregroundPid: Int?
     public var exitCode: Int?
     public var reason: String?
-    /// 标签（free-form `key=value`，hc 不解释）。islet 用 `islet.title`（改过的名字）、`islet.sid`（Claude 的对话号）
+    /// Labels (free-form `key=value`, not interpreted by hc). islet uses `islet.title` (the new name), `islet.sid` (Claude conversation ID) and `islet.mode` (permission mode)
     public var labels: [String: String] = [:]
 
     public var id: String { address }
     public var displayName: String { name ?? address }
-    /// 卡片上显示的名字：改过名（`islet.title` 标签）就用它，否则用 hc 的名字
+    /// Name shown on the card: the new name if it was renamed (`islet.title` label), otherwise hc's name
     public var shownName: String {
         if let t = labels[Self.titleLabel], !t.isEmpty { return t }
         return displayName
     }
-    /// 新建时记下的 Claude 对话号（`claude --session-id` / `--resume` 用的那个）
+    /// Claude conversation ID recorded at creation (the one passed to `claude --session-id` / `--resume`)
     public var claudeSessionId: String? { labels[Self.sidLabel].flatMap { $0.isEmpty ? nil : $0 } }
     public static let titleLabel = "islet.title"
     public static let sidLabel = "islet.sid"
-    /// islet 新建、接着聊时用的权限模式（只在明确选了模式时打；选「默认」不打，那时启动模式看主机的设置，islet 不知道）
+    /// Permission mode of a session islet created or resumed (set only if a mode was chosen: with Default the host's settings decide, unknown to islet)
     public static let modeLabel = "islet.mode"
 
-    /// 启动时的权限模式：islet 建的看 `islet.mode` 标签，别人建的看 argv 里的 `--permission-mode`。
-    /// 只是启动时的；之后在终端里按 shift+tab 换过就不对了，所以界面以屏幕上读到的为准，这个只在还没读到屏幕时用
+    /// Permission mode at launch: the `islet.mode` label for sessions islet created, `--permission-mode` in argv for others.
+    /// Launch only: shift+tab in the terminal makes it wrong, so the UI goes by what it reads on screen and uses this only until then
     public var launchMode: String? {
         if let m = labels[Self.modeLabel], !m.isEmpty { return m }
         if let i = argv.firstIndex(of: "--permission-mode"), i + 1 < argv.count { return argv[i + 1] }
@@ -110,7 +110,7 @@ public struct HCTerminal: Sendable, Equatable, Identifiable {
         return out
     }
 
-    /// 把一条事件里的变化合进来（`events.rs` / `viewers.rs` 里各 emit 的 data 形状）
+    /// Merges the change in one event (the data shapes emitted in `events.rs` / `viewers.rs`)
     public mutating func apply(type: String, data: JSONValue) {
         switch type {
         case "status":
@@ -153,9 +153,9 @@ public struct HCSnapshot: Sendable {
 }
 
 public struct HCSendResult: Sendable, Equatable {
-    /// 几秒内变成 working 没有；程序不报状态时为 nil
+    /// Whether it turned to working within a few seconds; nil if the program doesn't report status
     public var started: Bool?
-    /// 文字进去那一刻的状态
+    /// Status at the moment the text went in
     public var status: String?
     public var turn: UInt64
 
@@ -166,13 +166,13 @@ public struct HCSendResult: Sendable, Equatable {
     }
 }
 
-/// `events.subscribe` 之后收到的通知
+/// Notifications received after `events.subscribe`
 public enum HCEvent: Sendable, Equatable {
-    /// 某个终端的事实变了：created、lost、restarted、keep、finished、removed、status、turn、title、labels、size、foreground
+    /// A fact about a terminal changed: created, lost, restarted, keep, finished, removed, status, turn, title, labels, size, foreground
     case terminal(type: String, address: String, data: JSONValue, seq: UInt64)
-    /// 每 15 秒一次
+    /// Every 15 seconds
     case heartbeat(seq: UInt64)
-    /// 订阅者落后太多：丢掉积压，给一份新快照
+    /// The subscriber fell too far behind: the backlog is dropped and a new snapshot comes instead
     case missed(HCSnapshot)
     case channelClosed
     case other(method: String, params: JSONValue)
@@ -204,23 +204,23 @@ public enum HCEvent: Sendable, Equatable {
     }
 }
 
-// MARK: - 状态映射（第 1 步第 6 项，DESIGN.md 13.2 规则 3）
+// MARK: - Status mapping (step 1 item 6, DESIGN.md §13.2 rule 3)
 
-/// islet 关心的会话阶段。由 hc 报的状态推出来，卡片和输入框都看它。
+/// The session phases islet cares about. Derived from the status hc reports; cards and the composer both go by it.
 public enum SessionPhase: Sendable, Equatable {
-    /// `blocked kind=permission`：等你批准（msg 形如 `approve Bash: touch x.txt`、`trust this folder`）
+    /// `blocked kind=permission`: waiting for approval (msg looks like `approve Bash: touch x.txt` or `trust this folder`)
     case needsApproval(String)
-    /// `blocked` 没有 kind，或 kind 是 question / auth：「有个问题要你回答」（认不得的提问，去终端回答）
+    /// `blocked` without a kind, or with kind question / auth: "There's a question for you" (a question islet can't parse; answer in the terminal)
     case question(String)
     case working(String?)
-    /// 启动完成在等输入，或者拒绝之后
+    /// Started and waiting for input, or after a denial
     case idle
-    /// 一轮做完。不是终态：后台命令跑完会自己变回 working（E10 第 4 节）
+    /// A turn is done. Not final: it goes back to working by itself when a background command finishes (E10 §4)
     case done
     case error(String)
-    /// 程序退出了
+    /// The program exited
     case finished(String)
-    /// 程序从没报过状态，或状态被清掉并且持续了一段时间
+    /// The program never reported a status, or the status was cleared and stayed that way for a while
     case unknown
 
     public static func from(_ t: HCTerminal) -> SessionPhase? {
@@ -249,7 +249,7 @@ public enum SessionPhase: Sendable, Equatable {
         }
     }
 
-    /// 给日志和测试看的短名
+    /// Short name for logs and tests
     public var tag: String {
         switch self {
         case .needsApproval: return "needsApproval"
@@ -264,9 +264,9 @@ public enum SessionPhase: Sendable, Equatable {
     }
 }
 
-/// 去抖：状态变成 null 时先保留上一个阶段，过 `holdMs` 还是 null 才报 `.unknown`。
-/// 依据：E10 实测信任框关掉后有 86–399 ms 的 null（DESIGN.md 13.2 规则 3），默认等 600 ms。
-/// 只在传进来的队列上用。
+/// Debounce: when the status becomes null, keep the last phase and report `.unknown` only if it's still null after `holdMs`.
+/// Why: E10 measured 86–399 ms of null after the trust prompt closes (DESIGN.md §13.2 rule 3), so the default wait is 600 ms.
+/// Use only on the queue passed in.
 public final class StatusDebouncer: @unchecked Sendable {
     public let holdMs: Int
     private let queue: DispatchQueue
@@ -280,7 +280,7 @@ public final class StatusDebouncer: @unchecked Sendable {
         self.onSettled = onSettled
     }
 
-    /// `phase` 为 nil 表示 hc 报了 null
+    /// A nil `phase` means hc reported null
     public func update(_ address: String, _ phase: SessionPhase?) {
         generation[address, default: 0] += 1
         let gen = generation[address]!
@@ -311,14 +311,14 @@ public final class StatusDebouncer: @unchecked Sendable {
     }
 }
 
-/// 重连后不重复提醒：同一个终端同一次状态（按 status_ms 认）只提醒一次。
+/// No repeated alerts after a reconnect: one alert per terminal and status change (identified by status_ms).
 public final class AlertDeduper: @unchecked Sendable {
     private var seen: [String: String] = [:]
     private let lock = NSLock()
 
     public init() {}
 
-    /// 返回 true 表示这是新的一次「等你 / 做完」，该提醒
+    /// true means this is a new "needs you" or "done", so alert
     public func shouldAlert(address: String, phase: SessionPhase, statusMs: UInt64?) -> Bool {
         let kind: String
         switch phase {
@@ -336,11 +336,11 @@ public final class AlertDeduper: @unchecked Sendable {
     }
 }
 
-// MARK: - 草稿（规则 2）
+// MARK: - Drafts (rule 2)
 
-/// 跟踪 islet 自己经 attach 敲进终端、还没发出去的字数。规则照 herdr 的 `Gate::key`
-/// （`crates/herdr-core/src/input.rs:111-127`）：回车、ctrl+c、ctrl+u 清零，退格减一，可见字符加一。
-/// 只看得到 islet 自己敲的；别的地方（mini 屏幕前）敲的要靠 `ClaudeScreen.inputDraft` 从屏幕上看。
+/// Counts the characters islet itself typed into the terminal through attach and hasn't submitted. Same rules as herdr's `Gate::key`
+/// (`crates/herdr-core/src/input.rs:111-127`): Return, ctrl+c and ctrl+u reset to zero, backspace subtracts one, a visible character adds one.
+/// It sees only what islet typed; text typed elsewhere (at the host Mac itself) has to be read off the screen by `ClaudeScreen.inputDraft`.
 public struct DraftTracker: Sendable {
     public private(set) var count = 0
     private var pasting = false
@@ -361,9 +361,9 @@ public struct DraftTracker: Sendable {
         while i < bytes.count {
             let b = bytes[i]
             if b == 0x1B {
-                // 一块数据最后一个字节是单独的 ESC：当作按了 Esc（herdr input/tests.rs:38）
+                // A lone ESC as the last byte of a chunk counts as pressing Esc (herdr input/tests.rs:38)
                 if i + 1 == bytes.count { i += 1; continue }
-                // 找一个完整的转义序列
+                // Find one complete escape sequence
                 guard let end = Self.escapeEnd(bytes, i) else {
                     pendingEsc = Data(bytes[i...])
                     return
@@ -371,12 +371,12 @@ public struct DraftTracker: Sendable {
                 let seq = Array(bytes[i ..< end])
                 handleEscape(seq)
                 i = end
-                // 老式鼠标上报 ESC [ M 后面跟 3 个字节，不是打字（tests.rs:43）
+                // Old-style mouse report: ESC [ M followed by 3 bytes, not typing (tests.rs:43)
                 if seq == [0x1B, 0x5B, 0x4D] { i = min(bytes.count, i + 3) }
                 continue
             }
             if pasting {
-                // 粘贴里的回车不算提交，但和别的字一样算一个字（input/tests.rs:44：a\rb 记 3）
+                // A return inside a paste doesn't submit, but counts as one character like any other (input/tests.rs:44: a\rb counts 3)
                 if b >= 0x20 || b == 0x0D || b == 0x0A || b == 0x09 {
                     let (n, len) = Self.utf8Scalar(bytes, i)
                     if n >= 0x20 || n == 0x0D || n == 0x0A || n == 0x09 { count += 1 }
@@ -385,7 +385,7 @@ public struct DraftTracker: Sendable {
                 continue
             }
             switch b {
-            case 0x0D, 0x03, 0x15: count = 0 // 回车、ctrl+c、ctrl+u
+            case 0x0D, 0x03, 0x15: count = 0 // Return, ctrl+c, ctrl+u
             case 0x08, 0x7F: count = max(0, count - 1)
             case 0x00 ..< 0x20: break
             default:
@@ -403,7 +403,7 @@ public struct DraftTracker: Sendable {
         let s = String(decoding: seq, as: UTF8.self)
         if s == "\u{1b}[200~" { pasting = true; return }
         if s == "\u{1b}[201~" { pasting = false; return }
-        // CSI u：ESC [ code ; mods u
+        // CSI u: ESC [ code ; mods u
         if s.hasPrefix("\u{1b}["), s.hasSuffix("u") {
             let body = s.dropFirst(2).dropLast()
             let parts = body.split(separator: ";", omittingEmptySubsequences: false)
@@ -411,7 +411,7 @@ public struct DraftTracker: Sendable {
             let modsField = parts.count > 1 ? parts[1].split(separator: ":") : []
             let mods = Int(modsField.first ?? "1") ?? 1
             let event = modsField.count > 1 ? Int(modsField[1]) ?? 1 : 1
-            guard event != 3 else { return } // 松开键不算
+            guard event != 3 else { return } // key release doesn't count
             let m = (mods - 1) & ~0xC0
             switch (code, m + 1) {
             case (13, 1), (3, 1), (21, 1), (99, 5), (117, 5): count = 0
@@ -423,11 +423,11 @@ public struct DraftTracker: Sendable {
         }
     }
 
-    /// 转义序列结束的位置（不含）；不完整返回 nil
+    /// End of the escape sequence (exclusive); nil if incomplete
     static func escapeEnd(_ b: [UInt8], _ i: Int) -> Int? {
         guard i + 1 < b.count else { return nil }
         let n = b[i + 1]
-        if n == 0x1B { return i + 1 } // ESC ESC：前一个是单独的 Esc（tests.rs:45）
+        if n == 0x1B { return i + 1 } // ESC ESC: the first is a lone Esc (tests.rs:45)
         if n == UInt8(ascii: "[") {
             var j = i + 2
             while j < b.count {
@@ -446,7 +446,7 @@ public struct DraftTracker: Sendable {
             }
             return nil
         }
-        return i + 2 // alt+键：不算打字
+        return i + 2 // alt+key: not typing
     }
 
     static func utf8Scalar(_ b: [UInt8], _ i: Int) -> (UInt32, Int) {
@@ -460,11 +460,11 @@ public struct DraftTracker: Sendable {
     }
 }
 
-/// 从 Claude Code 的屏幕文字里看输入行（规则 2 的屏幕侧检查）。
+/// Reads the input line from Claude Code's screen text (the screen side of rule 2).
 public enum ClaudeScreen {
-    /// 输入框里还没发出去的字；空输入行返回 nil。
-    /// Claude Code 2.1.x 的输入框是上下两条 `─` 横线夹着、以 `❯` 开头的一行或几行。
-    /// 只看屏幕上最后一个这样的框。
+    /// Unsent text in the input box; nil for an empty input line.
+    /// In Claude Code 2.1.x the input box is one or more lines between two horizontal `─` rules, starting with `❯`.
+    /// Only the last such box on screen counts.
     public static func inputDraft(_ screen: String) -> String? {
         let lines = screen.components(separatedBy: "\n")
         func isRule(_ l: String) -> Bool {
@@ -484,19 +484,19 @@ public enum ClaudeScreen {
         return text.isEmpty ? nil : text
     }
 
-    /// 读屏幕看到的权限模式
+    /// Permission mode as read from the screen
     public enum ModeReading: Equatable, Sendable {
-        /// 认出来了：manual、acceptEdits、auto、plan、bypassPermissions（和 `--permission-mode` 的取值一样）
+        /// Recognized: manual, acceptEdits, auto, plan, bypassPermissions (same values as `--permission-mode`)
         case known(String)
-        /// 输入框下面有一行，但不是认得的模式（版本变了、临时提示盖住了）：这时不显示，免得显示错的
+        /// There's a line below the input box but not a known mode (other version, or a temporary hint covers it): show nothing rather than a wrong one
         case unknown
     }
 
-    /// 输入框下面那一行说的权限模式（DESIGN.md 22.6）。屏幕上没有输入框（对话框、权限请求）时返回 nil，调用方保留上次读到的。
-    /// Claude Code 2.1.353 实测（logs/step5b/mode/）：
-    ///   `⏸ manual mode on · ? for shortcuts`、`⏵⏵ accept edits on (shift+tab to cycle)`、
-    ///   `⏵⏵ auto mode on (shift+tab to cycle) · /plan to plan first`。
-    /// plan、bypass 两种的写法没实测，按同样的格式猜的；对不上就落到 `.unknown`（不显示），不会显示错
+    /// Permission mode from the line below the input box (DESIGN.md §22.6). nil if there's no input box (dialog, permission prompt): keep the last one.
+    /// Seen in Claude Code 2.1.353 (logs/step5b/mode/):
+    ///   `⏸ manual mode on · ? for shortcuts`, `⏵⏵ accept edits on (shift+tab to cycle)`,
+    ///   `⏵⏵ auto mode on (shift+tab to cycle) · /plan to plan first`.
+    /// The plan and bypass texts are untested guesses in the same format; if they don't match it's `.unknown` (nothing shown), never a wrong mode
     public static func permissionMode(_ screen: String) -> ModeReading? {
         let lines = screen.components(separatedBy: "\n")
         func isRule(_ l: String) -> Bool {
@@ -521,10 +521,10 @@ public enum ClaudeScreen {
         ("⏵⏵ bypass permissions on", "bypassPermissions"),
     ]
 
-    /// 「允许」要按的键：在屏幕上的选项列表里，从 `❯` 所在行移到第一个含 "Yes" 的选项再回车。
-    /// 不能一律按回车：Claude Code 2.1.353 的「Trust this folder?」默认选中的是「No, exit」，
-    /// 按回车 Claude 就退出了（第 1 步 e2e 第一次运行实测，logs/probe/e2e.log）。
-    /// 找不到选项列表或没有 Yes 时返回 nil，界面改为让用户去终端里答。
+    /// Keys for Allow: in the list of options on screen, move from the `❯` line to the first option containing "Yes", then Return.
+    /// A plain Return won't do: in Claude Code 2.1.353 "Trust this folder?" has "No, exit" selected by default,
+    /// and Return makes Claude exit (seen in the first e2e run of step 1, logs/probe/e2e.log).
+    /// nil if there's no list of options or no Yes; the UI then asks the user to answer in the terminal.
     public static func approveKeys(_ screen: String) -> [String]? {
         let lines = screen.components(separatedBy: "\n")
         func isOption(_ l: String) -> Bool {
@@ -537,7 +537,7 @@ public enum ClaudeScreen {
         var bottom = cursor
         while bottom + 1 < lines.count, isOption(lines[bottom + 1]) { bottom += 1 }
         guard let yes = (top ... bottom).first(where: { lines[$0].contains("Yes") }) else { return nil }
-        // 选项之间可能夹着折行的说明；只数像选项的行（数字编号，或和光标行同样缩进）
+        // Wrapped descriptions may sit between options; count only rows that look like options (numbered, or indented like the cursor row)
         let indent = lines[cursor].prefix { $0 == " " }.count
         func optionRow(_ i: Int) -> Bool {
             let l = lines[i]

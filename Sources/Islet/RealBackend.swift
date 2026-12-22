@@ -4,9 +4,9 @@ import GhosttyTerminal
 import IsletKit
 import Security
 
-// MARK: - 日志、钥匙串、主机设置
+// MARK: - Log, Keychain, host settings
 
-/// App 日志：落在 Library/Logs/islet/islet.log（开沙盒时是容器里的 Library）
+/// App log: Library/Logs/islet/islet.log (inside the container's Library when sandboxed)
 enum AppLog {
     static let url: URL = {
         let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -36,10 +36,10 @@ enum AppLog {
     }
 }
 
-/// 连接用的秘密存在钥匙串里 App 自己的条目（通用密码，账户 = 主机的 keyAccount）。两种：
-/// SSH 的私钥字节、Tailscale 直连的长期令牌（第 5 步后一半）。
-/// 服务名按包名分：正式版还是第 1 步的 `local.islet.prototype.ssh-key`（用户已经存着的条目照样读得到），令牌是 `….direct-token`；
-/// 开发版、沙盒测试副本用各自的服务名（`<包名>.ssh-key`、`<包名>.direct-token`），测试时存、删钥匙都碰不到正式版的条目
+/// Connection secrets are the app's own Keychain items (generic passwords, account = the host's keyAccount). Two kinds:
+/// SSH private key bytes, and the long-lived token of a direct connection over Tailscale (second half of step 5).
+/// Service names follow the bundle ID. The release build keeps `local.islet.prototype.ssh-key` from step 1, so items already saved still load, and
+/// uses `….direct-token` for tokens. Dev and sandbox test copies use `<bundle ID>.ssh-key` / `.direct-token`: tests never touch the release items
 enum KeyStore {
     enum Secret: String {
         case sshKey = "ssh-key"
@@ -53,13 +53,13 @@ enum KeyStore {
         return (id == "local.islet.prototype" ? "local.islet.prototype" : id) + "." + k.rawValue
     }
 
-    /// SSH 私钥那一类的服务名（沙盒自检核对它）
+    /// Service name for SSH private keys (the sandbox self-check compares it)
     static let service: String = serviceName(.sshKey)
 
-    /// 这台主机该用哪一类
+    /// Which kind this host uses
     static func secret(for c: HostConfig) -> Secret { c.kind == .tailscale ? .directToken : .sshKey }
 
-    /// 开发用 `--dev-ephemeral`：私钥、令牌只放在内存里，不写钥匙串（测「连接」「删除」时不留下钥匙串条目、不复制私钥）
+    /// Dev `--dev-ephemeral`: keys and tokens stay in memory, not in Keychain (testing Connect and Delete leaves no Keychain items or key copies)
     static var memory: [String: Data]? = CommandLine.arguments.contains("--dev-ephemeral") ? [:] : nil
     static var ephemeral: Bool { memory != nil }
 
@@ -110,27 +110,27 @@ enum KeyStore {
         SecItemDelete(q as CFDictionary)
     }
 
-    /// 按主机的方式读、存、删
+    /// Read, save and delete by the host's connection method
     static func load(for c: HostConfig) -> Data? { load(account: c.keyAccount, kind: secret(for: c)) }
     @discardableResult
     static func save(_ data: Data, for c: HostConfig) -> OSStatus { save(data, account: c.keyAccount, kind: secret(for: c)) }
-    /// 删主机时两类都删（改过方式的主机两类都可能有）
+    /// Deleting a host deletes both kinds (a host whose method was changed may have both)
     static func deleteAll(for c: HostConfig) {
         delete(account: c.keyAccount, kind: .sshKey)
         delete(account: c.keyAccount, kind: .directToken)
     }
 }
 
-/// 主机设置存 UserDefaults；私钥不在这里（钥匙串）。
-/// 第 5 步起是一张表（`islet.hosts`）加「现在连的是哪台」（`islet.activeHost`）。
-/// 第 1 步存的单台（`islet.host`）第一次读时搬进表里；老的那一项不删，回到旧版本照样能用
+/// Host settings are in UserDefaults; the private key is not (it's in Keychain).
+/// Since step 5 this is a list (`islet.hosts`) plus the host in use (`islet.activeHost`).
+/// The single host saved by step 1 (`islet.host`) moves into the list on first read; the old entry stays, so an older version still works
 enum HostStore {
     static let legacyKey = "islet.host"
     static let listKey = "islet.hosts"
     static let activeKey = "islet.activeHost"
     static let selectionKey = "islet.selection"
 
-    /// 开发用 `--dev-ephemeral`：主机表只放在内存里（`--dev-seed-legacy 文件` 先放一份第 1 步格式的老存档，测搬家）
+    /// Dev `--dev-ephemeral`: keep the host list in memory only (`--dev-seed-legacy FILE` first loads a save in step 1's format, to test the move)
     private static var memory: [String: Any]? = {
         guard CommandLine.arguments.contains("--dev-ephemeral") else { return nil }
         var m: [String: Any] = [:]
@@ -150,7 +150,7 @@ enum HostStore {
         guard let d = data(legacyKey), let one = try? JSONDecoder().decode(HostConfig.self, from: d) else {
             return []
         }
-        // 第 1 步的那台：钥匙串账户是主机名（keyAccount 解出来就是它），id 是 legacy-主机名
+        // The host from step 1: its Keychain account is the host's name (what keyAccount decodes to), its id is legacy-<name>
         saveAll([one])
         set(one.id, activeKey)
         AppLog.write("主机设置：把第 1 步存的那台（\(one.name)）搬进主机表")
@@ -166,13 +166,13 @@ enum HostStore {
         set { set(newValue, activeKey) }
     }
 
-    /// 现在要连的那台
+    /// The host to connect to now
     static func load() -> HostConfig? {
         let list = all()
         return list.first { $0.id == activeID } ?? list.first
     }
 
-    /// 加一台或改一台（按 id）
+    /// Adds a host, or replaces the one with the same id
     static func save(_ c: HostConfig) {
         var list = all()
         if let i = list.firstIndex(where: { $0.id == c.id }) { list[i] = c } else { list.append(c) }
@@ -185,9 +185,9 @@ enum HostStore {
     }
 }
 
-/// 开发用（不开沙盒的版本才读得到 ~/.ssh）：
-/// `--dev-host H --dev-user U --dev-key 路径 [--dev-port P] [--dev-fp 指纹] [--dev-hc 路径]`
-/// 直接进真实模式，不写 UserDefaults 和钥匙串。
+/// Dev only (only builds without the sandbox can read ~/.ssh):
+/// `--dev-host H --dev-user U --dev-key PATH [--dev-port P] [--dev-fp FINGERPRINT] [--dev-hc PATH]`
+/// Goes straight to real mode without writing UserDefaults or Keychain.
 enum DevArgs {
     static func value(_ flag: String) -> String? {
         let a = CommandLine.arguments
@@ -195,7 +195,7 @@ enum DevArgs {
         return a[i + 1]
     }
 
-    /// `用户@地址[:端口]`
+    /// `user@host[:port]`
     static func parseTarget(_ s: String) -> SSHTarget? {
         let p = s.split(separator: "@", maxSplits: 1).map(String.init)
         guard p.count == 2 else { return nil }
@@ -212,7 +212,7 @@ enum DevArgs {
         let port = value("--dev-port").flatMap(Int.init) ?? 22
         var cfg = HostConfig(name: "mac mini", ssh: SSHTarget(host: host, port: port, user: user),
                              hcPath: value("--dev-hc") ?? "/Users/\(user)/.local/bin/hc", fingerprint: value("--dev-fp"))
-        // --dev-jump 用户@地址[:端口] [--dev-jump-fp 指纹]：经跳板机连
+        // --dev-jump user@host[:port] [--dev-jump-fp FINGERPRINT]: connect through a jump host
         if let j = value("--dev-jump"), let t = parseTarget(j) {
             cfg.jump = JumpHost(ssh: t, fingerprint: value("--dev-jump-fp"))
         }
@@ -220,23 +220,23 @@ enum DevArgs {
     }
 }
 
-// MARK: - 一个会话的终端
+// MARK: - The terminal of one session
 
-/// 一个会话的终端：libghostty 的宿主喂数据会话 + 屏幕模型（看草稿用）+ 当前的 attach + 它自己的终端视图。
-/// 第 2 步起每个点开过的会话各有一个，切换会话不重新 attach、不重拉第一帧。
-/// 终端视图由盒子自己持有（不是 SwiftUI 建的）：挪到另一格、分屏、关窗再开都只挪位置，不重建视图、不重新 attach（DESIGN.md 第 18 节）。
-/// 不在分屏区的停渲染（`setSurfaceVisible(false)`），字节流照收，喂进解析器（视图还在，不走 1 MiB 的缓存）。
-/// 尺寸：只有显示着的才发 RESIZE，而且同一轮布局变化只发最后一次（`flushResize`）；藏起来的视图不改尺寸、不发，
-/// 等再显示时补一帧（接管尺寸）。
+/// The terminal of one session: libghostty's host-fed session + a screen model (to see drafts) + the current attach + its own terminal view.
+/// Since step 2 every session that was opened has one, so switching sessions doesn't attach again or refetch the first frame.
+/// The box owns the terminal view (SwiftUI doesn't create it): moving to another pane, splitting, or closing and reopening the window only
+/// moves it, with no rebuild and no new attach (DESIGN.md §18). Outside the split area rendering stops (`setSurfaceVisible(false)`) but bytes
+/// still arrive and go to the parser (the view exists, so the 1 MiB cache isn't used). Size: only visible boxes send RESIZE, once per layout pass
+/// with the last size (`flushResize`); a hidden view isn't resized and sends nothing, then sends one when shown again (taking over the size).
 final class TerminalBox: @unchecked Sendable, Identifiable {
     let address: String
     var id: String { address }
     private let lock = NSLock()
     private var _attachment: HCAttachment?
     private var _size: (cols: Int, rows: Int)?
-    /// 最后一次告诉远端的尺寸（attach 带的或 RESIZE 发的）
+    /// The last size the remote was told (by attach or RESIZE)
     private var _sentSize: (cols: Int, rows: Int)?
-    /// 刚进分屏区：下一次 flush 不管尺寸变没变都发一帧，接管尺寸
+    /// Just entered the split area: the next flush sends a RESIZE even if the size is unchanged, to take over the size
     private var _takeover = false
     private var _tracker = DraftTracker()
     private var _passthrough = false
@@ -248,26 +248,26 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
     private var firstPaintSeen = false
     private let screenQ = DispatchQueue(label: "islet.screen")
     private let screen = ScreenModel(cols: 100, rows: 30)
-    /// 主线程：视图报出尺寸（列、行、一格宽高的像素）、attach 结束
+    /// Main thread: the view reported its size (columns, rows, cell width and height in pixels); the attach ended
     var onSize: ((Int, Int, Int, Int) -> Void)?
     var onEnded: ((String) -> Void)?
-    /// 主线程：画面上内容到第几行变了（分屏时输入条按它决定上移多少）、第一次收到字节（量新建会话的耗时）
+    /// Main thread: the last content row changed (in a split it decides how far the input bar shifts the screen up); first bytes (times new sessions)
     var onContentRows: ((ContentExtent) -> Void)?
     var onFirstOutput: (() -> Void)?
-    /// 主线程：屏幕上读到的权限模式变了（输入框下面那一行，DESIGN.md 22.6）
+    /// Main thread: the permission mode read from the screen changed (the line below the input box, DESIGN.md §22.6)
     var onMode: ((ClaudeScreen.ModeReading) -> Void)?
-    /// 只在 screenQ 上碰
+    /// Touched only on screenQ
     private var lastExtent: ContentExtent?
     private var lastMode: ClaudeScreen.ModeReading?
     private var modeScheduled = false
-    /// 主线程上才碰
+    /// Touched only on the main thread
     private var flushPending = false
     private var flushReasons: [String] = []
 
     let session: InMemoryTerminalSession
-    /// 这个会话的终端视图（只在主线程用）。第一次显示时建，之后一直留着，跟着盒子走
+    /// This session's terminal view (main thread only). Created when first shown, then kept with the box
     private(set) var termView: IsletTerminalView?
-    /// 屏幕的缩放（像素换点）。只在主线程调
+    /// Screen scale (pixels to points). Main thread only
     var termViewScale: CGFloat { MainActor.assumeIsolated { termView?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 } }
 
     init(address: String) {
@@ -289,16 +289,16 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         v.controller = GhosttyLook.shared()
         v.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
         v.onKey = { [weak self] in self?.markKey() }
-        // 第 4 步：OSC 52、⌘ 点路径、读选区都经它自己（RealTerminal.swift）。要在 surface 建出来之前设好
+        // Step 4: it handles OSC 52, ⌘-clicked paths and reading the selection itself (RealTerminal.swift). Set before the surface is created
         v.delegate = v
         termView = v
-        // 每个盒子只建一次：挪格子、分屏、换焦点都不该再出现这一行（DESIGN.md 第 18 节的验证就数它）
+        // Once per box: moving panes, splitting or changing focus must not log this line again (the DESIGN.md §18 check counts it)
         AppLog.write("建终端视图 \(address)")
         return v
     }
 
     var size: (cols: Int, rows: Int)? { lock.withLock { _size } }
-    /// 一格字的像素宽高（libghostty 报的）
+    /// Cell width and height in pixels (reported by libghostty)
     var cellPixels: (w: Int, h: Int) { lock.withLock { _cellPx } }
     var attachment: HCAttachment? { lock.withLock { _attachment.flatMap { $0.isEnded ? nil : $0 } } }
     var trackedDraft: Int { lock.withLock { _tracker.count } }
@@ -307,10 +307,10 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
     var resizesSent: Int { lock.withLock { _resizes } }
 
     func setPassthrough(_ on: Bool) { lock.withLock { _passthrough = on } }
-    /// 视图收到真的按键（键盘直通时）：之后 0.5 秒内从终端出来的字节算人敲的
+    /// The view got a real key press (in passthrough): bytes from the terminal in the next 0.5 seconds count as typed by a person
     func markKey() { lock.withLock { _lastKey = Date() } }
 
-    /// 进出分屏区。进来时补一帧 RESIZE 接管尺寸（hc：可写的 viewer 改尺寸就成为管尺寸的那个，`viewers.rs` touch）
+    /// Enters or leaves the split area. Entering sends one RESIZE to take over the size (hc: a writable viewer that resizes owns it, `viewers.rs` touch)
     func setVisible(_ v: Bool) {
         let entered = lock.withLock { () -> Bool in
             let c = _visible != v
@@ -321,7 +321,7 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         if entered { scheduleFlush("进分屏区") }
     }
 
-    /// 等这一轮布局（SwiftUI 更新、视图改尺寸）都落定再发，同一轮只发一次最新的尺寸（UI-PLAN-split.md 第 10 节「每个会话只发最新的」）
+    /// Waits until this layout pass (SwiftUI updates, view resizes) settles, then sends the latest size once (UI-PLAN-split.md §10, latest only)
     private func scheduleFlush(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -353,13 +353,13 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         AppLog.write("RESIZE \(address) \(old.map { "\($0.cols)x\($0.rows)" } ?? "?") → \(s.cols)x\(s.rows)（\(why)）")
     }
 
-    /// 从 libghostty 出来、要发给远端的字节（后台线程，规则 6）
+    /// Bytes from libghostty for the remote (background thread, rule 6)
     private func fromTerminal(_ data: Data) {
         let (att, passthrough, human) = lock.withLock { () -> (HCAttachment?, Bool, Bool) in
             (_attachment, _passthrough, _passthrough && Date().timeIntervalSince(_lastKey) < 0.5)
         }
         guard let att, !att.isEnded else { return }
-        // 鼠标上报和焦点进出：只在键盘直通时转发（Claude Code 开了鼠标跟踪，光标划过终端就会出字节）
+        // Mouse reports and focus in/out: forwarded only in passthrough (Claude Code tracks the mouse: the pointer crossing the terminal emits bytes)
         if !passthrough, Self.isMouseOrFocus(data) { return }
         if human || (passthrough && Self.isMouseOrFocus(data)) {
             lock.withLock { _tracker.consume(data) }
@@ -375,14 +375,14 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         return b[2] == UInt8(ascii: "<") || b[2] == UInt8(ascii: "M") || b[2] == UInt8(ascii: "I") || b[2] == UInt8(ascii: "O")
     }
 
-    /// 人在 islet 里做的输入（清掉草稿、接在后面、开发脚本里的打字）
+    /// Input a person made in islet (clearing a draft, appending to it, typing from dev scripts)
     func sendHuman(_ data: Data) {
         guard let att = attachment else { return }
         lock.withLock { _tracker.consume(data) }
         att.send(data, automatic: false)
     }
 
-    /// 视图的网格变了（后台线程）。藏起来的不发：发了就会把远端改成 islet 的尺寸、抢走别处正在用的那个窗口（am.resumed-passive）
+    /// The view's grid changed (background thread). Hidden ones don't send: islet's size would override a window in use elsewhere (am.resumed-passive)
     private func viewport(cols: Int, rows: Int, cellW: Int, cellH: Int) {
         guard cols > 0, rows > 0 else { return }
         let (changed, visible) = lock.withLock { () -> (Bool, Bool) in
@@ -412,11 +412,11 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         }, onEnd: { [weak self] reason in
             DispatchQueue.main.async { self?.onEnded?(reason) }
         })
-        // attach 时用的尺寸可能已经过时（attach 往返期间视图改了）；藏起来的不发
+        // The attach size may be stale (the view was resized during the round trip); hidden ones don't send
         if visible { scheduleFlush("attach 后核对尺寸") }
     }
 
-    /// 焦点格：发一帧 FOCUS（hc：成为管尺寸的那个；程序开了焦点上报时替它发 ESC[I，`viewers.rs` viewer_focus）
+    /// Focused pane: send FOCUS (hc: it now controls the size; if the program asked for focus reports, hc sends it ESC[I, `viewers.rs` viewer_focus)
     func sendFocus() {
         guard let att = attachment else { return }
         att.focus(true)
@@ -429,7 +429,7 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
             return _bytes == 0
         }
         if first { DispatchQueue.main.async { self.onFirstOutput?() } }
-        // 第一帧是整屏重画（hc 以 CAN + 软复位 + 清屏开头）：用 receiveReplay，不对里面的查询再回一遍（规则 4）
+        // The first frame repaints the whole screen (hc starts with CAN + soft reset + clear): receiveReplay, so its queries aren't answered again (rule 4)
         if firstPaint {
             let reset = lock.withLock { () -> Bool in
                 defer { firstPaintSeen = true }
@@ -447,12 +447,12 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
                 self.lastExtent = ext
                 DispatchQueue.main.async { self.onContentRows?(ext) }
             }
-            // 模式那一行：一阵输出停下来 0.3 秒后读一次（Claude 干活时每秒重画好多次，不用每帧都读）
+            // Mode line: while there is output, read at most every 0.3 seconds (Claude repaints many times a second while working; no need to read every frame)
             if !self.modeScheduled {
                 self.modeScheduled = true
                 self.screenQ.asyncAfter(deadline: .now() + 0.3) {
                     self.modeScheduled = false
-                    // 屏幕上没有输入框（对话框、权限请求）时读不到，保留上次的
+                    // Unreadable when no input box is on screen (a dialog, a permission prompt): keep the last one
                     guard let m = ClaudeScreen.permissionMode(self.screen), m != self.lastMode else { return }
                     self.lastMode = m
                     DispatchQueue.main.async { self.onMode?(m) }
@@ -461,9 +461,9 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
         }
     }
 
-    /// 屏幕上输入框里的草稿（暗色的占位提示和建议不算）
+    /// The draft in the input box on screen (dim placeholders and suggestions don't count)
     func screenDraft() -> String? { screenQ.sync { ClaudeScreen.inputDraft(screen) } }
-    /// 第 4 步开发用：这段字在画面上的第几行、第几格（合成 ⌘ 点路径）
+    /// Step 4, dev only: row and column of this text on screen (to synthesize a ⌘-click on a path)
     func locate(_ s: String) -> (row: Int, col: Int)? { screenQ.sync { screen.locate(s) } }
     func token(row: Int, col: Int) -> String? { screenQ.sync { screen.token(row: row, col: col) } }
     func screenText() -> String { screenQ.sync { screen.text() } }
@@ -477,12 +477,12 @@ final class TerminalBox: @unchecked Sendable, Identifiable {
     }
 }
 
-/// 弱引用（建会话对象时还没有 self）
+/// Weak reference (there's no self yet when the session object is created)
 final class WeakRef<T: AnyObject>: @unchecked Sendable {
     weak var value: T?
 }
 
-// MARK: - 真实模式：把 HostLink 接到界面
+// MARK: - Real mode: connect HostLink to the UI
 
 struct DraftPrompt: Equatable {
     let address: String
@@ -490,7 +490,7 @@ struct DraftPrompt: Equatable {
     let existing: String
 }
 
-/// 只在主线程用。HostLink 的回调都派到主队列（规则 6）。
+/// Main thread only. All HostLink callbacks are dispatched to the main queue (rule 6).
 final class RealBackend {
     weak var model: AppModel? {
         didSet { notifier.model = model }
@@ -501,8 +501,8 @@ final class RealBackend {
     private var link: HostLink?
     private(set) var client: HCClient?
     private let transportBox = LockedBox<HostTransport?>(nil)
-    /// 开发用 `--dev-reconnect-fault noanswer|fp|key|hc`：连上过一次以后，之后的重连都按这种错失败
-    /// （测「主机睡着了」这类只在连上过以后才有的说法；配合 drop 动作断一次）
+    /// Dev `--dev-reconnect-fault noanswer|fp|key|token|hc`: once connected, every later reconnect fails with this error
+    /// (tests messages that exist only after a first connection, such as "the host is asleep"; use the drop action to disconnect once)
     private let devFault = LockedBox<TransportError?>(nil)
     private let configBox: LockedBox<HostConfig>
     private var terminals: [String: HCTerminal] = [:]
@@ -513,21 +513,21 @@ final class RealBackend {
         self?.settled(addr, phase)
     }
     let notifier = Notifier()
-    /// 点开过的会话的终端（地址 → 终端）；boxOrder 是创建顺序，boxRecent 最近看过的在前
+    /// Terminals of the sessions that were opened (address → terminal); boxOrder is creation order, boxRecent is most recently viewed first
     private(set) var boxes: [String: TerminalBox] = [:]
     private var boxOrder: [String] = []
     private var boxRecent: [String] = []
-    /// 藏着（不在分屏区）的盒子最多留几个。分屏区里显示着的不算在内、一个都不放（DESIGN.md 第 18 节）
+    /// How many hidden boxes (outside the split area) to keep. Boxes visible in the split area don't count and are never dropped (DESIGN.md §18)
     static let maxHiddenBoxes = 8
     private var attaching = Set<String>()
     private var lastFocused: String?
     private var pendingAttach: [String: DispatchWorkItem] = [:]
     private var clock: Timer?
     private var devDone = false
-    /// 开发保护：只 attach 名字以这个开头的会话（测试时不碰别人的会话）
+    /// Dev guard: attach only to sessions whose name starts with this (so tests don't touch other sessions)
     private let attachAllow = DevArgs.value("--dev-attach-allow")
 
-    // 读数（第 2 步）
+    // Stats (step 2)
     private var stats: HostStats?
     private var statsStarting = false
     private var statsByPid: [Int: SessionStats] = [:]
@@ -538,29 +538,29 @@ final class RealBackend {
     private var usageTimer: Timer?
     private var usageInFlight = false
     private var usageOnceDone = false
-    /// 每个会话这一轮开始干活的时刻（hc 的 status_ms），「做完」时算这一轮多长
+    /// When each session started working on this turn (hc's status_ms), to tell how long the turn took once it's done
     private var workingSince: [String: UInt64] = [:]
 
-    // 第 3 步
-    /// 「允许」按过的（地址 → 那时的 status_ms）：同一个对话框只发一次键（新建流程替你答信任框 + 批准条，DESIGN.md 18.10 第 2 条）
+    // Step 3
+    /// Allow already pressed (address → status_ms then): one key send per dialog (new-session trust answer + approval bar, DESIGN.md §18.10 item 2)
     private var allowSent: [String: UInt64] = [:]
-    /// 新建时选了「替你回答信任」的会话：建好后 60 秒内碰到信任框就答一次
+    /// Sessions created with "answer the trust prompt for me": answer it once if it shows up within 60 seconds of creation
     private var autoTrust: [String: Date] = [:]
-    /// 新建会话的计时（地址 → 按 ⌘N、按 ↩ 的时刻），日志里写每一段多久
+    /// Timing of new sessions (address → when ⌘N and ↩ were pressed); the log gets the duration of each part
     private var createTiming: [String: (key: Date, submit: Date)] = [:]
-    /// 归档：在跑的先结束，等 finished 再 rm
+    /// Archive: end a running session first, then rm once it's finished
     private var pendingArchive = Set<String>()
-    /// 读数助手读到的 Claude 对话号（`/clear` 后会变，以它为准；会话结束后还留着，「接着聊」用）
+    /// Claude conversation ID read by the stats helper (it changes after `/clear`, and this one wins; kept after the session ends, for Resume)
     private var sidSeen: [String: String] = [:]
-    /// 屏幕上读到的权限模式（地址 → 最后一次读到的）。输入框右边的模式标签以它为准（DESIGN.md 22.6）
+    /// Permission mode read from the screen (address → last one read). The mode label right of the composer follows it (DESIGN.md §22.6)
     private var screenMode: [String: ClaudeScreen.ModeReading] = [:]
-    /// 这次运行里 islet 自己建的会话：读到屏幕之前，启动时给的模式就是它现在的模式
+    /// Sessions islet created in this run: until the screen is read, the launch mode is the current mode
     private var createdHere: Set<String> = []
 
     private(set) var state: HostState = .connecting
     private(set) var stateReason = ""
     private(set) var latencyMs = 0
-    /// 这次启动里连上过：之后「没有回应」多半是那台 Mac 睡着了
+    /// Has been connected since launch: from then on, "not responding" most likely means the host Mac is asleep
     private var wasOnline = false
 
     init(config: HostConfig, key: Data, persist: Bool) {
@@ -575,14 +575,14 @@ final class RealBackend {
                  transport: config.kind == .tailscale ? .tailscale : .ssh, state: state)
     }
 
-    /// 焦点格里那个会话的终端
+    /// Terminal of the session in the focused pane
     var focusedBox: TerminalBox? { model.flatMap { boxes[$0.selection] } }
 
-    /// 报错文案里用的地址：直连是 islet-hostd 的地址和端口
+    /// Address used in error messages: for a direct connection, islet-hostd's address and port
     private var shownTarget: SSHTarget { config.kind == .tailscale ? config.directTarget.asSSHTarget : config.ssh }
 
     func start() {
-        // SSH 是私钥字节；Tailscale 直连是长期令牌（第 5 步后一半）
+        // SSH: private key bytes. Direct connection (Tailscale): the long-lived token (second half of step 5)
         let keyBytes = key
         if config.kind == .tailscale {
             guard !keyBytes.isEmpty else {
@@ -623,17 +623,17 @@ final class RealBackend {
             trBox.set(tr)
             return tr
         }, hooks: hooks)
-        // 开发用：--dev-backoff 秒数，断线后固定等这么久再重连（截断线胶囊、测断线超过 60 秒的提醒）
+        // Dev: --dev-backoff SECONDS, a fixed wait before each reconnect (to capture the disconnect capsule and test the alert after 60 s offline)
         if let b = DevArgs.value("--dev-backoff").flatMap(Double.init) { link?.backoff = [b] }
         link?.start()
-        // 开发用：--dev-drop-after 秒数，到时假装连接断了（走和存活检测判死一样的重连路径）
+        // Dev: --dev-drop-after SECONDS, then act as if the connection dropped (same reconnect path as when the liveness check gives up)
         if let s = DevArgs.value("--dev-drop-after").flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
                 AppLog.write("开发脚本：模拟断线")
                 self?.link?.simulateLoss("开发脚本模拟断线")
             }
         }
-        // 开发用：--dev-allow-after 秒数，到时对选中的会话点「允许」（和锁定行的按钮同一条路径）
+        // Dev: --dev-allow-after SECONDS, then press Allow for the selected session (same path as the button in the locked row)
         if let s = DevArgs.value("--dev-allow-after").flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
                 guard let m = self?.model else { return }
@@ -641,7 +641,7 @@ final class RealBackend {
                 m.allow(m.selection)
             }
         }
-        // 开发用：--dev-deny-after / --dev-interrupt-after 秒数：点「拒绝」/ 输入框的「停止」（都按 esc）
+        // Dev: --dev-deny-after / --dev-interrupt-after SECONDS: press Deny / the composer's Stop (both send esc)
         if let s = DevArgs.value("--dev-deny-after").flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
                 guard let m = self?.model else { return }
@@ -656,11 +656,11 @@ final class RealBackend {
                 m.interrupt(m.selection)
             }
         }
-        // 开发用：--dev-script 文件，从启动开始计时（见 DevScript）
+        // Dev: --dev-script FILE, timed from launch (see DevScript)
         if let path = DevArgs.value("--dev-script") { DevScript.run(path: path, model: model, backend: self) }
         clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.publish() }
         statsTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.pollStats() }
-        // 开发用：--dev-usage-once 连上后只读一次额度，不开 5 分钟的定时器（E13 第 4 次只许跑一次）
+        // Dev: --dev-usage-once reads the quota once after connecting, without the 5-minute timer (run 4 of E13 was allowed only one read)
         if DevArgs.value("--dev-quota-file") == nil, !CommandLine.arguments.contains("--dev-no-usage"),
            !CommandLine.arguments.contains("--dev-usage-once") {
             usageTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshUsage() }
@@ -687,7 +687,7 @@ final class RealBackend {
 
     func retryNow() { link?.retryNow() }
 
-    // MARK: 连接状态
+    // MARK: Connection state
 
     private func linkState(_ s: HostLink.State) {
         switch s {
@@ -710,7 +710,7 @@ final class RealBackend {
         stateReason = reason
         if s != .online {
             client = nil
-            // 读数通道跟着连接一起没了；读数留着，标成过期
+            // The stats channel goes away with the connection; the stats stay, marked stale
             stats?.close()
             stats = nil
             statsStarting = false
@@ -729,7 +729,7 @@ final class RealBackend {
         publish()
     }
 
-    /// 连接层报的错 → 坞和断线胶囊上的一句话加下一步（UI-PLAN-v5 G）
+    /// Connection error → one line plus a next step on the dock and the disconnect capsule (UI-PLAN-v5 G)
     private func connectionError(_ e: Error) {
         let p = HostProblem.from(e, step: .reach, name: config.name, target: shownTarget, jump: config.kind == .ssh ? config.jump?.ssh : nil,
                                  wasOnline: wasOnline, method: config.kind)
@@ -737,7 +737,7 @@ final class RealBackend {
         AppLog.write("连接问题：\(p.kind.rawValue) \(p.title)｜\(p.detail)")
     }
 
-    /// 连上后查一次主机能力：hello 里的版本和功能、系统、有没有人登录图形界面、上传文件放在哪（DESIGN.md 21 节）
+    /// Checks what the host can do, once per connection: version and features from hello, OS, GUI login, where uploads go (DESIGN.md §21)
     private func checkCaps(_ c: HCClient) {
         var caps = HostCaps()
         caps.hostdVersion = (transportBox.get() as? DirectTransport)?.hostdVersion
@@ -790,14 +790,14 @@ final class RealBackend {
             AppLog.write("首次信任主机指纹 \(fp)，以后只认它")
         }
         apply(snapshot: snap)
-        // 重开 App 后按存的布局摆好了格：第一次连上时把格里的会话对上（地址变了按名字找，找不到就空出来）
+        // After a relaunch the panes follow the saved layout: on first connect, match their sessions (new address: by name; not found: empty pane)
         model?.reconcileRestoredLayout(live: terminals.values.filter(\.isLive).map { ($0.address, $0.name ?? "") },
                                        finished: Set(terminals.values.filter { !$0.isLive }.map(\.address)))
         if let devName = DevArgs.value("--dev-select"), !devDone,
            let t = snap.terminals.first(where: { $0.name == devName && $0.isLive }) {
             model?.go(to: t.address)
         }
-        // 重连：每个挂着的终端换一条新的 attach（显示着的接管尺寸，藏着的被动加入）
+        // Reconnect: every mounted terminal gets a new attach (visible ones take over the size, hidden ones join passively)
         for (addr, b) in boxes {
             if terminals[addr]?.isLive == true {
                 attachIfReady(b)
@@ -807,7 +807,7 @@ final class RealBackend {
         }
         layoutChanged()
         startStats()
-        // 断线时暂存的：2 分钟内连上、会话状态没变就补发（UI-PLAN-v5 E 第 5 条）
+        // Stashed while disconnected: sent if we're back within 2 minutes and the session's state is unchanged (UI-PLAN-v5 E item 5)
         if let m = model {
             for (addr, items) in m.tray where items.contains(where: { $0.reason == .offline }) {
                 m.trayAutoSend(addr, when: [.offline], statusMs: terminals[addr]?.statusMs)
@@ -871,7 +871,7 @@ final class RealBackend {
                 }
                 if type == "status" || type == "turn" { statsSoon(0.4) }
                 if type == "finished" {
-                    // 留着终端盒子（最后一帧还在），那一格给「接着聊 / 归档」；attach 自己会结束
+                    // Keep the terminal box (it has the last frame); that pane offers Resume / Archive. The attach ends by itself
                     AppLog.write("会话结束：\(addr) \(terminals[addr]?.reason ?? "")")
                     if pendingArchive.remove(addr) != nil { rmTerminal(addr) }
                 }
@@ -886,7 +886,7 @@ final class RealBackend {
         }
     }
 
-    /// 去抖之后的状态（null 短暂出现不会到这里）
+    /// Status after debouncing (a brief null never gets here)
     private func settled(_ addr: String, _ phase: SessionPhase) {
         let prev = phases[addr]
         phases[addr] = phase
@@ -896,7 +896,7 @@ final class RealBackend {
                                 Date().timeIntervalSince(tm.submit) * 1000, Date().timeIntervalSince(tm.key) * 1000))
             if case .idle = phase { createTiming[addr] = nil }
         }
-        // 新建流程替你回答信任框：只在建好后 60 秒内、只答一次，和批准条共用「允许」的去重
+        // The new-session flow answers the trust prompt: only within 60 seconds of creation, only once, sharing Allow's dedup with the approval bar
         var autoAnswered = false
         if case .needsApproval(let msg) = phase, msg.lowercased().contains("trust"), let t = autoTrust[addr] {
             autoTrust[addr] = nil
@@ -906,7 +906,7 @@ final class RealBackend {
                 autoAnswered = true
             }
         }
-        // 第一次空闲：新会话的第一句（暂存「还没开好」）发出去
+        // First idle: send the new session's first message (stashed as "not ready yet")
         if case .idle = phase, model?.tray[addr]?.contains(where: { $0.reason == .notReady }) == true {
             model?.trayAutoSend(addr, when: [.notReady], statusMs: ms)
         }
@@ -915,7 +915,7 @@ final class RealBackend {
             unread.remove(addr)
         }
         if !phase.isBlocked { notifier.withdraw(addr) }
-        // 第 4 步第 5 条：替你答掉的信任框不提醒（第 3 步这里会弹「等你」横幅、出声、Dock 跳，logs/step3/A-app.log 第 50–51 行）
+        // Step 4 item 5: no alert for a trust prompt answered for you (step 3: a banner, a sound, a Dock bounce; logs/step3/A-app.log lines 50–51)
         if autoAnswered {
             AppLog.write("提醒：\(addr) 的信任框是替你答的，不弹横幅、不出声、Dock 不跳")
         } else if notifier.shouldAlert(address: addr, phase: phase, statusMs: ms) {
@@ -930,7 +930,7 @@ final class RealBackend {
         publish()
     }
 
-    /// 通知正文：权限请求写工具和命令（hc 的原话），提问写问题，出错写原因
+    /// Notification body: tool and command for a permission request (hc's own words), the question, or the reason for an error
     static func alertDetail(_ phase: SessionPhase) -> String {
         switch phase {
         case .needsApproval(let msg):
@@ -944,7 +944,7 @@ final class RealBackend {
         }
     }
 
-    // MARK: 卡片
+    // MARK: Cards
 
     private func publish() {
         guard let model else { return }
@@ -955,7 +955,7 @@ final class RealBackend {
         model.setRealSessions(list)
     }
 
-    /// 读数多久以前：最近一次成功读到的时刻；断线或超过 60 秒没读到就算过期
+    /// How old the stats are: time of the last successful read; stale when disconnected or after 60 seconds without one
     private var statsStale: Bool {
         guard state == .online, let t = lastStatsOK else { return true }
         return Date().timeIntervalSince(t) > 60
@@ -981,7 +981,7 @@ final class RealBackend {
             if let msg, !msg.isEmpty {
                 activity = Activity(verb: "", target: msg)
             } else if let st, st.last == "tool", let tool = st.tool, !tool.isEmpty {
-                // hc 的 working 不带原话：用对话记录里最近一个工具调用
+                // hc's working status has no text: use the latest tool call in the conversation record
                 activity = Activity(verb: tool, target: st.target ?? "")
             }
         case .idle:
@@ -1019,8 +1019,8 @@ final class RealBackend {
         s.hcName = t.name ?? ""
         s.sinceMs = t.statusMs ?? t.createdMs
         s.ended = !t.isLive
-        // 权限模式：屏幕上读到的为准；屏幕上那一行认不出就不显示。还没读到屏幕时，只有这次运行里 islet 自己建的
-        // 会话用启动时的模式（刚启动，没人改过）；别的会话启动后可能被人按 shift+tab 改过，不猜，先不显示
+        // Permission mode: the screen wins; if its mode line isn't recognized, show nothing. Before the screen is read, only sessions islet created in
+        // this run show their launch mode (just started, unchanged). Others may have been changed with shift+tab since: don't guess, show nothing yet
         switch screenMode[t.address] {
         case .known(let m)?: s.permissionMode = m
         case .unknown?: s.permissionMode = nil
@@ -1034,7 +1034,7 @@ final class RealBackend {
     }
 
     static func permission(from msg: String) -> PermissionRequest {
-        // hc 的 msg 形如 `approve Bash: touch ok.txt`、`trust this folder`
+        // hc's msg looks like `approve Bash: touch ok.txt` or `trust this folder`
         var body = msg
         if body.hasPrefix("approve ") { body = String(body.dropFirst(8)) }
         if let r = body.range(of: ": ") {
@@ -1045,7 +1045,7 @@ final class RealBackend {
     }
 
     static func promptLine(_ t: HCTerminal) -> String {
-        // Claude Code 把终端标题设成「✳ 任务名」；没有就显示目录
+        // Claude Code sets the terminal title to "✳ task name"; without one, show the folder
         let title = t.title.trimmingCharacters(in: .whitespaces)
         let cleaned = title.drop { !$0.isLetter && !$0.isNumber && !"/~.".contains($0) }
         if !cleaned.isEmpty, cleaned != "Claude Code" { return String(cleaned) }
@@ -1060,7 +1060,7 @@ final class RealBackend {
         return "\(Int(s / 86400))D"
     }
 
-    // MARK: 读数：模型、上下文、最近一行（主机上的读数助手）
+    // MARK: Stats: model, context, latest line (from the stats helper on the host)
 
     private func startStats() {
         guard stats == nil, !statsStarting, state == .online, let tr = transportBox.get() as? ExecTransport else { return }
@@ -1089,7 +1089,7 @@ final class RealBackend {
         }
     }
 
-    /// 状态或轮次变了：稍后读一次（几条事件挤在一起时只读一次）
+    /// Status or turn changed: read once a little later (several events close together cause one read)
     private func statsSoon(_ delay: Double) {
         guard statsSoon == nil else { return }
         let w = DispatchWorkItem { [weak self] in
@@ -1100,7 +1100,7 @@ final class RealBackend {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
-    /// 每 5 秒一次：助手只回变了的会话，没变时一次往返约 60 字节（logs/step2/stats-*.log）
+    /// Every 5 seconds: the helper returns only sessions that changed; with no changes a round trip is about 60 bytes (logs/step2/stats-*.log)
     private func pollStats(all: Bool = false) {
         guard let h = stats, !h.isClosed, !statsInFlight else {
             if stats == nil { startStats() }
@@ -1139,8 +1139,8 @@ final class RealBackend {
         }
     }
 
-    /// 额度：经读数助手跑 `claude -p /usage`（E13：不花额度），每 5 分钟一次。
-    /// 开发时 `--dev-no-usage` 不跑；`--dev-quota-file 路径` 用文件里的几行当成读到的（不连主机，测界面用）
+    /// Quota: runs `claude -p /usage` through the stats helper (E13: this uses no quota), every 5 minutes.
+    /// In development `--dev-no-usage` skips it, and `--dev-quota-file PATH` takes the lines of a file as the result (no host contact, for UI tests)
     func refreshUsage() {
         if let path = DevArgs.value("--dev-quota-file") {
             let lines = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").components(separatedBy: "\n")
@@ -1179,9 +1179,9 @@ final class RealBackend {
         }
     }
 
-    // MARK: 格和终端
+    // MARK: Panes and terminals
 
-    /// 布局变了（换了会话、分了屏、换了焦点格）：分屏区里的会话要有终端；显示的接管尺寸，藏起来的停渲染
+    /// Layout changed (session, split, focused pane): sessions in the split area need a terminal; shown ones take the size, hidden ones stop rendering
     func layoutChanged() {
         guard let model else { return }
         let visible = model.shownSessions
@@ -1193,14 +1193,14 @@ final class RealBackend {
             boxRecent.removeAll { $0 == f }
             boxRecent.insert(f, at: 0)
             if persist { UserDefaults.standard.set(f, forKey: HostStore.selectionKey) }
-            // 换了焦点格：给它发一帧 FOCUS（UI-PLAN-split.md 第 10 节）
+            // The focused pane changed: send it a FOCUS frame (UI-PLAN-split.md §10)
             if f != lastFocused, visible.count > 1, let b = boxes[f], b.attachment != nil {
                 b.sendFocus()
             }
             lastFocused = f
         }
         for addr in visible where !boxRecent.contains(addr) { boxRecent.append(addr) }
-        // 藏着的最多留 8 个：最久没看的先放掉；分屏区里显示着的一个都不放
+        // Keep at most 8 hidden ones, dropping the least recently viewed first; never drop one that's visible in the split area
         var hidden = boxRecent.filter { !visible.contains($0) && boxes[$0] != nil }
         while hidden.count > Self.maxHiddenBoxes, let victim = hidden.last {
             AppLog.write("藏着的终端太多，放掉最久没看的 \(victim)")
@@ -1226,7 +1226,7 @@ final class RealBackend {
         b.onSize = { [weak self, weak b] cols, rows, cw, ch in
             guard let self, let b else { return }
             self.model?.noteCellSize(widthPx: cw, heightPx: ch, scale: b.termViewScale)
-            // 视图刚出现时尺寸会连着变几次（实测先报 46x19 再报 81x38），等它停 0.3 秒再 attach
+            // When a view first appears its size changes a few times (measured: 46x19, then 81x38), so wait for 0.3 quiet seconds before attaching
             guard b.attachment == nil else { return }
             self.pendingAttach[b.address]?.cancel()
             let w = DispatchWorkItem { [weak self, weak b] in
@@ -1260,8 +1260,8 @@ final class RealBackend {
         boxOrder.append(addr)
     }
 
-    /// 视图报出尺寸、并且连着主机时才 attach：attach 带的尺寸会被 hc 拿去改终端大小。
-    /// 显示着的用普通 attach（接管尺寸）；藏着的（重连时）用 resumed，别处有人在用就不改它的尺寸
+    /// Attach only when the view has reported a size and the host is connected: hc resizes the terminal to the size in the attach.
+    /// Visible ones use a plain attach (takes over the size); hidden ones (on reconnect) use resumed, which keeps the size if it's in use elsewhere
     private func attachIfReady(_ b: TerminalBox) {
         guard boxes[b.address] === b, let c = client, !c.isClosed, let size = b.size, b.attachment == nil,
               !attaching.contains(b.address), terminals[b.address]?.isLive == true else { return }
@@ -1287,7 +1287,7 @@ final class RealBackend {
                                             Date().timeIntervalSince(tm.submit) * 1000, t?.cols ?? 0, t?.rows ?? 0, size.cols, size.rows,
                                             (t?.cols == size.cols && t?.rows == size.rows) ? "（一样，不用改尺寸）" : "（不一样，hc 会改成 attach 的）"))
                     }
-                    // 分屏时焦点格是刚 attach 上的：换焦点那一刻它还没连上，FOCUS 补在这里
+                    // In a split, the focused pane just attached: it wasn't connected yet when it got focus, so send FOCUS here
                     if let m = self.model, m.layout.focusedSession == b.address, m.shownSessions.count > 1, !resumed {
                         b.sendFocus()
                     }
@@ -1302,9 +1302,9 @@ final class RealBackend {
         }
     }
 
-    // MARK: 发送、批准
+    // MARK: Sending and approving
 
-    /// 输入框回车。返回 false 表示没发（输入框里的字留着）
+    /// Return in the composer. false means not sent (the text stays in the composer)
     @discardableResult
     func send(_ addr: String, _ text: String) -> Bool {
         if terminals[addr]?.isLive == false {
@@ -1312,7 +1312,7 @@ final class RealBackend {
             return false
         }
         guard let c = client else {
-            // 断线：放进暂存托盘，2 分钟内连上、状态没变就自动补发（UI-PLAN-v5 E 第 4、5 条）
+            // Disconnected: stash it, and send it automatically if we're back within 2 minutes with the state unchanged (UI-PLAN-v5 E items 4 and 5)
             model?.stash(addr, text, reason: .offline, autoFor: 120)
             model?.notes[addr] = L("Not connected to the host: stashed, and sent once connected")
             return false
@@ -1322,7 +1322,7 @@ final class RealBackend {
             model?.notes[addr] = L("It's waiting for your answer: stashed, and sent after you answer")
             return false
         }
-        // 规则 2：终端输入框里有半句草稿时先拦下来（hc 会等 60 秒再把这句接在草稿后面）
+        // Rule 2: stop here if the terminal's input box has a half-typed draft (hc would wait 60 seconds, then add this message after the draft)
         if let b = boxes[addr] {
             let screenDraft = b.screenDraft()
             let tracked = b.trackedDraft
@@ -1369,11 +1369,11 @@ final class RealBackend {
         guard choice != .cancel, let c = client, let b = boxes[p.address] else { return }
         switch choice {
         case .clear:
-            // ctrl+u 清掉输入行；hc 看到人按了清除键，就只等 200 ms（不等 60 秒）
+            // ctrl+u clears the input line; when hc sees a person press a clear key it waits only 200 ms (not 60 seconds)
             b.sendHuman(Data([0x15]))
             deliver(c, p.address, p.text)
         case .append:
-            // 接在后面：粘贴到 TUI 的输入行里再回车，和草稿一起提交
+            // Append: paste into the TUI's input line, then Return, so it's submitted together with the draft
             b.sendHuman(Data("\u{1b}[200~\(p.text)\u{1b}[201~".utf8))
             if model?.drafts[p.address] == p.text { model?.drafts[p.address] = "" }
             model?.recordHistory(p.address, p.text)
@@ -1383,15 +1383,15 @@ final class RealBackend {
         }
     }
 
-    /// 「允许」：先看屏幕上的选项，按到「Yes」那一项再回车。
-    /// 信任目录的框默认选的是「No, exit」，直接回车 Claude 会退出（e2e 第一次运行实测）
+    /// Allow: read the options on screen, move to "Yes", then Return.
+    /// The trust-folder prompt has "No, exit" selected by default, and a plain Return makes Claude exit (seen in the first e2e run)
     func allow(_ addr: String, auto: Bool = false) {
         guard let c = client else { return }
         guard terminals[addr]?.isLive == true, phases[addr]?.isBlocked == true else {
             AppLog.write("允许 \(addr)：它现在没在等批准，不发键")
             return
         }
-        // 同一个对话框（同一个 status_ms）只按一次：新建流程替你答了信任框，再点批准条就不再发键
+        // Once per dialog (same status_ms): after the new-session flow answered the trust prompt, a click on the approval bar sends no more keys
         let ms = terminals[addr]?.statusMs ?? 0
         if let sent = allowSent[addr], sent == ms {
             AppLog.write("允许 \(addr)：这个对话框（status_ms \(ms)）已经按过了，不再发键\(auto ? "（自动）" : "（批准条）")")
@@ -1426,14 +1426,14 @@ final class RealBackend {
         }
     }
 
-    // MARK: 第 3 步：新建会话、改名、结束、归档、接着聊、暂存补发
+    // MARK: Step 3: new session, rename, end, archive, resume, send stashed messages
 
     func statusMs(_ addr: String) -> UInt64? { terminals[addr]?.statusMs }
 
-    /// mini 上的 claude：添加主机时「Claude」那一步找到的；老设置里没有时按 hc 旁边猜（第 3 步的做法）
+    /// claude on the host: found by the "Claude" step when adding the host; older settings lack it, so guess next to hc (as step 3 did)
     private var claudePath: String { config.claudePath ?? (config.hcPath as NSString).deletingLastPathComponent + "/claude" }
 
-    /// 新建会话：读最近用过的目录（只读主机上 ~/.claude/projects 里的记录）和模型清单
+    /// New session: read recently used folders (only from the records in ~/.claude/projects on the host) and the model list
     func loadNewSessionData() {
         guard let h = stats, !h.isClosed else {
             model?.newSessionData.note = L("The stats helper isn't running yet; recent folders and completion will come later")
@@ -1464,7 +1464,7 @@ final class RealBackend {
         }
     }
 
-    /// WHERE 的路径补全（主机上的目录）
+    /// Path completion for WHERE (folders on the host)
     func complete(_ prefix: String) {
         guard let h = stats, !h.isClosed, !prefix.isEmpty else { return }
         let t0 = Date()
@@ -1482,7 +1482,7 @@ final class RealBackend {
         }
     }
 
-    /// 「接着以前的」：这个目录下的历史对话
+    /// "Resume earlier": past conversations in this folder
     func loadConversations(_ dir: String) {
         guard let h = stats, !h.isClosed, !dir.isEmpty else { return }
         Task { [weak self] in
@@ -1501,8 +1501,8 @@ final class RealBackend {
         }
     }
 
-    /// 建会话：`terminal.run`（= `hc run --bg --no-parent --name 名字 --cwd 目录 claude …`），带上那一格的行列数，
-    /// attach 时尺寸一样就不用改。第一句话不放进命令行（会留在 hc 的记录里），等第一次空闲时用 terminal.send 发
+    /// Creates a session: `terminal.run` (= `hc run --bg --no-parent --name NAME --cwd DIR claude …`) with that pane's columns and rows, so the
+    /// attach needn't resize. The first message stays off the command line (hc would record it); terminal.send sends it at the first idle
     func createSession(form f: NewSessionForm, dirInfo: HostDir, message: String, cols: Int, rows: Int) {
         guard let c = client else {
             model?.newSessionFailed(L("Not connected to the host"))
@@ -1516,8 +1516,8 @@ final class RealBackend {
         var launch = ClaudeLaunch(claudePath: claudePath, start: start, model: o.model.isEmpty ? nil : o.model,
                                   effort: o.effort.isEmpty ? nil : o.effort, permissionMode: o.permission.isEmpty ? nil : o.permission,
                                   worktree: o.worktree && !f.resume && dirInfo.isGit && dirInfo.trusted)
-        // 附件在 herdr-core 的 files 目录里，不在会话目录下：手动授权模式下每读一个都要批准（DESIGN.md 21 节实测），
-        // 所以只放行「读这个目录」一项（不用 --add-dir：它会多弹一个确认框，还放开了写和执行）
+        // Attachments are in herdr-core's files folder, outside the session folder: in manual mode every read needs approval (tested, DESIGN.md §21).
+        // So allow just "read this folder" (not --add-dir: it adds another confirmation prompt and also opens up writing and running)
         launch.allowReadDir = model?.hostCaps.filesDir
         var labels: [String: String] = [:]
         if let sid = launch.sessionId { labels[HCTerminal.sidLabel] = sid }
@@ -1553,7 +1553,7 @@ final class RealBackend {
         }
     }
 
-    /// run 返回的终端先记下（created 事件可能还没到），好马上放进格里
+    /// Records the terminal returned by run at once (the created event may not be here yet), so it can go into a pane right away
     private func adopt(_ t: HCTerminal) {
         if terminals[t.address] == nil {
             order.append(t.address)
@@ -1563,7 +1563,7 @@ final class RealBackend {
         publish()
     }
 
-    /// 改名：hc 没有改名的接口，名字记在标签 `islet.title` 里（hc ls 里还是原来的名字）。改回原名 = 删掉标签
+    /// Rename: hc has no rename call, so the name is in the `islet.title` label (hc ls keeps the old one). Back to the original name = remove the label
     func rename(_ addr: String, to title: String) {
         guard let c = client, let t = terminals[addr] else { return }
         let value = title.isEmpty || title == (t.name ?? "") ? "" : String(title.prefix(60))
@@ -1582,7 +1582,7 @@ final class RealBackend {
         }
     }
 
-    /// 结束（hc：先挂断，再终止，再强杀）
+    /// Ends it (hc: hang up, then terminate, then kill)
     func end(_ addr: String) {
         guard let c = client else { return }
         AppLog.write("结束会话：\(addr)")
@@ -1602,7 +1602,7 @@ final class RealBackend {
         }
     }
 
-    /// 从 hc 的列表里移除（只对结束了的有效）。归档时连同草稿、暂存、认识的会话一起清掉；接着聊换下来的旧终端不清（已经搬走了）
+    /// Removes it from hc's list (finished ones only). Archive also clears drafts, stash and known session; not for one replaced by Resume (they moved)
     private func rmTerminal(_ addr: String, archived: Bool = true) {
         guard let c = client else { return }
         Task { [weak self] in
@@ -1616,7 +1616,7 @@ final class RealBackend {
         }
     }
 
-    /// 会话结束后的「接着聊」：同一目录、同一名字，`claude --resume <对话号>`（沿用原来的模型、思考强度、权限模式）
+    /// Resume an ended session: same folder, same name, `claude --resume <conversation ID>` (keeps the original model, effort and permission mode)
     func continueSession(_ addr: String, pane: Int, cols: Int, rows: Int) {
         guard let t = terminals[addr], !t.isLive else { return }
         let sid = sidSeen[addr] ?? t.claudeSessionId ?? model?.store.known[addr]?.sessionId
@@ -1626,7 +1626,7 @@ final class RealBackend {
         launchContinue(old: addr, name: t.name ?? "", cwd: t.cwd, argv: argv, labels: labels, pane: pane, cols: cols, rows: rows, oldExists: true)
     }
 
-    /// 重开后原来的会话在主机上没了：按存着的目录、对话号、命令接着聊
+    /// The session is gone from the host after a relaunch: resume from the saved folder, conversation ID and command
     func continueKnown(old: String, known k: KnownSession, pane: Int, cols: Int, rows: Int) {
         let argv = ClaudeLaunch.resumeArgv(from: k.argv.isEmpty ? [claudePath] : k.argv, sessionId: k.sessionId)
         var labels: [String: String] = [:]
@@ -1645,7 +1645,7 @@ final class RealBackend {
         Task { [weak self] in
             do {
                 var argv = argv
-                // 那段对话没有记录（一句没说就结束了）：--resume 会报错退出，改成用同一个对话号新开
+                // That conversation has no record (it ended before anything was said): --resume would fail, so start new with the same conversation ID
                 if argv.count >= 3, argv[1] == "--resume", let h, !h.isClosed,
                    let has = try? await h.hasConversation(cwd: cwd, sessionId: argv[2]), !has {
                     argv = ClaudeLaunch.freshArgv(fromResume: argv)
@@ -1668,7 +1668,7 @@ final class RealBackend {
         }
     }
 
-    /// 暂存托盘的 [发送]（和自动补发）：先查一次状态，能发才发；返回 true 表示发出去了（托盘里删掉这条）
+    /// [Send] in the stash tray (and automatic sending): check the state first, send only if possible; true means it was sent (the tray drops it)
     func sendFromTray(_ addr: String, _ text: String, auto: Bool) -> Bool {
         guard let c = client else {
             model?.notes[addr] = L("Not connected to the host yet")
@@ -1690,11 +1690,11 @@ final class RealBackend {
         return true
     }
 
-    // MARK: 第 4 步：传文件、剪贴板（Step4.swift 用）
+    // MARK: Step 4: file transfer, clipboard (used by Step4.swift)
 
     var isOnline: Bool { client != nil && state == .online }
     func isLive(_ addr: String) -> Bool { terminals[addr]?.isLive == true }
-    /// 能自动发新会话的第一句了：开好、在等输入（不在干活、不在等批准）
+    /// A new session's first message can be sent automatically: it has started and waits for input (not working, not waiting for approval)
     func isIdle(_ addr: String) -> Bool {
         switch phases[addr] {
         case .idle?, .done?: return true
@@ -1702,17 +1702,17 @@ final class RealBackend {
         }
     }
 
-    /// 「复制最后一条回复」：读数助手和这个会话的进程号（助手读对话记录尾部，取最后一条带文字的回复全文）。在主线程取，再拿去后台问
+    /// "Copy Last Reply": the stats helper (returns the last reply with text, in full) and this session's pid. Get both on the main thread, ask off it
     func lastReplySource(_ addr: String) -> (HostStats, Int)? {
         guard let pid = terminals[addr]?.pid, let h = stats, !h.isClosed else { return nil }
         return (h, pid)
     }
 
-    // MARK: 开发用：不用键盘把整条路径走一遍
+    // MARK: Dev: walk the whole path without a keyboard
 
-    /// `--dev-type 文字`：attach 好以后当成人在终端里敲这些字（造一个草稿）
-    /// `--dev-send 文字`：再过 2 秒从输入框发这句（走和回车一样的路径）
-    /// `--dev-draft-choice clear|append|cancel`：弹出草稿提示后 1 秒自动选
+    /// `--dev-type TEXT`: after the attach, type this in the terminal as if a person did (makes a draft)
+    /// `--dev-send TEXT`: 2 seconds later, send this from the composer (same path as Return)
+    /// `--dev-draft-choice clear|append|stash|cancel`: choose this 1 second after the draft prompt appears
     private func runDevScript() {
         guard !devDone, let b = focusedBox else { return }
         devDone = true
@@ -1739,7 +1739,7 @@ final class RealBackend {
         }
     }
 
-    /// 开发脚本里的「去名字」：按名字找地址
+    /// "Go to a name" in dev scripts: find the address by name
     func address(named name: String, finished: Bool = false) -> String? {
         if let t = terminals.values.first(where: { $0.name == name && $0.isLive }) { return t.address }
         guard finished else { return nil }
@@ -1749,27 +1749,27 @@ final class RealBackend {
     func simulateLoss() { link?.simulateLoss("开发脚本模拟断线") }
 
     // l10n-ignore-begin: dev status line; log and dump file only
-    /// 开发用：每个终端盒子显示还是藏、连着没有、收了多少字节
+    /// Dev: for each terminal box, visible or hidden, attached or not, bytes received
     func boxesLine() -> String {
         "boxes=\(boxOrder.compactMap { a in boxes[a].map { "\(a):\($0.isVisible ? "显示" : "藏")/attach=\($0.attachment != nil)/收\($0.bytesReceived)B" } })"
     }
     // l10n-ignore-end
 
     // l10n-ignore-begin: dev status line; log only
-    /// 开发用：每个显示着的终端现在的行列数
+    /// Dev: current columns and rows of every terminal; hidden ones are marked
     func sizesLine() -> String {
         boxOrder.compactMap { a in boxes[a].map { "\(a):\($0.size.map { "\($0.cols)x\($0.rows)" } ?? "?")\($0.isVisible ? "" : "(藏)")" } }
             .joined(separator: " ")
     }
     // l10n-ignore-end
 
-    /// 开发用：每个终端发过几次 RESIZE
+    /// Dev: how many times each terminal sent RESIZE
     func resizeCounts() -> String {
         boxOrder.compactMap { a in boxes[a].map { "\(a)=\($0.resizesSent)" } }.joined(separator: " ")
     }
 
     // l10n-ignore-begin: dev: dumps terminal text for verification
-    /// `--dump-terminal 路径`：每 2 秒把选中终端的画面文字写进文件（验证用，Metal 画面截图截不到时靠它）
+    /// `--dump-terminal PATH`: write the selected terminal's screen text to a file every 2 seconds (for checks when a screenshot misses Metal content)
     func startDump(to path: String) {
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -1780,7 +1780,7 @@ final class RealBackend {
             out += "sessions=\((self.model?.sessions ?? []).map { "\($0.id):\($0.name):\($0.status.label)\($0.unread ? "*" : "")" })\n"
             out += "badge=\(NSApp.dockTile.badgeLabel ?? "") recent=\(self.model?.recent.items ?? []) preview=\(self.model?.cyclePreview ?? "nil")\n"
             out += self.boxesLine() + "\n"
-            // 读数只写模型和用量，不写最近一行（那是对话内容，只进界面）
+            // Of the stats, write only model and usage, not the latest line (that's conversation content and only goes to the UI)
             out += "stats=\((self.model?.sessions ?? []).map { "\($0.id):\($0.model)/\($0.effort)/\($0.contextTokens)/\(Int(($0.context * 100).rounded()))%\($0.statsStale ? "/过期" : "")" })\n"
             if let q = self.model?.quota { out += "quota=\(q.windows.map { "\($0.title) \($0.usedPercent)%" }) at=\(q.fetchedAt)\n" }
             out += "offlineSince=\(self.model?.offlineSince.map { "\($0)" } ?? "nil")\n"
@@ -1800,7 +1800,7 @@ final class RealBackend {
     // l10n-ignore-end
 }
 
-/// 跨线程的一个值
+/// A value shared between threads
 final class LockedBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var v: T

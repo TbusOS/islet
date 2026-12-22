@@ -4,14 +4,14 @@ import IsletWire
 import Darwin
 #endif
 
-// MARK: - 起子进程（hc connect，或 /bin/sh -c 命令）
+// MARK: - Starting child processes (hc connect, or a /bin/sh -c command)
 //
-// 用 posix_spawn，不用 Foundation 的 Process：要自己拿三根管子的文件描述符放进 DispatchSource 里读写（好做背压），
-// 还要两个 Process 给不了的设置：
-//  - POSIX_SPAWN_CLOEXEC_DEFAULT：子进程只拿到 0、1、2，拿不到服务正在听的套接字和别的连接（不然 hc 会一直占着端口）
-//  - 把 SIGPIPE 恢复成默认：服务自己忽略 SIGPIPE，忽略的信号会跟着 exec 传下去，子进程写断掉的管子就不会结束了
-// 子进程放进自己的进程组（Ctrl-C 只停服务，不会顺带停掉正在跑的子进程），但结束时只给子进程本身发信号，
-// 不给整个组发：hc connect 有可能顺带起了 herdr-core 的核心进程，不能把它一起结束。
+// posix_spawn instead of Foundation's Process: we need the file descriptors of the three pipes to read and write them with DispatchSource
+// (for backpressure), and two settings Process doesn't offer:
+//  - POSIX_SPAWN_CLOEXEC_DEFAULT: the child gets only 0, 1 and 2, not the listening socket or other connections (or hc would keep the port in use)
+//  - SIGPIPE back to default: the service ignores SIGPIPE, exec passes that on, and a child writing to a broken pipe would then never end
+// The child gets its own process group (Ctrl-C stops only the service, not the children that are running), but when it has to end, the signal goes
+// to the child alone and not to the group: hc connect may have started herdr-core's core process, and that one must not be ended with it.
 
 struct Child {
     let pid: pid_t
@@ -84,8 +84,8 @@ func spawnChild(argv: [String], cwd: String, env: [String: String]) throws -> Ch
     return Child(pid: pid, stdin: inP[1], stdout: outP[0], stderr: errP[0])
 }
 
-/// 连接断了以后收拾子进程：标准输入已经关了，大多数程序（hc connect、读数助手）读到头自己就退；
-/// 2 秒还在发 SIGTERM，再 3 秒还在发 SIGKILL。只给这个进程发，不给进程组发（见文件头）
+/// Cleans up the child after the connection drops: its stdin is already closed, and most programs (hc connect, the stats helper) exit at end of file.
+/// Still there after 2 seconds: SIGTERM; 3 seconds later: SIGKILL. Sent to this process only, not to the process group (see the top of the file)
 func reapLater(_ pid: pid_t, log: @escaping (String) -> Void) {
     DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
         var st: Int32 = 0

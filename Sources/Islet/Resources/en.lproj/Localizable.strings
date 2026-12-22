@@ -45,7 +45,7 @@
 "Address + Pairing Code" = "Address + Pairing Code";
 "Tailscale installed on both Macs" = "Tailscale installed on both Macs";
 "Run one command on that Mac" = "Run one command on that Mac";
-"Run islet-hostd on that Mac; it prints the address and pairing code" = "Run islet-hostd on that Mac; it prints the address and pairing code";
+"Run one install command on that Mac; it prints the address and a pairing code" = "Run one install command on that Mac; it prints the address and a pairing code";
 "Try the Demo First" = "Try the Demo First";
 
 /* SessionCard.swift */
@@ -546,8 +546,8 @@
 "The pairing code has 6 digits; %@ to go" = "The pairing code has 6 digits; %@ to go";
 "Not paired yet" = "Not paired yet";
 "Run Once on That Mac" = "Run Once on That Mac";
-"It prints the address, port and a 6-digit pairing code. If the service is already running, run islet-hostd pair for a new code." = "It prints the address, port and a 6-digit pairing code. If the service is already running, run islet-hostd pair for a new code.";
-"islet-hostd has no download link yet: for now, copy it to ~/.local/bin on that Mac. Both Macs need Tailscale on." = "islet-hostd has no download link yet: for now, copy it to ~/.local/bin on that Mac. Both Macs need Tailscale on.";
+"It installs a small service that starts at login, then prints the address, port and a 6-digit pairing code. Already installed? ~/.local/bin/islet-hostd pair prints a new code." = "It installs a small service that starts at login, then prints the address, port and a 6-digit pairing code. Already installed? ~/.local/bin/islet-hostd pair prints a new code.";
+"Both Macs need Tailscale on." = "Both Macs need Tailscale on.";
 "Enter the Address and Port It Prints" = "Enter the Address and Port It Prints";
 "100.x.x.x or mac-mini.your-tailnet.ts.net" = "100.x.x.x or mac-mini.your-tailnet.ts.net";
 "Pairing Code" = "Pairing Code";
@@ -594,3 +594,11 @@
 "Standard" = "Standard";
 "Large" = "Large";
 "Extra Large" = "Extra Large";
+"READING…" = "READING…";
+"TOO NARROW · ⌘⇧D SPLITS BELOW" = "TOO NARROW · ⌘⇧D SPLITS BELOW";
+"TOO SHORT · ⌘D SPLITS RIGHT" = "TOO SHORT · ⌘D SPLITS RIGHT";
+"NO ROOM · MAKE THE WINDOW BIGGER" = "NO ROOM · MAKE THE WINDOW BIGGER";
+"NO ROOM · CLOSE A PANE OR ENLARGE THE WINDOW" = "NO ROOM · CLOSE A PANE OR ENLARGE THE WINDOW";
+"First message (optional)…" = "First message (optional)…";
+"First message…" = "First message…";
+"DEMO · ADD A HOST TO START SESSIONS" = "DEMO · ADD A HOST TO START SESSIONS";

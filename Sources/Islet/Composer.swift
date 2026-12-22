@@ -1,39 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// 本机输入框：Liquid Glass 面板。打字全在本机，回车才把整段发给远端的 Claude。
-/// 用比例字体和珊瑚色光标，不出现 `>`——和 TUI 自己的输入行是两种"嗓音"。
-/// 选中的会话在等权限时进入锁定行：这是 islet 里唯一能用快捷键回答权限的地方。
-/// 多行时最多长到 10 行，向上叠在终端下沿（由 RootView 用 overlay 摆放），不改终端的列数和行数。
+/// Local composer: a Liquid Glass panel. All typing stays local; only ↩ sends the whole message to Claude on the host.
+/// Proportional font and a coral caret, no `>`: a different "voice" from the TUI's own input line.
+/// While the selected session waits for a permission it becomes a locked row: the only place in islet where shortcuts answer permissions.
+/// Grows to at most 10 lines, upwards over the bottom edge of the terminal (RootView places it in an overlay); terminal rows and columns don't change.
 struct Composer: View {
     let session: Session
     @ObservedObject var model: AppModel
-    /// 分屏时：焦点格底部的那一条输入条（不透明、高 40、圆角 12，叠在格内），窄时按顺序收起（UI-PLAN-split.md 第 3 节）
+    /// Split view: the input bar at the bottom of the focused pane (opaque, 40 high, radius 12); sheds parts when narrow (UI-PLAN-split.md §3)
     var compact = false
-    /// 输入条的宽度（只在分屏时用，决定收起哪些）
+    /// Width of the input bar (split view only; decides which parts to drop)
     var width: CGFloat = .infinity
-    /// 多行时最多长到多高（分屏时不超过这一格终端高度的一半）
+    /// Maximum height with several lines (in split view, at most half of this pane's terminal height)
     var maxHeight: CGFloat = .infinity
-    /// 文本框内容高度（单行 22）
+    /// Height of the text field's content (22 for one line)
     @State private var fieldHeight: CGFloat = 22
 
     private var baseHeight: CGFloat { compact ? Theme.s(40) : Theme.composerHeight }
 
-    /// 输入行高度 = 文本框 + 上下各 15（分屏时各 9）；锁定行、提问行、草稿提示行和直通行固定 52（分屏时 40）
+    /// Row height = text field + 15 above and below (split view: 9); the locked, question, draft and passthrough rows are fixed at 52 (split view: 40)
     private var rowHeight: CGFloat {
         guard session.permission == nil, !model.passthrough, !asking, prompt == nil, !paletteHere, !session.ended else { return baseHeight }
         return min(max(baseHeight, fieldHeight + Theme.s(compact ? 18 : 30)), max(baseHeight, maxHeight))
     }
 
-    // 输入条变窄时的收起顺序：发送提示 → 直通键进 + 菜单 → 模式标签只留图标（UI-PLAN-split.md 第 3 节）
+    // What the input bar drops as it narrows: send hint → passthrough key moves into the + menu → mode tag keeps only its icon (UI-PLAN-split.md §3)
     private var showsHint: Bool { !compact || width >= 600 }
     private var showsKeyboardKey: Bool { !compact || width >= 520 }
     private var modeIconOnly: Bool { compact && width < 470 }
 
-    /// 等你回答、但不是权限请求：去终端里答
+    /// It needs an answer from you, but not to a permission request: answer in the terminal
     private var asking: Bool { session.question != nil && !model.passthrough }
 
-    /// 发送前拦下的草稿（只在它属于这个会话时显示）
+    /// Draft held back before sending (shown only if it belongs to this session)
     private var prompt: DraftPrompt? {
         model.draftPrompt.flatMap { $0.address == session.id ? $0 : nil }
     }
@@ -44,14 +44,14 @@ struct Composer: View {
 
     private var locked: Bool { session.permission != nil || asking || prompt != nil }
 
-    /// ⌘K 打开时：这一条变成查询框，草稿原样留在模型里（Esc 还回）
+    /// While ⌘K is open this bar is the query field; the draft stays in the model as it was (Esc brings it back)
     private var paletteHere: Bool { model.palette != nil && session.id == model.selection }
 
     var body: some View {
         bar
             .overlay(alignment: .bottom) {
-                // 列表、暂存托盘从输入框往上长（不改终端的行列数）
-                // 第 4 步：附件条贴着输入框，暂存托盘在它上面
+                // Lists and the stash tray grow upwards from the composer (terminal rows and columns don't change)
+                // Step 4: the attachment strip sits right on the composer, the stash tray above it
                 VStack(spacing: 6) {
                     if paletteHere {
                         PaletteList(model: model)
@@ -91,7 +91,7 @@ struct Composer: View {
         .frame(height: rowHeight)
         .modifier(ComposerSurface(shape: shape, compact: compact, multiline: rowHeight > baseHeight))
         .overlay {
-            // 锁定时不给玻璃染色（琥珀在玻璃上会变成灰橄榄），改成琥珀描边 + 顶部内侧 14pt 的琥珀渐隐
+            // Locked: don't tint the glass (amber on glass turns grey-olive); use an amber outline plus a 14 pt amber fade inside the top edge
             if locked {
                 LinearGradient(
                     stops: [.init(color: Theme.amber.opacity(0.10), location: 0),
@@ -106,16 +106,16 @@ struct Composer: View {
         .animation(.easeOut(duration: 0.12), value: rowHeight)
     }
 
-    // MARK: 输入
+    // MARK: Input
 
     private var inputRow: some View {
         let text = model.draft(for: session.id)
         let empty = text.wrappedValue.isEmpty
-        // 只有附件没有字也能发
+        // Attachments without text can be sent too
         let hasFiles = !(model.attachments[session.id] ?? []).isEmpty
         let sendState: SendButton.Mode = empty && !hasFiles ? (session.status == .working ? .stop : .idle) : .ready
 
-        // 底对齐：多行时按钮留在最后一行旁边。每个控件占 32 高，文本框上下各留 5
+        // Bottom aligned: with several lines the buttons stay next to the last one. Each control is 32 high; the text field has 5 above and below
         return HStack(alignment: .bottom, spacing: 8) {
             if showsKeyboardKey {
                 Menu {
@@ -128,7 +128,7 @@ struct Composer: View {
                     .frame(height: Theme.s(32))
                     .help(L("Files / Screenshot / Clipboard"))
             } else {
-                // 输入条太窄：直通键收进 + 菜单
+                // Input bar too narrow: the passthrough key moves into the + menu
                 Menu {
                     attachMenu
                     Divider()
@@ -193,7 +193,7 @@ struct Composer: View {
                 .transition(.opacity)
             }
 
-            // 模式不知道（不是 islet 建的、屏幕上还没读到或认不出）就不显示，不猜（DESIGN.md 22.6）
+            // Mode unknown (not created by islet, screen not read yet or not recognised): show nothing, don't guess (DESIGN.md §22.6)
             if let tag = ModeTag(mode: session.permissionMode, iconOnly: modeIconOnly) {
                 tag.frame(height: Theme.s(32))
             }
@@ -221,7 +221,7 @@ struct Composer: View {
         .animation(.easeOut(duration: 0.15), value: empty)
     }
 
-    /// + 菜单（第 4 步）：选文件、截图、粘贴剪贴板、两台电脑的剪贴板
+    /// The + menu (step 4): choose files, screenshot, paste the clipboard, clipboards of the two computers
     @ViewBuilder
     private var attachMenu: some View {
         Button(L("Choose Files…")) { model.chooseFiles(for: session.id) }
@@ -250,7 +250,7 @@ struct Composer: View {
             .background(Circle().fill(Theme.lift))
     }
 
-    // MARK: 直通
+    // MARK: Passthrough
 
     private var passthroughRow: some View {
         HStack(spacing: 10) {
@@ -279,7 +279,7 @@ struct Composer: View {
         .padding(.trailing, 12)
     }
 
-    // MARK: 提问（blocked 没有 kind）
+    // MARK: Question (blocked without a kind)
 
     private func questionRow(_ q: String) -> some View {
         HStack(spacing: 10) {
@@ -309,7 +309,7 @@ struct Composer: View {
         .padding(.trailing, 12)
     }
 
-    // MARK: 发送前发现终端里有半句草稿（规则 2）
+    // MARK: Unsent text found in the terminal before sending (rule 2)
 
     private func draftRow(_ d: DraftPrompt) -> some View {
         HStack(spacing: 10) {
@@ -347,7 +347,7 @@ struct Composer: View {
         .padding(.trailing, 12)
     }
 
-    // MARK: 权限锁定
+    // MARK: Permission lock
 
     private func lockedRow(_ p: PermissionRequest) -> some View {
         HStack(spacing: 10) {
@@ -367,7 +367,7 @@ struct Composer: View {
             if !compact || width >= 560 {
                 Button(L("Deny with Reason…")) {}.buttonStyle(PlainTextButtonStyle())
             }
-            // 分屏的窄输入条（< 520）：键帽收起，快捷键照样有效（悬停提示里写着）
+            // Narrow input bar in split view (< 520): keycaps are dropped, the shortcuts still work (the tooltips mention them)
             Button {
                 model.deny(session.id)
             } label: {
@@ -398,9 +398,9 @@ struct Composer: View {
     }
 }
 
-/// 模式标签：中性色（TUI 里那个紫色的才是 Claude 自己的）
-/// 输入框右边的权限模式标签：读自 Claude Code 终端画面底部那一行（shift+tab 切换的那个）。
-/// 只认得这几种；认不出的不显示
+/// Mode tag: neutral colour (the purple one in the TUI is Claude's own)
+/// Permission mode tag on the right of the composer: read from the bottom line of Claude Code's terminal screen (the one shift+tab switches).
+/// Only these are recognised; anything else isn't shown
 struct ModeTag: View {
     /// SF Symbol standing in for the TUI's ⏸ / ⏵⏵ (neither glyph is in SF Pro or Commit Mono, DESIGN.md §25)
     let icon: String
@@ -436,7 +436,7 @@ struct ModeTag: View {
     }
 }
 
-/// 发送钮：实心，不是玻璃
+/// Send button: solid, not glass
 struct SendButton: View {
     enum Mode { case idle, ready, stop }
     let mode: Mode
@@ -470,22 +470,22 @@ struct SendButton: View {
     }
 }
 
-/// 原生文本框：珊瑚色光标、系统输入法、↩ 发送、⇧↩ 换行；输入法组字时回车交给输入法
+/// Native text view: coral caret, system input methods, ↩ sends, ⇧↩ new line; while an input method is composing, ↩ goes to the input method
 struct ComposerField: NSViewRepresentable {
-    /// 这个输入框属于哪个会话（分屏后每格的输入条各是各的，按会话找，17.13 第 4 条）
+    /// Which session this composer belongs to (in split view every pane has its own input bar, looked up by session; §17.13, item 4)
     let address: String
     @Binding var text: String
-    /// 内容高度，夹在 1 行到 10 行之间；超过 10 行在框内滚动
+    /// Content height, clamped to 1–10 lines; beyond 10 lines it scrolls inside the field
     @Binding var height: CGFloat
-    /// 空着按 ↩ 也算（新建会话：空着只开会话）
+    /// ↩ counts even when empty (new session: empty just starts the session)
     var submitsEmpty = false
-    /// 第 4 步：空着但有附件时 ↩ 也发
+    /// Step 4: ↩ also sends when empty but with attachments
     var canSubmitEmpty: (() -> Bool)? = nil
-    /// 建出来时抢焦点（新建会话的那一条不抢：光标先在 WHERE）
+    /// Takes focus when created (not the one in the new session form: the caret starts in WHERE)
     var grabsFocus = true
-    /// ↑ / ↓（-1 / +1）：返回 true 表示翻了历史（UI-PLAN-v5 E 第 7 条）
+    /// ↑ / ↓ (-1 / +1): returns true if it moved through the history (UI-PLAN-v5 E, item 7)
     var onHistory: ((Int) -> Bool)? = nil
-    /// 空输入框打 `/`：返回 true 表示转给了终端（这个 `/` 不进输入框）
+    /// `/` typed in an empty composer: returns true if it was passed to the terminal (this `/` doesn't go into the composer)
     var onSlash: (() -> Bool)? = nil
     var onSubmit: () -> Void
 
@@ -504,9 +504,9 @@ struct ComposerField: NSViewRepresentable {
         weak var view: NSTextView?
         init(_ v: NSTextView) { view = v }
     }
-    /// 会话 → 它的输入框。终端不在直通却拿到了焦点（点了一下终端）时，敲的字交回这一格的输入框（RealTerminal.swift IsletTerminalView）
+    /// Session → its composer. If a click focuses the terminal without passthrough, keys go to that pane's composer (RealTerminal.swift IsletTerminalView)
     @MainActor private static var fields: [String: Entry] = [:]
-    /// 焦点格里的会话（AppModel 设）
+    /// The session in the focused pane (set by AppModel)
     @MainActor static var focusedAddress: () -> String? = { nil }
 
     @MainActor static func field(for address: String?) -> NSTextView? {
@@ -519,7 +519,7 @@ struct ComposerField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        // 第 4 步：用子类 ComposerTextView（自己接粘贴、拖放）。在子类上调 scrollableTextView()，建出来的文本视图就是子类
+        // Step 4: the subclass ComposerTextView (own paste, drag and drop). Calling scrollableTextView() on it makes the text view that subclass
         let scroll = ComposerTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
@@ -543,7 +543,7 @@ struct ComposerField: NSViewRepresentable {
         tv.string = text
         Self.fields[address] = Entry(tv)
         if !ReviewMode.isOn, grabsFocus {
-            // 刚点了终端（要在终端里选字、⌘C）时不抢焦点；敲的字照样会交回这里
+            // Don't take focus right after a click on the terminal (to select text there, ⌘C); keys still come back here
             DispatchQueue.main.async {
                 guard let w = tv.window else { return }
                 if w.firstResponder is IsletTerminalView, Date().timeIntervalSince(IsletTerminalView.lastClick) < 1 { return }
@@ -557,7 +557,7 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? NSTextView else { return }
-        // 单屏时同一个输入框跟着选中的会话换：登记跟着换
+        // With a single pane the same composer follows the selected session: update its entry too
         if Self.fields[address]?.view !== tv { Self.fields[address] = Entry(tv) }
         (tv as? ComposerTextView)?.address = address
         // Style or text size changed since the view was built (the parent redraws on either)
@@ -581,7 +581,7 @@ struct ComposerField: NSViewRepresentable {
             measure(tv)
         }
 
-        /// 按排版结果算内容高度（含输入法组字中的文字），夹在 1–10 行
+        /// Content height from the layout (including text still being composed by an input method), clamped to 1–10 lines
         func measure(_ tv: NSTextView) {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
@@ -595,7 +595,7 @@ struct ComposerField: NSViewRepresentable {
         }
 
         func textView(_ tv: NSTextView, shouldChangeTextIn range: NSRange, replacementString s: String?) -> Bool {
-            // 粘贴进来的 `/` 不算打了一个 `/`（第 19.12 节第 3 条）
+            // A pasted `/` doesn't count as typing one (§19.12, item 3)
             if s == "/", tv.string.isEmpty, !tv.hasMarkedText(), (tv as? ComposerTextView)?.pastingText != true,
                let f = parent.onSlash, f() { return false }
             return true
@@ -603,7 +603,7 @@ struct ComposerField: NSViewRepresentable {
 
         func textView(_ tv: NSTextView, doCommandBy selector: Selector) -> Bool {
             if selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)) {
-                // 输入框为空（或正在翻）时翻历史；有字时只移动光标
+                // Browse the history when the composer is empty (or already browsing); with text, only move the caret
                 guard let h = parent.onHistory, !tv.hasMarkedText() else { return false }
                 let handled = h(selector == #selector(NSResponder.moveUp(_:)) ? -1 : 1)
                 if handled {
@@ -625,8 +625,8 @@ struct ComposerField: NSViewRepresentable {
     }
 }
 
-/// 输入框的底：单屏是玻璃（多行时垫一层纯黑，免得终端的字从玻璃后面透出来和草稿叠在一起）；
-/// 分屏时叠在黑色的终端上，玻璃会透出终端的字，改成不透明：黑上抬一层墨色 α0.07（UI-PLAN-split.md 第 3 节）
+/// Composer background: glass with a single pane (solid black behind it for several lines, or terminal text would show through onto the draft);
+/// in split view it lies on the black terminal and glass would show its text, so it is opaque: black raised by ink α0.07 (UI-PLAN-split.md §3)
 struct ComposerSurface<S: Shape>: ViewModifier {
     let shape: S
     let compact: Bool
@@ -645,11 +645,11 @@ struct ComposerSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// 输入框的文本视图（第 4 步）：⌘V 先看剪贴板里是什么，图片、文件变成附件，字照常进来；拖进来的文件、图片也变成附件。
-/// 读写都经 LocalClip（开发时是单独的测试剪贴板）
+/// The composer's text view (step 4): ⌘V checks the clipboard: images and files become attachments, text goes in. Dropped files and images too.
+/// Reads and writes go through LocalClip (a separate test pasteboard during development)
 final class ComposerTextView: NSTextView {
     var address = ""
-    /// 正在粘贴：这时进来的 `/` 不进直通
+    /// Pasting: a `/` that comes in now doesn't start passthrough
     private(set) var pastingText = false
 
     func insertPasted(_ s: String) {

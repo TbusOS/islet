@@ -1,25 +1,25 @@
 import IsletKit
 import SwiftUI
 
-/// 终端岛（一格）：纯黑不透明（纯黑是唯一在 sRGB 和 P3 里数值相同的颜色，和 libghostty 的画面没有接缝）。
-/// 演示模式里面是静态模拟的原版 Claude Code 界面；真实模式的终端由 `TerminalStage`（AppKit）摆在这块黑底的终端区上面，
-/// 这里只画标题条、黑底和占位字（DESIGN.md 第 18 节：终端视图不交给 SwiftUI 建，挪格子不重建）。
+/// The terminal island (one pane): opaque pure black (the only colour with equal values in sRGB and P3, so no seam with libghostty's drawing).
+/// Demo mode: a static imitation of the original Claude Code UI inside. Real mode: `TerminalStage` (AppKit) puts the terminal over the black area
+/// and this view only draws title strip, black base and placeholder text (DESIGN.md §18: terminal views aren't SwiftUI's, moving panes doesn't rebuild them).
 struct TerminalIsland: View {
     let session: Session
-    /// 本机输入框有草稿时，终端底部渐暗，TUI 自己的输入行退到远处（真实模式的渐暗由分屏区的上层画，压在终端上面）
+    /// With a draft in the composer the terminal's bottom dims and the TUI's own input line recedes (real mode: drawn by the split area's top layer)
     let dimmed: Bool
     var real = false
-    /// 真实模式：这个会话有没有终端盒子（没有时写「正在接入终端…」）
+    /// Real mode: whether this session has a terminal box (without one it says “Attaching to terminal…”)
     var hasTerminal = false
-    /// 分屏时标题条多出来的东西；单屏为 nil，和原来一样
+    /// Extra parts of the title strip in split view; nil for a single pane, as before
     var pane: PaneStrip? = nil
-    /// 标题条右边的一句提示（在干活时按了一下 Esc：「再按一次 Esc 中断」）
+    /// A hint on the right of the title strip (after one Esc while it is working: “Press Esc again to interrupt”)
     var hint: String? = nil
     var onClosePane: () -> Void = {}
     var onZoomChip: () -> Void = {}
-    /// 描边：真实模式由上层画（要压在终端视图上面）
+    /// Outline: in real mode the layer above draws it (it must be over the terminal view)
     var drawsStroke = true
-    /// 单屏时报告位置给靠岸桥
+    /// With a single pane, report the position to the docking bridge
     var reportsAnchor = true
 
     private var shape: RoundedRectangle {
@@ -69,8 +69,8 @@ extension TerminalIsland {
     }
 }
 
-/// 断线胶囊：终端岛顶上居中。写断了多久、几秒后重连，给一个「现在重试」。
-/// 只在断线时挂一个每秒一次的时钟，连着时不走字（DESIGN.md 12.5 第 1 行、UI-PLAN-v5 G）
+/// Disconnect capsule: centered at the top of the terminal island. Says how long it has been down and when it reconnects, with a “Retry Now” button.
+/// The once-a-second clock exists only while disconnected; nothing ticks while connected (DESIGN.md §12.5 row 1, UI-PLAN-v5 G)
 struct DisconnectCapsule: View {
     let host: HostInfo
     let reason: String
@@ -94,7 +94,7 @@ struct DisconnectCapsule: View {
                         .font(Theme.ui(12).monospacedDigit())
                         .foregroundStyle(Theme.t3)
                 }
-                // 重试也好不了的（指纹变了、私钥被拒）：给「修复…」，不给「现在重试」
+                // Retrying can't help (fingerprint changed, key rejected): offer “Fix…” instead of “Retry Now”
                 if let p = problem, !p.retryHelps {
                     Button(L("Fix…"), action: onFix)
                         .buttonStyle(PlainTextButtonStyle())
@@ -138,7 +138,7 @@ struct DisconnectCapsule: View {
     }
 }
 
-/// 底部 48pt 保持 α0.50，上面 16pt 过渡到 0（三行字：模式行、输入行、分隔线都被压到同样的暗度）
+/// The bottom 48pt stay at α0.50, the 16pt above fade to 0 (three lines, mode line, input line and divider, are dimmed equally)
 struct DraftDim: View {
     var body: some View {
         VStack(spacing: 0) {
@@ -150,25 +150,25 @@ struct DraftDim: View {
     }
 }
 
-/// 分屏时每格标题条多出来的东西（UI-PLAN-split.md 第 6 节）
+/// Extra parts of each pane's title strip in split view (UI-PLAN-split.md §6)
 struct PaneStrip: Equatable {
-    /// 最左 5×5 的色点：会话小人的体色（悬停变成 ×，点了收起这一格）
+    /// The dot at the far left: the body colour of the session's islander (becomes × on hover; a click closes this pane)
     var dot: Color
-    /// 焦点格的名字用 t1，其余用 t3
+    /// The focused pane's name uses t1, the others t3
     var focused: Bool
-    /// 偏挤时的读数，如 `70×16`；舒适时 nil
+    /// Size readout when the pane is tight, e.g. `70×16`; nil when there is room
     var tight: String?
-    /// 放大时标题条右端的 `1/3`，点它还原
+    /// `1/3` at the right end of the title strip while zoomed; click it to restore
     var zoom: String?
     var passthrough: Bool
-    /// 一次性反馈，如 `NO ROOM · MIN 60×12`
+    /// One-time feedback, e.g. `TOO NARROW · ⌘⇧D SPLITS BELOW`
     var feedback: String?
 }
 
-/// 标题条：中心与红绿灯对齐（y = 26）。左边是"这是谁"，右边是"它用什么、还剩多少"。
-/// 不放吉祥物、不放状态药丸——它们在卡片上，选中的卡就在旁边通过桥连着。
-/// 窗口窄时按顺序收起：PR 号 → `270K/1M` → 思考强度 → 分支截断（最小宽度 1040 时实测会折行）。
-/// 分屏时格更窄，再接着收：分支 → 模型 → 上下文的格子条（UI-PLAN-split.md 第 6 节）
+/// Title strip: its center lines up with the window buttons (y = 26). Left: which session this is; right: what it runs on and how much is left.
+/// No islander and no status pill here: they are on the card, and the selected card is right beside it, joined by the bridge.
+/// In a narrow window parts go in this order: PR number → `270K/1M` → effort → branch truncated (measured: it wraps at the minimum width of 1040).
+/// Split panes are narrower and go on: branch → model → the context meter (UI-PLAN-split.md §6)
 struct TitleStrip: View {
     let session: Session
     var pane: PaneStrip? = nil
@@ -192,7 +192,7 @@ struct TitleStrip: View {
         .padding(.horizontal, 16)
     }
 
-    /// 「· 读数 3 分钟前」：只在真实模式有读数时写
+    /// “ · read 3 min ago”: only in real mode when there are readings
     private var statsAge: String {
         guard let t = session.statsAt else { return "" }
         let s = Int(Date().timeIntervalSince(t))
@@ -292,7 +292,7 @@ struct TitleStrip: View {
             }
             paneTrail
 
-            // 真实模式还拿不到模型和上下文（后面的步骤接），先不显示这一组
+            // Hidden until the model is known: in real mode it comes with the first host reading
             if !session.model.isEmpty {
             HStack(spacing: 14) {
                 // Model name only: the coral ✻ that used to sit in front is Claude's mark and made islet look official
@@ -322,7 +322,7 @@ struct TitleStrip: View {
             .readout(.label)
             .lineLimit(1)
             .fixedSize()
-            // 读数过期（断线、或 1 分钟没读到）：变暗，悬停写多久以前
+            // Stale readings (disconnected, or none for 1 minute): dimmed, the tooltip says how old they are
             .opacity(session.statsStale ? 0.45 : 1)
             }
         }
@@ -330,11 +330,11 @@ struct TitleStrip: View {
     }
 }
 
-// MARK: - 静态终端内容
+// MARK: - Static terminal content
 
-/// 终端配色。背景、前景、光标与 ghostty 调色板一致；
-/// TUI 自己的颜色是 Claude Code 深色主题的近似值（凭记忆取，未从程序里核对）。
-/// 接入真终端后这一整段模拟会删掉，颜色由 Claude Code 自己画。
+/// Terminal colours. Background, foreground and cursor match the ghostty palette;
+/// the TUI's own colours approximate Claude Code's dark theme (from memory, not checked against the program).
+/// Only demo mode and screenshots use this imitation; in a real session Claude Code draws its own colours.
 enum TUI {
     // Native style: a light set for light mode (Claude Code's light theme, approximated) and a dark grey one
     private static var n: Bool { Theme.native }

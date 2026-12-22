@@ -7,13 +7,15 @@ import Darwin
 import Glibc
 #endif
 
-// MARK: - 数据目录：配对码和已配对的设备
+// MARK: - Data directory: the pairing code and the paired devices
 //
-// 默认 ~/.local/state/islet-hostd（和 herdr-core 的 ~/.local/state/herdr-core 放在一起），目录 700，文件 600。
-//   pairing.json  现在这个配对码：只存 SHA-256(盐 + 码)、到期时间、还能试几次。用一次就删
-//   devices.json  已配对的设备：设备号、名字、令牌的 SHA-256、配对时间、最近一次连的时间和来源
-//   lock          读改写之前先 flock，服务（多条连接）和命令行（pair、revoke）不会互相盖掉
-// 令牌和配对码本身不落盘、不写日志：令牌只在配对成功那一次的回应里出现。
+// ~/.local/state/islet-hostd by default (next to herdr-core's ~/.local/state/herdr-core), directory 700, files 600.
+//   pairing.json  the current pairing code: only SHA-256(salt + code), when it expires and how many tries are left. Deleted once used
+//   devices.json  paired devices: device ID, name, SHA-256 of the token, when it was paired, when and from where it last connected
+//   lock          flock before every read-modify-write, so the service (many connections) and the commands (pair, revoke) don't overwrite each other
+//   listen.json   where the service listens (for `pair` and `status` to print)
+//   service.lock  held by the running service; see serviceRunning()
+// The token and the pairing code themselves are never written to disk or logged: the token appears only in the response to a successful pairing.
 
 struct Device: Codable, Equatable {
     var id: String
@@ -43,6 +45,9 @@ final class Store {
     private var pairingURL: URL { dir.appendingPathComponent("pairing.json") }
     private var lockURL: URL { dir.appendingPathComponent("lock") }
     private var listenURL: URL { dir.appendingPathComponent("listen.json") }
+    private var serviceLockURL: URL { dir.appendingPathComponent("service.lock") }
+    /// Held for as long as this process is the running service
+    private var serviceLock: Int32 = -1
 
     static func defaultDir() -> URL {
         if let e = ProcessInfo.processInfo.environment["ISLET_HOSTD_STATE"], !e.isEmpty { return URL(fileURLWithPath: e) }
@@ -54,11 +59,11 @@ final class Store {
     init(dir: URL) throws {
         self.dir = dir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // 已经存在的目录也收紧成 700
+        // Tighten an existing directory to 700 too
         chmod(dir.path, 0o700)
     }
 
-    // MARK: 锁、读写
+    // MARK: Locking, reading, writing
 
     func locked<T>(_ body: () throws -> T) rethrows -> T {
         let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
@@ -85,7 +90,7 @@ final class Store {
         return d
     }()
 
-    /// 先写临时文件（600）再改名：写到一半断电也不会留下半个文件
+    /// Writes a temporary file (600) and renames it: losing power halfway never leaves half a file
     private func write<T: Encodable>(_ v: T?, to url: URL) throws {
         guard let v else {
             unlink(url.path)
@@ -116,9 +121,9 @@ final class Store {
         (try? FileManager.default.attributesOfItem(atPath: devicesURL.path))?[.modificationDate] as? Date
     }
 
-    // MARK: 配对码
+    // MARK: Pairing code
 
-    /// 生成一个新的 6 位码（旧的作废）。返回码本身，只给命令行打印
+    /// Makes a new 6-digit code (the old one becomes void). Returns the code itself, only for the command line to print
     func newCode(ttl: TimeInterval) throws -> (code: String, expires: Date) {
         var g = SystemRandomNumberGenerator()
         let code = String(format: "%06d", Int.random(in: 0 ... 999_999, using: &g))
@@ -132,7 +137,7 @@ final class Store {
 
     func pairingStatus() -> Pairing? { read(Pairing.self, pairingURL) }
 
-    /// 用配对码换令牌。错了扣次数，扣到 0 作废；过期作废；对了马上删掉（只能用一次）
+    /// Exchanges a pairing code for a token. A wrong code costs a try, void at 0; an expired one is void; a correct one is deleted at once (single use)
     func pair(code raw: String, deviceName: String, from: String, now: Date = Date()) -> PairResult {
         locked {
             guard let p = read(Pairing.self, pairingURL) else {
@@ -165,18 +170,18 @@ final class Store {
         }
     }
 
-    // MARK: 令牌
+    // MARK: Token
 
-    /// 令牌对得上就返回那台设备
+    /// Returns the device whose token matches
     func authenticate(_ token: String) -> Device? {
         let h = Self.sha(token)
         var hit: Device?
-        // 每一台都比一遍，不在找到时提前返回
+        // Compare against every device instead of returning at the first match
         for d in devices() where Self.equal(d.tokenSHA256, h) { hit = d }
         return hit
     }
 
-    /// 记下最近一次连的时间和来源（同一台一分钟内只写一次）
+    /// Records when and from where a device last connected (at most one write a minute per device, plus one whenever the address changes)
     func touch(_ id: String, from: String, now: Date = Date()) {
         locked {
             var list = devices()
@@ -188,7 +193,7 @@ final class Store {
         }
     }
 
-    /// 吊销：设备号或 all。返回删掉的
+    /// Revoke: a device ID or all. Returns the ones removed
     func revoke(_ which: String) throws -> [Device] {
         try locked {
             let list = devices()
@@ -199,30 +204,64 @@ final class Store {
         }
     }
 
-    // MARK: 服务在哪听（给 pair 命令打印用）
+    // MARK: Where the service listens (for the pair command to print)
 
     struct Listening: Codable {
         var listen: [String]
         var pid: Int32
         var started: Date
         var hostd: String
+        /// Why `listen` is empty although this Mac has a Tailscale address (port in use …). nil = no address
+        var problem: String?
     }
 
     func setListening(_ l: Listening?) { try? locked { try write(l, to: listenURL) } }
 
-    /// 服务在跑就返回它在听的地址（记录里的进程还活着才算）
+    /// The running service's record, or nil when no service runs. `listen` is empty while it waits for Tailscale
     func listening() -> Listening? {
-        guard let l = read(Listening.self, listenURL), kill(l.pid, 0) == 0 || errno == EPERM else { return nil }
-        return l
+        serviceRunning() ? read(Listening.self, listenURL) : nil
     }
 
-    // MARK: 小工具
+    // MARK: Is the service running?
+    //
+    // The service holds an flock on service.lock. The kernel drops it when the process ends, however it ends.
+    // Checking the recorded pid instead would go wrong after a restart, when that pid can belong to any program.
+
+    /// Become the running service. false = another islet-hostd with this data directory already is
+    func acquireService() -> Bool {
+        if serviceLock >= 0 { return true }
+        let fd = open(serviceLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            return false
+        }
+        serviceLock = fd
+        return true
+    }
+
+    func serviceRunning() -> Bool {
+        if serviceLock >= 0 { return true }
+        let fd = open(serviceLockURL.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_SH | LOCK_NB) == 0 {
+            flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
+    /// Every file this program keeps in the data directory (`uninstall --purge` deletes exactly these)
+    var ownFiles: [URL] { [devicesURL, pairingURL, listenURL, lockURL, serviceLockURL] }
+
+    // MARK: Helpers
 
     static func sha(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 等长字符串按字节比，不提前返回
+    /// Compares strings of equal length byte by byte, without returning early
     static func equal(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)
         guard x.count == y.count else { return false }
@@ -251,7 +290,7 @@ enum StoreError: Error, CustomStringConvertible {
     }
 }
 
-/// Foundation 里也有叫 write 的方法，这里明确用系统调用
+/// Foundation also has methods named write; this makes sure the system call is used
 @inline(__always)
 func Darwin_write(_ fd: Int32, _ p: UnsafeRawPointer?, _ n: Int) -> Int {
     #if canImport(Darwin)

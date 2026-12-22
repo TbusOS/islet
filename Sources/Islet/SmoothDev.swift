@@ -84,6 +84,9 @@ enum SmoothDev {
             let big = Sprout.allCases.enumerated().map { i, sp in
                 sample(100 + i, colour: i, sprout: sp, status: .working, verb: nil)
             }
+            // islet: black islands. Native: the card colour of the current appearance
+            let dark = !Theme.native || NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let sheetBackground = Theme.native ? (dark ? Color(hex: 0x333336) : Color(hex: 0xDDDDDF)) : Color.black
             let sheet = VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows, id: \.0) { name, sessions in
                     HStack(spacing: 10) {
@@ -103,9 +106,9 @@ enum SmoothDev {
                 }
             }
             .padding(16)
-            .background(Color.black)
+            .background(sheetBackground)
             .environmentObject(Ticker())
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, dark ? .dark : .light)
             let r = ImageRenderer(content: sheet)
             r.scale = 2
             writePNG(r.nsImage, to: path)

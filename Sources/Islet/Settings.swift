@@ -2,26 +2,26 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - 设置窗口（⌘,；UI-PLAN-v5 F；DESIGN.md 第 21 节）
+// MARK: - Settings window (⌘,; UI-PLAN-v5 F; DESIGN.md §21)
 //
-// 四页：主机、剪贴板、通知、外观。用系统原生的分组表单，不另做风格。
-// 方案 F 的「输入」「高级」两页、主机页的防睡、iPhone 设备这一版不做（21 节「和方案不一样的地方」）。
+// Four pages: hosts, clipboard, notifications, appearance. Uses the system's own grouped forms, no custom style.
+// Not in this version: the Input and Advanced pages of plan F, sleep prevention on the hosts page, iPhone devices (§21, differences from the plan).
 
-/// 设置窗口现在在哪一页、弹着什么表单（开发脚本也从这里打开）
+/// Which page the Settings window is on and which form is open (dev scripts open it from here too)
 final class SettingsNav: ObservableObject {
     static let shared = SettingsNav()
 
     enum Tab: String, CaseIterable { case hosts, clipboard, notifications, appearance }
 
     @Published var tab: Tab = .hosts
-    /// 主机页选中的那台
+    /// The selected host on the hosts page
     @Published var selected: String?
-    /// 主机页弹出的添加、修改、测试表单
+    /// The add, edit or test form opened from the hosts page
     @Published var sheet: HostSetupModel? {
         didSet { sheet?.onClose = { [weak self] in self?.sheet = nil } }
     }
 
-    /// RootView 出现时填上（SwiftUI 的 openSettings 只能从视图里拿）
+    /// Set when RootView appears (SwiftUI's openSettings can only be read from a view)
     var opener: (() -> Void)?
 
     func open(_ tab: Tab) {
@@ -76,7 +76,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 主机
+// MARK: - Hosts
 
 struct HostsPane: View {
     @ObservedObject var model: AppModel
@@ -167,7 +167,7 @@ struct HostsPane: View {
             Section {
                 LabeledContent(L("Name"), value: h.name)
                 LabeledContent(L("Method")) {
-                    // 选另一种就开那种方式的修改表单；检查过、点了保存才真的改
+                    // Picking the other method opens its edit form; nothing changes until the check has passed and Save is clicked
                     Picker("", selection: Binding(get: { h.kind }, set: { k in
                         guard k != h.kind else { return }
                         AppLog.write("设置：\(h.name) 的方式改成 \(k == .tailscale ? "Tailscale 直连" : "SSH")，打开表单")
@@ -225,6 +225,7 @@ struct HostsPane: View {
                         VStack(alignment: .trailing, spacing: SettingsType.lineGap) {
                             Text(p.title).foregroundStyle(.red)
                             Text(p.fix).font(SettingsType.note).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                            if let cmd = DirectHelp.command(for: p, kind: h.kind) { HelpCommandBox(command: cmd) }
                         }
                     }
                 }
@@ -267,7 +268,7 @@ struct HostsPane: View {
     }
 }
 
-// MARK: - 剪贴板
+// MARK: - Clipboard
 
 struct ClipboardPane: View {
     @ObservedObject var model: AppModel
@@ -284,7 +285,7 @@ struct ClipboardPane: View {
                         .disabled(block != nil)
                         .background(DevMarker(id: "settings-clip-auto"))
                 }
-                // Form 里禁用的开关文字不会自己变淡，用不了时手动淡掉，免得看起来还能开
+                // The label of a disabled switch in a Form doesn't dim by itself: dim it by hand when unavailable, so it doesn't look usable
                 .opacity(block == nil ? 1 : 0.5)
                 if let block {
                     Label(block, systemImage: "exclamationmark.triangle")
@@ -321,9 +322,9 @@ struct ClipboardPane: View {
     }
 }
 
-// MARK: - 通知
+// MARK: - Notifications
 
-/// 通知的几项偏好（UI-PLAN-v5 D 的表、F 的「通知」页）。存在 UserDefaults，Notifier 每次发之前读
+/// Notification preferences (table in UI-PLAN-v5 D, Notifications page in F). Kept in UserDefaults; Notifier reads them before each one it sends
 enum NotifyPrefs {
     enum Event: String, CaseIterable, Identifiable {
         case needsYou, done, stopped, offline, quota
@@ -346,7 +347,7 @@ enum NotifyPrefs {
             case .quota: return L("Once per window per level")
             }
         }
-        /// 方案 D 表里的默认：只有「等你」带声音
+        /// Default from the table in plan D: only "needs you" has a sound
         var defaultSound: Bool { self == .needsYou }
     }
 
@@ -357,19 +358,19 @@ enum NotifyPrefs {
     static func setBanner(_ e: Event, _ v: Bool) { d.set(v, forKey: "islet.notify.\(e.rawValue).banner") }
     static func setSound(_ e: Event, _ v: Bool) { d.set(v, forKey: "islet.notify.\(e.rawValue).sound") }
 
-    /// 做完超过几秒才通知（默认 60）
+    /// Notify only if the finished turn took longer than this many seconds (default 60)
     static var doneMinSeconds: Double {
         get { (d.object(forKey: "islet.notify.doneMinSeconds") as? Double) ?? 60 }
         set { d.set(newValue, forKey: "islet.notify.doneMinSeconds") }
     }
 
-    /// 前台看着别的会话时，等你几秒没处理才轻响（默认 3）
+    /// With another session in front of you: seconds a session may need you without a reaction before the soft sound (default 3)
     static var softDelay: Double {
         get { (d.object(forKey: "islet.notify.softDelay") as? Double) ?? 3 }
         set { d.set(newValue, forKey: "islet.notify.softDelay") }
     }
 
-    /// Dock 角标（只数等你的会话）
+    /// Dock badge (counts only the sessions that need you)
     static var badge: Bool {
         get { d.object(forKey: "islet.notify.badge") as? Bool ?? true }
         set { d.set(newValue, forKey: "islet.notify.badge") }
@@ -377,7 +378,7 @@ enum NotifyPrefs {
 }
 
 struct NotifyPane: View {
-    /// 只为了刷新界面；值存在 NotifyPrefs（UserDefaults）
+    /// Only to refresh the view; the values are in NotifyPrefs (UserDefaults)
     @State private var tick = 0
 
     /// Width of the Banner and Sound columns: header labels and switches are centred in the same width, so they line up
@@ -443,12 +444,12 @@ struct NotifyPane: View {
     }
 }
 
-// MARK: - 外观
+// MARK: - Appearance
 
 enum AppearancePrefs {
     static let fontKey = "islet.terminalFontSize"
     static let range: ClosedRange<Double> = 11 ... 18
-    /// 终端字号：启动时读一次（libghostty 的配置在启动时定）
+    /// Terminal font size: read once at launch (libghostty's configuration is fixed at launch)
     static var terminalFontSize: Double {
         let v = UserDefaults.standard.double(forKey: fontKey)
         return range.contains(v) ? v : 13
@@ -532,7 +533,7 @@ struct AppearancePane: View {
     }
 }
 
-/// SF Symbols with per-language variants (textformat.size draws 大小 for Chinese) follow the language the app was
+/// SF Symbols with per-language variants (textformat.size draws `大小` for Chinese) follow the language the app was
 /// launched in; the Settings tabs are drawn by AppKit, so pick the variant for the current UI language explicitly
 func localizedSymbol(_ name: String) -> NSImage {
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()

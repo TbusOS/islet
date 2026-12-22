@@ -1,19 +1,19 @@
 import Foundation
 import NIOCore
 
-// MARK: - 主机上的读数助手（第 2 步：卡片和标题条的真数据、额度）
+// MARK: - Stats helper on the host (step 2: real data for cards and title bars, quota)
 
-/// 跑在主机上的一个小 perl 脚本，经现有 SSH 连接上的一个 exec 通道一问一答。
-/// 为什么是 perl：macOS 自带 `/usr/bin/perl` 和 JSON::PP，主机上什么都不用装；
-/// `/usr/bin/python3` 要先装命令行工具。脚本以 base64 放在命令行里传过去，主机上不落文件。
+/// A small perl script that runs on the host, one request and one reply at a time over an exec channel on the existing SSH connection.
+/// Why perl: macOS ships `/usr/bin/perl` with JSON::PP, so nothing has to be installed on the host;
+/// `/usr/bin/python3` needs the command line tools first. The script travels as base64 in the command line; no file is written on the host.
 ///
-/// 数据源（DESIGN.md 第 17 节）：
-/// - `~/.claude/sessions/<pid>.json`：Claude Code 自己写的，pid → 会话号 → 对话记录文件
-/// - 对话记录 `~/.claude/projects/<目录>/<会话号>.jsonl`：只取模型、usage、思考强度、
-///   最后一个工具调用或最后一行字；第一次从尾部往前找，以后只读新增的字节
-/// - `~/.claude/cache/model-catalog/*-cc.json`：模型显示名和上下文上限
-/// - `claude -p /usage --no-session-persistence`：额度（E13：不调模型、不花额度、约 1.3 秒）。
-///   经 `hc exec` 跑：SSH 登录的会话里 claude 读不到钥匙串里的登录凭据
+/// Data sources (DESIGN.md §17):
+/// - `~/.claude/sessions/<pid>.json`: written by Claude Code itself, pid → session ID → transcript file
+/// - transcript `~/.claude/projects/<directory>/<session ID>.jsonl`: only the model, usage, effort and
+///   the last tool call or last line of text; the first read searches backwards from the end, later ones read only the added bytes
+/// - `~/.claude/cache/model-catalog/*-cc.json`: model display names and context limits
+/// - `claude -p /usage --no-session-persistence`: quota (E13: calls no model, uses no quota, takes about 1.3 seconds).
+///   Run through `hc exec`: in a session logged in over SSH, claude can't read its credentials from the Keychain
 public enum HostStatsScript {
     // l10n-ignore: perl script run on the host; its Chinese text is script comments
     public static let perl = #"""
@@ -631,7 +631,7 @@ while (my $req = <STDIN>) {
 }
 """#
 
-    /// 主机上要执行的命令。参数：claude 的路径（为空时脚本用 ~/.local/bin/claude）、hc 的路径（claude 经 `hc exec` 跑）
+    /// Command to run on the host. Arguments: path of claude (empty: the script uses ~/.local/bin/claude), path of hc (claude runs through `hc exec`)
     public static func command(claudePath: String, hcPath: String) -> String {
         let b64 = Data(perl.utf8).base64EncodedString()
         return "exec /usr/bin/perl -MMIME::Base64 -e '$_=shift;eval(decode_base64($_));die $@ if $@' \(b64) \(shellQuote(claudePath)) \(shellQuote(hcPath))"
@@ -642,35 +642,35 @@ while (my $req = <STDIN>) {
     }
 }
 
-/// 一个 Claude Code 进程的读数（`stat` 的一项）。字段缺了就是 nil：没有会话文件、还没回过话等。
+/// Stats of one Claude Code process (one item of `stat`). Missing fields are nil: no session file, no reply yet and so on.
 public struct SessionStats: Sendable, Equatable {
     public var pid: Int
-    /// no-session（这个进程不是 Claude Code，或还没写会话文件）、no-transcript、read
+    /// no-session (not a Claude Code process, or it hasn't written its session file yet), no-transcript, read
     public var error: String?
     public var sessionId: String?
-    /// 会话文件里 Claude Code 自己写的状态（idle、busy……），只作参考
+    /// Status Claude Code writes to its session file (idle, busy…), for reference only
     public var claudeStatus: String?
-    /// 模型 id，如 claude-opus-5-5
+    /// Model ID, such as claude-opus-5-5
     public var model: String?
     public var modelName: String?
-    /// 模型的上下文上限（模型目录的 max_input_tokens）
+    /// The model's context limit (max_input_tokens in the model catalog)
     public var maxTokens: Int?
-    /// 用户在 ~/.claude/settings.json 里写死的自动压缩窗口；没写为 nil（Claude Code 叫 auto）
+    /// Auto-compact window set by the user in ~/.claude/settings.json; nil if not set (Claude Code calls that auto)
     public var autoCompactWindow: Int?
     public var effort: String?
-    /// 最近一条回复的输入侧 token：input + cache_creation + cache_read，就是这一轮送进模型的上下文
+    /// Input-side tokens of the latest reply: input + cache_creation + cache_read, which is the context sent to the model in this turn
     public var inputTokens: Int?
     public var outputTokens: Int?
-    /// 最近一条回复的时间
+    /// Time of the latest reply
     public var at: Date?
-    /// 最近一条回复最后一块是 tool 还是 text；人刚发了新一句、还没有回复时为空串
+    /// Whether the last block of the latest reply is tool or text; an empty string when a new message was just sent and has no reply yet
     public var last: String?
     public var tool: String?
     public var target: String?
     public var text: String?
     public var permissionMode: String?
     public var branch: String?
-    /// 本机收到这份读数的时间
+    /// When this Mac received these stats
     public var fetchedAt: Date
 
     public init(json v: JSONValue, fetchedAt: Date = Date()) {
@@ -695,10 +695,10 @@ public struct SessionStats: Sendable, Equatable {
         self.fetchedAt = fetchedAt
     }
 
-    /// Claude Code 自己算百分比用的分母：自动压缩窗口。
-    /// 实测（DESIGN.md 第 17 节）：Opus 5.5 模型上限 1M，`/context` 显示「66.5k/400k tokens (17%)」
-    /// 「Auto-compact window: auto (400k tokens)」，statusLine 的 used_percentage 也是 17。
-    /// auto 时取 min(模型上限, 400K)［推断：只在上限 1M 的模型上见过 400K，200K 的模型没验证］
+    /// The denominator Claude Code uses for its own percentage: the auto-compact window.
+    /// Measured (DESIGN.md §17): Opus 5.5 with a model limit of 1M; `/context` shows “66.5k/400k tokens (17%)” and
+    /// “Auto-compact window: auto (400k tokens)”, and used_percentage in statusLine is 17 too.
+    /// For auto it is min(model limit, 400K) [inferred: 400K was only seen on models with a 1M limit, not verified on 200K models]
     public var contextWindow: Int? {
         if let w = autoCompactWindow { return maxTokens.map { min($0, w) } ?? w }
         return maxTokens.map { min($0, Self.autoWindow) }
@@ -706,13 +706,13 @@ public struct SessionStats: Sendable, Equatable {
 
     public static let autoWindow = 400_000
 
-    /// 上下文用了多少（0…1），和 Claude Code 的 /context 同一个分母；不知道分母时 nil
+    /// How much of the context is used (0…1), with the same denominator as Claude Code's /context; nil if the denominator is unknown
     public var contextFraction: Double? {
         guard let i = inputTokens, let w = contextWindow, w > 0 else { return nil }
         return min(1, Double(i) / Double(w))
     }
 
-    /// 卡片上的模型名：目录里有就用目录的（「Opus 5.5」），没有就从 id 推（claude-opus-5-5 → Opus 5.5）
+    /// Model name on the card: from the catalog if it's there (“Opus 5.5”), otherwise derived from the ID (claude-opus-5-5 → Opus 5.5)
     public var displayModel: String? {
         if let n = modelName, !n.isEmpty { return n }
         return model.map(Self.nameFromId)
@@ -721,14 +721,14 @@ public struct SessionStats: Sendable, Equatable {
     public static func nameFromId(_ id: String) -> String {
         var parts = id.split(separator: "-").map(String.init)
         if parts.first == "claude" { parts.removeFirst() }
-        // 去掉日期后缀（20251001）
+        // Drop the date suffix (20251001)
         if let l = parts.last, l.count == 8, Int(l) != nil { parts.removeLast() }
         guard let family = parts.first else { return id }
         let version = parts.dropFirst().joined(separator: ".")
         return family.prefix(1).uppercased() + family.dropFirst() + (version.isEmpty ? "" : " " + version)
     }
 
-    /// 270000 → 270K，1000000 → 1M，1234567 → 1.2M
+    /// 270000 → 270K, 1000000 → 1M, 1234567 → 1.2M
     public static func tokens(_ n: Int) -> String {
         if n >= 1_000_000 {
             let m = Double(n) / 1_000_000
@@ -747,18 +747,18 @@ public struct SessionStats: Sendable, Equatable {
     }
 }
 
-/// `claude -p /usage` 的「Current …」几行解析出来的额度
+/// Quota parsed from the “Current …” lines of `claude -p /usage`
 public struct QuotaReading: Sendable, Equatable {
     public struct Window: Sendable, Equatable {
-        /// 原话的冒号前面：Current session、Current week (all models)、Current week (Fable)
+        /// The part before the colon: Current session, Current week (all models), Current week (Fable)
         public var title: String
         public var usedPercent: Double
         public var resetsAt: Date?
-        /// 原话里的重置时间（解析不了时界面显示它）
+        /// Reset time in the original words (shown in the UI when it can't be parsed)
         public var resetsText: String?
         public var windowMinutes: Double
 
-        /// 窗口已经过去的比例（按重置时间倒推）
+        /// Fraction of the window that has passed (worked out backwards from the reset time)
         public func elapsedFraction(now: Date = Date()) -> Double? {
             guard let r = resetsAt else { return nil }
             let left = r.timeIntervalSince(now) / 60
@@ -774,7 +774,7 @@ public struct QuotaReading: Sendable, Equatable {
 
     public var windows: [Window]
     public var fetchedAt: Date
-    /// 主机上跑这条命令用了多久
+    /// How long the command took on the host
     public var ms: Int?
 
     public init(windows: [Window], fetchedAt: Date, ms: Int? = nil) {
@@ -786,7 +786,7 @@ public struct QuotaReading: Sendable, Equatable {
     public var session: Window? { windows.first(where: \.isSession) }
     public var week: Window? { windows.first(where: \.isAllModelsWeek) }
 
-    /// 例：`Current session: 2% used · 24m of 5h · resets Dec 19 at 6pm (Asia/Tokyo)`
+    /// Example: `Current session: 2% used · 24m of 5h · resets Dec 19 at 6pm (Asia/Tokyo)`
     public static func parse(lines: [String], now: Date = Date(), ms: Int? = nil) -> QuotaReading {
         var out: [Window] = []
         for raw in lines {
@@ -807,7 +807,7 @@ public struct QuotaReading: Sendable, Equatable {
         return QuotaReading(windows: out, fetchedAt: now, ms: ms)
     }
 
-    /// `Dec 19 at 6pm (Asia/Tokyo)`、`6:30pm (Asia/Tokyo)`、`Dec 20 at 6am`
+    /// `Dec 19 at 6pm (Asia/Tokyo)`, `6:30pm (Asia/Tokyo)`, `Dec 20 at 6am`
     public static func parseReset(_ text: String, now: Date) -> Date? {
         var body = text
         var tz = TimeZone.current
@@ -820,8 +820,8 @@ public struct QuotaReading: Sendable, Equatable {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = tz
-        // defaultDate 会补上原话里没有的所有字段（包括分和秒），所以补年份时用今年 1 月 1 日零点，
-        // 只有时刻时用今天零点；直接用 now 会把「6pm」补成 18:40（自测 quota.session 抓到过）
+        // defaultDate fills in every field the text doesn't have (minutes and seconds too), so when the year is missing use 0:00 on January 1
+        // of this year, and when there is only a time use 0:00 today; `now` would turn “6pm” into 18:40 (the quota.session self-test caught this)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = tz
         let dayStart = cal.startOfDay(for: now)
@@ -831,7 +831,7 @@ public struct QuotaReading: Sendable, Equatable {
         for fmt in withDate {
             f.dateFormat = fmt
             if var d = f.date(from: body) {
-                // 没写年份：按今年算，已经过去半天以上就是明年（12 月底说「Jan 2」）
+                // No year given: assume this year; if that is more than half a day ago, it is next year (“Jan 2” said at the end of December)
                 if d < now.addingTimeInterval(-12 * 3600) {
                     d = cal.date(byAdding: .year, value: 1, to: d) ?? d
                 }
@@ -857,7 +857,7 @@ public struct QuotaReading: Sendable, Equatable {
     }
 }
 
-/// 读数助手的客户端：一个 exec 通道，一行一个请求，按编号对回复。
+/// Client of the stats helper: one exec channel, one request per line, replies matched by number.
 public final class HostStats: @unchecked Sendable {
     public enum StatsError: Error, CustomStringConvertible {
         case closed(String)
@@ -879,7 +879,7 @@ public final class HostStats: @unchecked Sendable {
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var buf = Data()
     private var closedReason: String?
-    /// 收到的字节总数（验证「每次传输都小」用）
+    /// Total bytes received (to verify that every transfer is small)
     public private(set) var bytesIn = 0
     public private(set) var bytesOut = 0
 
@@ -887,7 +887,7 @@ public final class HostStats: @unchecked Sendable {
         self.stream = stream
     }
 
-    /// 在已连上的连接上起脚本（SSH 是开一个 exec 通道，Tailscale 直连是到 islet-hostd 的一条连接），ping 通才返回
+    /// Starts the script on a connected transport (SSH: an exec channel; Tailscale direct: a connection to islet-hostd); returns only once ping works
     public static func start(on transport: ExecTransport, claudePath: String, hcPath: String) async throws -> HostStats {
         let s = try await transport.openCommand(HostStatsScript.command(claudePath: claudePath, hcPath: hcPath), timeoutSeconds: 15)
         let h = HostStats(stream: s)
@@ -906,7 +906,7 @@ public final class HostStats: @unchecked Sendable {
         closed(L("closed on this Mac"))
     }
 
-    /// 每个 pid 的读数。`all` 为 false 时只回和上次不一样的（重连后助手是新起的，会全回）
+    /// Stats per pid. With `all` false only the ones that differ from last time come back (after a reconnect the helper is new, so all of them do)
     public func stat(pids: [Int], all: Bool = false, timeout: Double = 20) async throws -> [SessionStats] {
         guard !pids.isEmpty else { return [] }
         let list = pids.map(String.init).joined(separator: ",")
@@ -915,7 +915,7 @@ public final class HostStats: @unchecked Sendable {
         return (r["items"].array ?? []).map { SessionStats(json: $0, fetchedAt: now) }
     }
 
-    /// 跑一次 `claude -p /usage`。没有「Current」行时抛错，带上原话第一行（比如没登录）
+    /// Runs `claude -p /usage` once. Throws if there are no “Current” lines, with the first line of the output (not signed in, for example)
     public func usage(timeout: Double = 60) async throws -> (QuotaReading, raw: [String]) {
         let r = try await request("usage", timeout: timeout)
         let u = r["usage"]
@@ -928,7 +928,7 @@ public final class HostStats: @unchecked Sendable {
         return (q, lines)
     }
 
-    /// 不花额度的自检：经和 usage 同一条路跑 `claude auth status`。返回 (是否登录, 走的哪条路, 毫秒)
+    /// Self-check that uses no quota: runs `claude auth status` the same way as usage. Returns (signed in, which way it ran, milliseconds)
     public func authCheck(timeout: Double = 30) async throws -> (loggedIn: Bool, via: String, ms: Int) {
         let r = try await request("auth", timeout: timeout)
         let a = r["auth"]
@@ -936,41 +936,41 @@ public final class HostStats: @unchecked Sendable {
         return (a["loggedIn"].int == 1, a["via"].string ?? "?", a["ms"].int ?? -1)
     }
 
-    // MARK: 第 3 步：新建会话
+    // MARK: Step 3: new session
 
-    /// 最近用过的目录（~/.claude/projects 下的对话记录里记的 cwd，按最近一次用的时间）
+    /// Recently used directories (the cwd recorded in the transcripts under ~/.claude/projects, by last use)
     public func recentDirs(timeout: Double = 15) async throws -> [HostDir] {
         let r = try await request("dirs", timeout: timeout)
         return (r["res"].array ?? []).map(HostDir.init(json:))
     }
 
-    /// 路径补全。返回这一层的候选目录、没列出来的个数、输入的这个路径本身（是目录时）
+    /// Path completion. Returns the candidate directories at this level, how many weren't listed, and the typed path itself (if it is a directory)
     public func complete(_ prefix: String, timeout: Double = 10) async throws -> PathCompletion {
         let r = try await request("complete \(HexArg.encode(prefix))", timeout: timeout)
         return PathCompletion(json: r["res"])
     }
 
-    /// 这个目录下以前的对话（最近 20 段）
+    /// Earlier conversations in this directory (the latest 20)
     public func conversations(cwd: String, timeout: Double = 15) async throws -> [HostConversation] {
         let r = try await request("convs \(HexArg.encode(cwd))", timeout: timeout)
         return (r["res"].array ?? []).map(HostConversation.init(json:))
     }
 
-    /// 这段对话在主机上有没有记录（`claude --resume` 接得上吗）
+    /// Whether the host has a transcript of this conversation (can `claude --resume` pick it up)
     public func hasConversation(cwd: String, sessionId: String, timeout: Double = 10) async throws -> Bool {
         let r = try await request("hasconv \(HexArg.encode(cwd)) \(sessionId)", timeout: timeout)
         return r["res"].int == 1
     }
 
-    /// 模型目录里能快速选的模型
+    /// Models from the catalog offered for quick selection
     public func models(timeout: Double = 10) async throws -> [HostModel] {
         let r = try await request("models", timeout: timeout)
         return (r["res"].array ?? []).map(HostModel.init(json:))
     }
 
-    // MARK: 第 4 步：复制最后一条回复
+    // MARK: Step 4: copy the last reply
 
-    /// 这个会话最后一条带文字的模型回复全文。没有回复时抛错
+    /// Full text of this session's last model reply that has text. Throws if there is none
     public func lastReply(pid: Int, timeout: Double = 15) async throws -> (text: String, at: String) {
         let r = try await request("lastreply \(pid)", timeout: timeout)
         let v = r["res"]
@@ -1041,16 +1041,16 @@ public final class HostStats: @unchecked Sendable {
     }
 }
 
-// MARK: - 第 3 步：主机上的目录和对话
+// MARK: - Step 3: directories and conversations on the host
 
-/// 主机上的一个目录：路径、最近一次用 Claude 的时间、有几段对话、git 分支、Claude 信任过没有
+/// A directory on the host: path, last time Claude was used there, number of conversations, git branch, whether Claude trusts it
 public struct HostDir: Sendable, Equatable {
     public var path: String
     public var lastUsed: Date?
     public var conversations: Int
     public var isGit: Bool
     public var branch: String?
-    /// ~/.claude.json 里它或上层目录记着 hasTrustDialogAccepted
+    /// ~/.claude.json has hasTrustDialogAccepted for it or a parent directory
     public var trusted: Bool
 
     public init(json v: JSONValue) {
@@ -1075,7 +1075,7 @@ public struct HostDir: Sendable, Equatable {
 public struct PathCompletion: Sendable, Equatable {
     public var items: [String]
     public var more: Int
-    /// 输入的路径本身是目录时的信息
+    /// About the typed path itself, if it is a directory
     public var dir: HostDir?
     public var home: String
 
@@ -1087,7 +1087,7 @@ public struct PathCompletion: Sendable, Equatable {
     }
 }
 
-/// 以前的一段对话：对话号、最后修改时间、标题（自己起的、Claude 起的、最后一句或第一句）
+/// An earlier conversation: ID, last modified, title (set by the user, set by Claude, or the last or first message)
 public struct HostConversation: Sendable, Equatable, Identifiable {
     public var sessionId: String
     public var modified: Date

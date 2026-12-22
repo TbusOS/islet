@@ -4,7 +4,7 @@ import NIOCore
 import NIOPosix
 import NIOSSH
 
-/// SSH 目标：地址、端口、用户（沙盒读不到 ~/.ssh/config，所以 App 里填，DESIGN.md 11.2）
+/// SSH target: address, port, user (the sandbox can't read ~/.ssh/config, so they are entered in the app, DESIGN.md §11.2)
 public struct SSHTarget: Sendable, Equatable, Codable {
     public var host: String
     public var port: Int
@@ -17,15 +17,15 @@ public struct SSHTarget: Sendable, Equatable, Codable {
     }
 }
 
-/// 主机钥怎么认：首次信任后固定指纹，指纹不对就在发送凭据前断开（DESIGN.md 13.2）。
-/// `askFirst`：添加主机时用。第一次连时拿到指纹就停（不发任何凭据），让用户在界面上点「信任」（UI-PLAN-v5 A）
+/// How the host key is checked: pinned after the first trust; on a mismatch, disconnect before sending credentials (DESIGN.md §13.2).
+/// `askFirst`: for adding a host. The first connection stops at the fingerprint (no credentials sent) so the user can click “Trust” (UI-PLAN-v5 A)
 public enum HostKeyPolicy: Sendable, Equatable {
     case pinned(String)
     case trustOnFirstUse
     case askFirst
 }
 
-/// 登录用什么：私钥，或者只用一次的密码（UI-PLAN-v5 A：密码只在内存里用一次，之后换成 islet 自己的密钥）
+/// What to sign in with: a private key, or a one-time password (UI-PLAN-v5 A: kept in memory for that one use, then replaced by islet's own key)
 public enum SSHCredential: Sendable {
     case key(NIOSSHPrivateKey)
     case password(String)
@@ -36,27 +36,27 @@ public enum SSHCredential: Sendable {
     }
 }
 
-/// 用 SwiftNIO SSH 连主机（E14 选定）。一条 TCP 连接上开多个通道：
-/// 一个 exec 通道跑 `hc connect`，存活探针每隔 `probeInterval` 开一个通道再关（NIO 没有公开的 keepalive，规则 7）。
+/// Connects to the host with SwiftNIO SSH (chosen in E14). Several channels on one TCP connection:
+/// an exec channel runs `hc connect`; the liveness probe opens and closes a channel every `probeInterval` (NIO has no public keepalive, rule 7).
 public final class SSHTransport: ExecTransport, @unchecked Sendable {
     public let target: SSHTarget
     public let policy: HostKeyPolicy
     public let serviceCommand: String
     public var kindTag: String { "SSH" }
 
-    /// 存活检测：每隔 interval 逼服务器回一次话；连续 misses 个间隔没收到任何字节就判死
+    /// Liveness: make the server respond once per interval; no bytes at all for `probeMisses` intervals in a row means the connection is dead
     public var probeInterval: TimeAmount = .seconds(2)
     public var probeMisses = 3
 
-    /// 握手时实际看到的主机钥（首次信任时由调用方存下来）
+    /// The host key actually seen in the handshake (on first trust the caller saves it)
     public var seenFingerprint: String? { lock.withLock { _seenFingerprint } }
     public var seenAlgorithm: String? { lock.withLock { _seenAlgorithm } }
 
-    /// 跳板机（可选）：它的地址和指纹规则。跳板机用同一份凭据登录
+    /// Jump host (optional): its address and fingerprint policy. The same credentials are used to sign in to it
     public let jump: (target: SSHTarget, policy: HostKeyPolicy)?
-    /// 握手时看到的跳板机指纹
+    /// The jump host's fingerprint seen in the handshake
     public var seenJumpFingerprint: String? { lock.withLock { _seenJumpFingerprint } }
-    /// TCP 连上（跳板机时是 direct-tcpip 通道开好）用了多久
+    /// How long the TCP connect took (with a jump host: until the direct-tcpip channel was open)
     public var connectMs: Double? { lock.withLock { _connectMs } }
 
     private let credential: SSHCredential
@@ -73,7 +73,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
     private var finished = false
     private var probeTask: RepeatedTask?
     private var checkTask: RepeatedTask?
-    /// 计时用：连接里最后一次收到 TCP 字节的时刻
+    /// For timing: when the last TCP bytes arrived on this connection
     private let rx = RxClock()
 
     public init(target: SSHTarget, credential: SSHCredential, hostKey: HostKeyPolicy, serviceCommand: String,
@@ -94,7 +94,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         self.init(target: target, credential: .key(privateKey), hostKey: hostKey, serviceCommand: serviceCommand, group: group)
     }
 
-    /// 直接给私钥文件的字节（openssh-key-v1）。字节只在内存里解析，不落盘、不打印。
+    /// Takes the bytes of a private key file (openssh-key-v1). They are parsed in memory only, never written to disk or printed.
     public convenience init(target: SSHTarget, privateKeyBytes: Data, hostKey: HostKeyPolicy, serviceCommand: String) throws {
         self.init(target: target, privateKey: try OpenSSHKey.parse(privateKeyBytes), hostKey: hostKey, serviceCommand: serviceCommand)
     }
@@ -103,7 +103,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         lock.withLock { onLost = handler }
     }
 
-    // MARK: 建连
+    // MARK: Connecting
 
     public func connect() async throws {
         let rx = self.rx
@@ -129,7 +129,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         }
     }
 
-    /// 登录没成：按 FailureBox 里的具体原因报；没有具体原因时，没见到指纹算握手失败，见到了算登录被拒
+    /// Sign-in failed: use the specific reason in FailureBox; without one, no fingerprint seen means the handshake failed, otherwise a refused sign-in
     private static func authError(_ failure: FailureBox, sawKey: Bool, _ error: Error) -> TransportError {
         if let e = failure.error { return e }
         if !sawKey { return .handshakeFailed("\(error)") }
@@ -170,11 +170,11 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         return (ch, try await ch.pipeline.handler(type: NIOSSHHandler.self).get())
     }
 
-    /// 经跳板机：先登录跳板机，再开一个 direct-tcpip 通道到主机，在这个通道的字节上再跑一条 SSH（E14 第 4 项的做法）
+    /// Via a jump host: sign in to it, open a direct-tcpip channel to the host, then run another SSH over that channel's bytes (as in E14, item 4)
     private func connectViaJump(rx: RxClock) async throws -> (Channel, NIOSSHHandler) {
         guard let j = jump else { throw TransportError.closed(L("No jump host")) }
         let el = group.next()
-        // 第一跳：跳板机
+        // First hop: the jump host
         let f1 = FailureBox()
         let auth1Done = el.makePromise(of: Void.self)
         let check1 = makeHostCheck(j.policy, f1, jumpHop: true)
@@ -204,7 +204,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
             throw TransportError.atJump(Self.authError(f1, sawKey: seenJumpFingerprint != nil, error))
         }
         let ssh1 = try await ch1.pipeline.handler(type: NIOSSHHandler.self).get()
-        // 第二跳：经通道到主机
+        // Second hop: through the channel to the host
         let f2 = FailureBox()
         let auth2Done = el.makePromise(of: Void.self)
         let check2 = makeHostCheck(policy, f2, jumpHop: false)
@@ -244,7 +244,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         return (tunnel, try await tunnel.pipeline.handler(type: NIOSSHHandler.self).get())
     }
 
-    /// NIO 的连接错误 → 用户能看懂的几种（名字查不到 / 端口拒绝 / 没有回应 / 其他）
+    /// NIO connection errors → the few kinds a user can understand (name not found / port refused / no response / other)
     public static func classifyConnect(_ error: Error, _ t: SSHTarget) -> TransportError {
         let w = "\(t.host):\(t.port)"
         if let e = error as? NIOConnectionError {
@@ -273,7 +273,7 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         return .unreachable("\(w) \(e)")
     }
 
-    // MARK: 存活检测（规则 7）
+    // MARK: Liveness (rule 7)
 
     private func startLiveness(on el: EventLoop) {
         rx.last = nowMs()
@@ -296,18 +296,18 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         }
     }
 
-    /// 最后一次收到字节距今多少毫秒（给界面和测试程序看）
+    /// Milliseconds since the last bytes arrived (for the UI and test programs)
     public var millisecondsSinceLastByte: Double { nowMs() - rx.last }
 
     private func lost(_ reason: TransportError) {
-        // 只在连上之后才算「断了」；建连过程中的失败由 connect() 抛出
+        // Only counts as a lost connection once connected; failures while connecting are thrown by connect()
         let handler: (@Sendable (TransportError) -> Void)? = lock.withLock {
             if finished || channel == nil { return nil }
             finished = true
             return onLost
         }
         guard let handler else { return }
-        // 先报原因再关通道：关通道会顺带结束 hc 的流，后报的话原因会变成「流结束了」
+        // Report the reason before closing the channel: closing also ends hc's stream, and reported later the reason would become "the stream ended"
         handler(reason)
         teardown()
     }
@@ -333,14 +333,14 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         teardown()
     }
 
-    // MARK: 开 exec 通道
+    // MARK: Opening exec channels
 
     public func openServiceStream() async throws -> ByteStream {
         try await openExec(serviceCommand)
     }
 
-    /// 开一个 session 通道并 exec 一条命令。等服务器回 ChannelSuccess 才算开好（规则 7：
-    /// NIO 的请求 future 在「发出去」时就完成，不等服务器同意）。
+    /// Opens a session channel and execs a command. It counts as open only when the server answers ChannelSuccess (rule 7:
+    /// NIO's request future completes when the request is sent, without waiting for the server to accept it).
     public func openExec(_ command: String, timeout: TimeAmount = .seconds(15)) async throws -> SSHExecStream {
         guard let (ch, ssh) = lock.withLock({ () -> (Channel, NIOSSHHandler)? in
             guard let c = channel, let s = ssh else { return nil }
@@ -375,13 +375,13 @@ public final class SSHTransport: ExecTransport, @unchecked Sendable {
         return stream
     }
 
-    /// ExecTransport：和 Tailscale 直连共用的「跑一条命令」（`run` 在 ExecTransport 的扩展里）
+    /// ExecTransport: "run a command", shared with the Tailscale direct connection (`run` is in the ExecTransport extension)
     public func openCommand(_ command: String, timeoutSeconds: Double) async throws -> ExecStream {
         try await openExec(command, timeout: .milliseconds(Int64(timeoutSeconds * 1000)))
     }
 }
 
-/// 一条命令的结果
+/// Result of a command
 public struct CommandResult: Sendable, Equatable {
     public var code: Int?
     public var out: String
@@ -393,7 +393,7 @@ public struct CommandResult: Sendable, Equatable {
         self.err = err
     }
 
-    /// `键=值` 一行一个，取出来（值里可以有 =）
+    /// Reads `key=value` lines, one per line (the value may contain =)
     public var fields: [String: String] {
         var d: [String: String] = [:]
         for line in out.split(whereSeparator: \.isNewline) {
@@ -414,19 +414,19 @@ final class OutputBox: @unchecked Sendable {
 final class OnceFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
-    /// 第一次调用返回 true，之后都是 false
+    /// Returns true on the first call and false on all later ones
     func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
 }
 
 func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
-// MARK: - exec 通道包装成 ByteStream
+// MARK: - An exec channel wrapped as a ByteStream
 
 public final class SSHExecStream: ExecStream, @unchecked Sendable {
     let handler = ExecHandler()
     var channel: Channel?
 
-    /// 进程写到 stderr 的前 4 KiB（hc 起不来时给界面看原因）
+    /// The first 4 KiB the process wrote to stderr (so the UI can show why hc didn't start)
     public var stderrText: String { handler.stderrText }
     public var exitStatus: Int? { handler.exitStatus }
 
@@ -528,7 +528,7 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
 
     func channelInactive(context: ChannelHandlerContext) {
         resolveReply(nil)
-        // 127 是 shell 的「找不到这个命令」：主机上没有 herdr-core（或路径不对）
+        // 127 is the shell's "command not found": no herdr-core on the host (or the path is wrong)
         let err: TransportError? = stderrText.isEmpty && exitStatus == nil ? nil :
             exitStatus == 127 ? TransportError.serviceMissing(String(stderrText.prefix(300))) :
             TransportError.serviceFailed(L("Process exited (%@) %@", exitStatus.map(String.init) ?? "?", String(stderrText.prefix(300))))
@@ -545,7 +545,7 @@ final class ExecHandler: ChannelDuplexHandler, @unchecked Sendable {
     }
 }
 
-// MARK: - NIOSSH 委托
+// MARK: - NIOSSH delegates
 
 final class FailureBox: @unchecked Sendable {
     private let lock = NSLock()
@@ -554,14 +554,14 @@ final class FailureBox: @unchecked Sendable {
     var error: TransportError? { lock.withLock { _error } }
     func set(_ e: TransportError) { lock.withLock { if _error == nil { _error = e } } }
 
-    /// AuthWaiter 登记：登录方式用完了时直接结束等待
+    /// Set by AuthWaiter: ends the wait at once when there are no sign-in methods left
     var onGiveUp: ((TransportError) -> Void)? {
         get { lock.withLock { _onGiveUp } }
         set { lock.withLock { _onGiveUp = newValue } }
     }
 
-    /// 凭据被拒、没有别的方式可试了。NIOSSH 在委托给 nil 之后不报错也不关连接，
-    /// 不在这里结束等待的话，要等对方 sshd 的 LoginGraceTime 才断（实测连 mini 超过 5 分钟没动静，logs/step5a）
+    /// The credentials were refused and there is nothing else to try. After the delegate returns nil, NIOSSH neither reports an error nor closes
+    /// the connection; without ending the wait here it lasts until sshd's LoginGraceTime (tested on the host: over 5 minutes of silence, logs/step5a)
     func giveUp() {
         guard let e = error else { return }
         onGiveUp?(e)
@@ -587,7 +587,7 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate {
             failure.set(e)
             validationCompletePromise.fail(e)
         } else if case .askFirst = policy {
-            // 拿到指纹就停：这时还没发任何凭据
+            // Stop once we have the fingerprint: no credentials have been sent yet
             let e = TransportError.hostKeyUnknown(fingerprint: fp, algorithm: OpenSSHKey.algorithm(hostKey))
             failure.set(e)
             validationCompletePromise.fail(e)
@@ -597,8 +597,8 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate {
     }
 }
 
-/// 按凭据给服务器一次：私钥或密码。第一次回调里 NIO 给的方式列表是固定的全集（E14 报告），
-/// 所以「服务器不允许这种方式」要等第一次被拒后、看服务器回的「还能用哪些方式」才知道
+/// Offers the credentials to the server once: private key or password. In the first callback NIO's method list is always the full set (E14 report),
+/// so "the server doesn't allow this method" is known only after the first refusal, from the server's list of methods that can continue
 final class CredentialAuth: NIOSSHClientUserAuthenticationDelegate {
     let user: String
     let credential: SSHCredential
@@ -640,7 +640,7 @@ final class CredentialAuth: NIOSSHClientUserAuthenticationDelegate {
     }
 }
 
-/// SSH 通道里的数据 ↔ 裸字节：让另一条 SSH 能跑在 direct-tcpip 通道上（E14 `ChannelDataUnwrapper`）
+/// Data in an SSH channel ↔ raw bytes: lets another SSH run over a direct-tcpip channel (E14 `ChannelDataUnwrapper`)
 final class ChannelDataUnwrapper: ChannelDuplexHandler {
     typealias InboundIn = SSHChannelData
     typealias InboundOut = ByteBuffer
@@ -658,7 +658,7 @@ final class ChannelDataUnwrapper: ChannelDuplexHandler {
     }
 }
 
-/// 认证成功（或连接失败）时完成
+/// Completes when authentication succeeds (or the connection fails)
 final class AuthWaiter: ChannelInboundHandler {
     typealias InboundIn = Any
     let promise: EventLoopPromise<Void>
@@ -672,7 +672,7 @@ final class AuthWaiter: ChannelInboundHandler {
         failure.onGiveUp = { [weak self] e in el.execute { self?.giveUp(e) } }
     }
 
-    /// 只在事件循环上调用：登录方式用完了，不再等（调用方关连接）
+    /// Call only on the event loop: no sign-in methods left, stop waiting (the caller closes the connection)
     private func giveUp(_ e: TransportError) {
         guard !done else { return }
         done = true
@@ -704,7 +704,7 @@ final class AuthWaiter: ChannelInboundHandler {
     }
 }
 
-/// 放在 NIOSSHHandler 前面：记录最后一次收到 TCP 字节的时刻，TCP 断开时回调
+/// Sits in front of NIOSSHHandler: records when the last TCP bytes arrived and calls back when TCP disconnects
 final class RxClock: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
     typealias InboundOut = ByteBuffer
@@ -727,9 +727,9 @@ final class RxClock: ChannelInboundHandler, @unchecked Sendable {
     }
 }
 
-// MARK: - 能连通：只连 TCP、读 SSH 的第一行，不握手
+// MARK: - Reachability: connect TCP and read the first SSH line, no handshake
 
-/// 添加主机五步检查的第一步（UI-PLAN-v5 A「可达」）：量 TCP 建连的时间，读服务器的欢迎行，确认这个端口上是 SSH
+/// First of the five checks when adding a host (UI-PLAN-v5 A “Reachable”): times the TCP connect and reads the banner to confirm this port speaks SSH
 public enum SSHReach {
     public struct Result: Sendable, Equatable {
         public let connectMs: Double
@@ -777,7 +777,7 @@ final class BannerReader: ChannelInboundHandler, @unchecked Sendable {
 
     init(promise: EventLoopPromise<String>) { self.promise = promise }
 
-    /// 只在事件循环上调用
+    /// Call only on the event loop
     func finish(_ r: Result<String, Error>) {
         guard !done else { return }
         done = true

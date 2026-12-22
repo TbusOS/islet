@@ -1,43 +1,45 @@
 import Foundation
 
-// MARK: - islet-hostd 的线上格式（DESIGN.md 第 22 节）
+// MARK: - islet-hostd wire format (DESIGN.md §22)
 //
-// 只用 Foundation：主机上的小服务（islet-hostd）和 App 里的 IsletKit 都用它，服务的二进制不用带 NIO。
+// Foundation only: both the small service on the host (islet-hostd) and IsletKit in the app use it, so the service binary doesn't need NIO.
 //
-//   连上 ──> 服务先发一行欢迎行  ISLET-HOSTD/1 0.1.0
-//   客户端发一行 JSON 请求（pair / auth / open / unpair），服务回一行 JSON
-//   open 和 auth 成功后改成分帧：1 字节类型 + 4 字节长度（大端）+ 内容
-//      d 数据（客户端 → 子进程标准输入；子进程标准输出 → 客户端）
-//      e 子进程的标准错误    x 子进程退出（4 字节退出码，被信号杀死是 128 + 信号）
-//      p / q 心跳和回应      c 客户端的标准输入到头了
+//   connected ──> the service first sends a banner line  ISLET-HOSTD/1 0.1.0
+//   the client sends one line of JSON as the request (pair / auth / open / unpair), the service answers with one line of JSON
+//   after open and auth succeed, both sides switch to frames: 1 byte type + 4 bytes length (big-endian) + content
+//      d data (client → child's stdin; child's stdout → client)
+//      e child's stderr      x child exited (4-byte exit code; killed by a signal: 128 + signal)
+//      p / q ping and reply  c end of the client's stdin
 //
-// 为什么要分帧，不直接转字节：要带回标准错误和退出码（主机上没有 hc 时 sh 退出 127，界面按它说「没装 herdr-core」，
-// 和 SSH 那条路一样）；要能发心跳（连接卡死时几秒内知道，SSH 那条路靠探针通道，规则 7）。
+// Why frames instead of plain bytes: stderr and the exit code have to come back (without hc on the host sh exits with 127 and the UI says herdr-core
+// isn't installed, same as over SSH), and there have to be pings (a hung connection shows within seconds; SSH uses a probe channel for this, rule 7).
 
 public enum HostdWire {
-    /// 协议代数。改了帧或请求的含义就加一，旧的客户端连上时按欢迎行里的代数报「版本不对」
+    /// Protocol version. Add one when the meaning of a frame or request changes; an older client then reports a version mismatch from the banner
     public static let proto = 1
+    /// Version of islet-hostd built from this source; its release tag is hostd-v<version>
+    public static let hostdVersion = "0.2.0"
     public static let bannerPrefix = "ISLET-HOSTD/"
-    /// 默认端口：没有特别的含义，只是避开常见服务（不是 Tailscale 的端口，也不是 SSH）
+    /// Default port: no special meaning, it only avoids common services (it isn't Tailscale's port, nor SSH's)
     public static let defaultPort = 47811
-    /// 请求行最长多少字节（读数助手的脚本经 exec 传过去，base64 后约 40 KB）
+    /// Maximum length of a request line in bytes (the stats helper's script is sent through exec, about 40 KB as base64)
     public static let maxRequestLine = 512 * 1024
-    /// 一帧最长多少字节
+    /// Maximum length of a frame in bytes
     public static let maxFrame = 4 * 1024 * 1024
-    /// 配对码：10 分钟有效、错 5 次作废、只能用一次（UI-PLAN-v5 A）
+    /// Pairing code: valid for 10 minutes, void after 5 wrong tries, can be used only once (UI-PLAN-v5 A)
     public static let codeTTL: TimeInterval = 600
     public static let codeAttempts = 5
-    /// 心跳：客户端每 2 秒一次，连续 3 个间隔没收到任何字节就判死（和 SSH 那条路的探针一样，SSHTransport.probeInterval）
+    /// Ping: the client sends one every 2 seconds; no bytes for 3 intervals in a row means dead (same as the SSH probe, SSHTransport.probeInterval)
     public static let pingInterval: Double = 2
     public static let pingMisses = 3
-    /// 服务这边：30 秒没收到客户端任何字节（心跳也没有）就关掉这条连接、结束它的子进程
+    /// Service side: after 30 seconds without any byte from the client (not even a ping) it closes the connection and ends its child process
     public static let serverIdleLimit: Double = 30
-    /// 握手（欢迎行、请求、回应）多久没完成就断
+    /// Disconnect if the handshake (banner, request, response) takes longer than this
     public static let handshakeTimeout: Double = 10
 
     public static func banner(version: String) -> String { "\(bannerPrefix)\(proto) \(version)\n" }
 
-    /// `ISLET-HOSTD/1 0.1.0` → (1, "0.1.0")；不是这个格式返回 nil
+    /// `ISLET-HOSTD/1 0.1.0` → (1, "0.1.0"); nil if it isn't in this format
     public static func parseBanner(_ line: String) -> (proto: Int, version: String)? {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix(bannerPrefix) else { return nil }
@@ -47,23 +49,23 @@ public enum HostdWire {
         return (p, parts.count > 1 ? parts[1] : "?")
     }
 
-    /// 配对码只认数字：「481 902」「481-902」都按 481902 算；不是 6 位返回 nil
+    /// Only the digits of a pairing code count: “481 902” and “481-902” are both 481902; nil if there aren't 6 digits
     public static func normalizeCode(_ s: String) -> String? {
         let d = s.filter { $0.isASCII && $0.isNumber }
         return d.count == 6 ? d : nil
     }
 }
 
-/// 一行 JSON 请求
+/// A request, one line of JSON
 public struct HostdRequest: Codable, Equatable, Sendable {
     public enum Op: String, Codable, Sendable {
-        /// 用配对码换长期令牌
+        /// Exchange a pairing code for a long-lived token
         case pair
-        /// 只验令牌，之后这条连接只收发心跳（App 用它判断「主机还在」）
+        /// Only checks the token; after that the connection carries only pings (the app uses it to tell whether the host is still there)
         case auth
-        /// 验令牌，再接到一个子进程：hc connect 或一条命令
+        /// Checks the token, then connects to a child process: hc connect or a command
         case open
-        /// 用令牌吊销自己（App 里删掉这台主机、或配对后没点「连接」就关了表单）
+        /// Revoke this token itself (host removed in the app, or form closed after pairing without clicking “Connect”)
         case unpair
     }
 
@@ -73,10 +75,10 @@ public struct HostdRequest: Codable, Equatable, Sendable {
     public var op: Op
     public var token: String?
     public var code: String?
-    /// 配对时报的设备名（列设备时给人看）
+    /// Device name given when pairing (shown when listing devices)
     public var device: String?
     public var stream: Stream?
-    /// exec：交给 /bin/sh -c 的命令（和 SSH 的 exec 一样）
+    /// exec: the command passed to /bin/sh -c (same as exec over SSH)
     public var cmd: String?
 
     public init(op: Op, token: String? = nil, code: String? = nil, device: String? = nil, stream: Stream? = nil, cmd: String? = nil) {
@@ -97,7 +99,7 @@ public struct HostdRequest: Codable, Equatable, Sendable {
         return d
     }
 
-    /// 日志里用：不写令牌、配对码、命令原文
+    /// For logs: leaves out the token, the pairing code and the text of the command
     public var redacted: String {
         var s = "op=\(op.rawValue)"
         if let st = stream { s += " stream=\(st.rawValue)" }
@@ -109,14 +111,14 @@ public struct HostdRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// 那台机器的基本情况（auth、open、pair 成功时带上）
+/// Basic facts about that machine (included when auth, open and pair succeed)
 public struct HostdHostInfo: Codable, Equatable, Sendable {
     public var hostd: String
     public var os: String
     public var arch: String
     public var user: String
     public var home: String
-    /// 找到的 hc 路径；nil = 没装 herdr-core
+    /// Path of the hc that was found; nil = herdr-core isn't installed
     public var hc: String?
 
     public init(hostd: String, os: String, arch: String, user: String, home: String, hc: String?) {
@@ -129,34 +131,34 @@ public struct HostdHostInfo: Codable, Equatable, Sendable {
     }
 }
 
-/// 一行 JSON 回应
+/// A response, one line of JSON
 public struct HostdResponse: Codable, Equatable, Sendable {
-    /// 出错的种类（客户端按它分出界面上的说法）
+    /// Kind of error (the client chooses the wording in the UI from it)
     public enum Err: String, Codable, Sendable {
-        /// 那台机器上现在没有配对码
+        /// That machine has no pairing code right now
         case noCode = "no-code"
         case wrongCode = "wrong-code"
         case expired
-        /// 错到上限，作废了
+        /// Too many wrong tries, the code is void
         case codeDead = "code-dead"
-        /// 令牌不认（吊销了、换过数据目录）
+        /// Token not recognised (revoked, or the data directory was changed)
         case token
-        /// 没装 herdr-core
+        /// herdr-core isn't installed
         case noHC = "no-hc"
-        /// 连接太多
+        /// Too many connections
         case busy
         case badRequest = "bad-request"
-        /// 起子进程失败
+        /// Starting the child process failed
         case spawn
     }
 
     public var ok: Bool
     public var err: Err?
     public var msg: String?
-    /// pair 成功：长期令牌（只出现这一次）和设备号
+    /// pair succeeded: the long-lived token (shown only this once) and the device ID
     public var token: String?
     public var device: String?
-    /// wrong-code：这个码还能试几次
+    /// wrong-code: how many tries are left for this code
     public var left: Int?
     public var host: HostdHostInfo?
 
@@ -179,7 +181,7 @@ public struct HostdResponse: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - 分帧
+// MARK: - Frames
 
 public enum HostdFrame: Equatable, Sendable {
     case data(Data)
@@ -187,7 +189,7 @@ public enum HostdFrame: Equatable, Sendable {
     case exit(Int32)
     case ping
     case pong
-    /// 客户端的标准输入到头了（服务关掉子进程的标准输入）
+    /// End of the client's stdin (the service closes the child's stdin)
     case eof
 
     var typeByte: UInt8 {
@@ -233,7 +235,7 @@ public enum FrameError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// 收字节、切成帧（字节可以任意切碎了来）
+/// Takes bytes and cuts them into frames (the bytes may arrive split anywhere)
 public struct FrameDecoder: Sendable {
     private var buf = Data()
     public let maxFrame: Int

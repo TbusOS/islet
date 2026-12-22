@@ -2,24 +2,25 @@ import AppKit
 import IsletKit
 import UserNotifications
 
-/// 提醒（UI-PLAN-v5 D）：会话转为等你、做完、停了，断线太久，额度到线。
+/// Alerts (UI-PLAN-v5 D): a session needs you, is done or stopped; disconnected for too long; quota reached a limit.
 ///
-/// | 事件 | 正看着这个会话 | 窗口在前台、看别的 | App 在后台 |
+/// Defaults; the 3 seconds and the 60 seconds of “Done” can be changed in Settings (`NotifyPrefs`)
+/// | Event | Looking at this session | Window in front, looking at another | App in background |
 /// |---|---|---|---|
-/// | 等你 | 不响 | 3 秒内没处理才轻响一声 | 横幅 + 声音 + Dock 图标跳一次（角标另算） |
-/// | 做完 | 不响 | 不响 | 这一轮超过 60 秒才发横幅，无声 |
-/// | 停了、出错 | 不响 | 不响 | 横幅一次 |
-/// | 断线超过 60 秒 | 胶囊 | 坞 | 横幅一次，写明会话还在主机上跑 |
-/// | 额度到 80%、95% | 坞 | 坞 | 每个窗口各一次，无声 |
+/// | Needs you | silent | soft sound only if not handled within 3 seconds | banner + sound + one Dock bounce (badge is separate) |
+/// | Done | silent | silent | banner without sound, only if this turn took over 60 seconds |
+/// | Stopped, error | silent | silent | one banner |
+/// | Disconnected over 60 seconds | capsule | dock | one banner, saying the sessions still run on the host |
+/// | Quota at 80%, 95% | dock | dock | once per window, no sound |
 ///
-/// 去重按 hc 的 status_ms：重连后同一次状态不再提醒；App 启动前就已经是这个状态的也不提醒。
-/// 回答了（在哪答的都算）就撤掉那条横幅。点横幅走「去某个会话」的统一规则。
+/// Deduplicated by hc's status_ms: no second alert for the same status after a reconnect, and none for a status from before the app started.
+/// Once answered (anywhere), the banner is withdrawn. Clicking a banner follows the common "go to a session" rules.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     enum Presence: String { case viewing, foreground, background }
 
     weak var model: AppModel?
     private let deduper = AlertDeduper()
-    /// App 启动的时刻（毫秒）。启动前就进入的状态不提醒，免得一打开就响一串
+    /// When the app started (milliseconds). No alerts for statuses entered before that, or launching would set off a string of them
     private let launchMs = UInt64(Date().timeIntervalSince1970 * 1000)
     private var center: UNUserNotificationCenter?
     private var authorized = false
@@ -27,11 +28,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var offlineBannerSent = false
     private var offlineTimer: DispatchWorkItem?
     private var quotaSent = Set<String>()
-    /// 测试用：每种提醒做了什么（横幅、轻响、跳 Dock、什么都不做），按发生顺序
+    /// For tests: what each alert did (banner, soft sound, Dock bounce, nothing), in order
     private(set) var history: [String] = []
-    /// `--dev-presence viewing|foreground|background`：测试时指定在场状态
+    /// `--dev-presence viewing|foreground|background`: sets the presence for tests
     var presenceOverride: Presence? = DevArgs.value("--dev-presence").flatMap(Presence.init(rawValue:))
-    /// 设置 › 通知里改（NotifyPrefs），每次用时读
+    /// Set in Settings › Notifications (NotifyPrefs), read at each use
     var softDelay: Double { NotifyPrefs.softDelay }
     var doneMinSeconds: Double { NotifyPrefs.doneMinSeconds }
     var offlineBannerAfter: Double = 60
@@ -41,7 +42,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         center = c
-        // 开发版测试用 provisional：不弹授权框，通知安静地进通知中心，能用 getDeliveredNotifications 查
+        // Dev tests use provisional: no permission prompt, notifications go quietly to Notification Center, and getDeliveredNotifications can list them
         let provisional = CommandLine.arguments.contains("--dev-notify-provisional")
         let opts: UNAuthorizationOptions = provisional ? [.provisional, .alert, .sound, .badge] : [.alert, .sound, .badge]
         c.requestAuthorization(options: opts) { [weak self] ok, err in
@@ -52,10 +53,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    // MARK: 在场状态
+    // MARK: Presence
 
-    /// 正看着 = App 在前台、主窗口看得见、这个会话在焦点格里。
-    /// 分屏区里不是焦点的格算「窗口在前台、看别的」：等你时 3 秒没处理轻响一声（UI-PLAN-split.md 第 5 节）
+    /// Looking at it = the app is in front, the main window is visible, and this session is in the focused pane.
+    /// Unfocused panes in the split area count as "window in front, looking at another": soft sound if not handled in 3 seconds (UI-PLAN-split.md §5)
     func presence(for addr: String) -> Presence {
         let focused = model.map { $0.layout.focusedSession == addr && $0.shownSessions.contains(addr) } ?? false
         if let o = presenceOverride { return o == .viewing && !focused ? .foreground : o }
@@ -65,9 +66,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return focused ? .viewing : .foreground
     }
 
-    // MARK: 会话状态
+    // MARK: Session status
 
-    /// 这次状态该不该提醒（同一次状态只提醒一次；App 启动前就进入的不提醒）
+    /// Whether this status should alert (once per status; not if it was entered before the app started)
     func shouldAlert(address: String, phase: SessionPhase, statusMs: UInt64?) -> Bool {
         switch phase {
         case .needsApproval, .question, .done, .error, .finished: break
@@ -75,7 +76,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         let key: SessionPhase
         switch phase {
-        case .error, .finished: key = .done // 去重器只认等你和做完，停了借做完的槽位
+        case .error, .finished: key = .done // the deduper knows only needs-you and done; stopped borrows done's slot
         default: key = phase
         }
         guard deduper.shouldAlert(address: address, phase: key, statusMs: statusMs ?? 0) else { return false }
@@ -94,7 +95,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case (.needsApproval, .foreground) where !NotifyPrefs.sound(.needsYou), (.question, .foreground) where !NotifyPrefs.sound(.needsYou):
             record("\(address) 等你：前台看别的，设置里关了声音，不响")
         case (.needsApproval, .foreground), (.question, .foreground):
-            // 3 秒内没处理（状态没变）才轻响一声
+            // Soft sound only if it isn't handled (the status hasn't changed) within 3 seconds
             let w = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.softPending[address] = nil
@@ -129,7 +130,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// 会话不再等你（在哪答的都算）：撤掉它的「等你」横幅；onlyDone 时只撤「做完」（看过了）
+    /// The session no longer needs you (wherever it was answered): withdraw its needs-you banner; with onlyDone, just the done one (it was seen)
     func withdraw(_ address: String, onlyDone: Bool = false) {
         let ids = onlyDone ? ["done-\(address)"] : ["blocked-\(address)"]
         if !onlyDone {
@@ -138,7 +139,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center?.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    // MARK: 断线、额度
+    // MARK: Disconnect, quota
 
     func hostState(_ s: HostState, since: Date?, hostName: String) {
         if s == .online {
@@ -165,7 +166,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + offlineBannerAfter, execute: w)
     }
 
-    /// 额度到 80%、95%：每个窗口每档一次，无声，只在后台发（前台看坞）
+    /// Quota at 80% and 95%: once per window and level, no sound, only in the background (in front, the dock shows it)
     func quota(_ q: QuotaReading) {
         for w in q.windows where w.isSession || w.isAllModelsWeek {
             for line in [95.0, 80.0] where w.usedPercent >= line {
@@ -185,9 +186,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    // MARK: 发、点
+    // MARK: Post, click
 
-    /// 日志里写这类事件按设置发了什么
+    /// For the log: what this kind of event sent under the current settings
     // l10n-ignore-begin: log only
     private func prefsLine(_ e: NotifyPrefs.Event) -> String {
         switch (NotifyPrefs.banner(e), NotifyPrefs.sound(e)) {
@@ -205,14 +206,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         c.body = body
         if NotifyPrefs.sound(event) { c.sound = .default }
         if let address { c.userInfo = ["address": address] }
-        // UI-PLAN-v5 D 说「等你」算时效性通知；那要 time-sensitive 权限（开发者账号签名才有），这一步按普通的发
+        // UI-PLAN-v5 D makes needs-you time-sensitive; that needs the entitlement (developer account signing only), so for now it's a normal one
         let req = UNNotificationRequest(identifier: id, content: c, trigger: nil)
         center.add(req) { err in
             if let err { AppLog.write("通知发不出：\(err)") }
         }
     }
 
-    /// App 在前台时也显示（「后台」包括窗口关着）
+    /// Show it even when the app is in front ("background" includes the window being closed)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
@@ -225,7 +226,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         completionHandler()
     }
 
-    /// 点通知：打开窗口、走「去某个会话」
+    /// Notification clicked: open the window, then "go to a session"
     func open(address: String?, via: String) {
         AppLog.write("\(via)：\(address ?? "（没有会话）")")
         AppDelegate.reopen?()
@@ -235,7 +236,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// 开发用：取通知中心里第一条带会话的通知，当成被点了（合成不了真点击）
+    /// Dev: take the first notification with a session in Notification Center and treat it as clicked (a real click can't be synthesized)
     func devClickFirst() {
         center?.getDeliveredNotifications { list in
             let n = list.first { $0.request.content.userInfo["address"] != nil }

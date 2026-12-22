@@ -2,9 +2,9 @@ import Crypto
 import Foundation
 import NIOSSH
 
-/// OpenSSH 私钥文件（openssh-key-v1）→ NIOSSH 能用的私钥。
-/// NIOSSH 自己不解析私钥文件（E14 报告第 2 节），所以 App 自己转。
-/// 只支持没有口令的 ed25519 和 ecdsa-sha2-nistp256；带口令的要 bcrypt_pbkdf，CryptoKit 里没有。
+/// OpenSSH private key file (openssh-key-v1) → a private key NIOSSH can use.
+/// NIOSSH doesn't parse private key files (E14 report §2), so the app converts them itself.
+/// Only ed25519 and ecdsa-sha2-nistp256 without a passphrase; a passphrase needs bcrypt_pbkdf, which CryptoKit doesn't have.
 public enum OpenSSHKey {
     public enum ParseError: Error, CustomStringConvertible, Equatable {
         case notOpenSSHFormat
@@ -22,7 +22,7 @@ public enum OpenSSHKey {
         }
     }
 
-    /// 解析结果只留在内存里；调用方负责不打印、不落盘。
+    /// The result stays in memory only; the caller makes sure it isn't printed or written to disk.
     public static func parse(_ bytes: Data) throws -> NIOSSHPrivateKey {
         let text = String(decoding: bytes, as: UTF8.self)
         guard text.contains("BEGIN OPENSSH PRIVATE KEY") else { throw ParseError.notOpenSSHFormat }
@@ -35,21 +35,21 @@ public enum OpenSSHKey {
         _ = try r.blob()
         guard cipher == "none", kdf == "none" else { throw ParseError.encrypted }
         guard try r.u32() == 1 else { throw ParseError.malformed(L("key count isn't 1")) }
-        _ = try r.blob() // 公钥
+        _ = try r.blob() // public key
         var p = Reader(try r.blob())
         let c1 = try p.u32(), c2 = try p.u32()
         guard c1 == c2 else { throw ParseError.malformed("checkint") }
         let type = try p.string()
         switch type {
         case "ssh-ed25519":
-            _ = try p.blob() // 公钥 32 字节
-            let sk = try p.blob() // 种子(32) || 公钥(32)
+            _ = try p.blob() // 32-byte public key
+            let sk = try p.blob() // seed(32) || public key(32)
             guard sk.count >= 32 else { throw ParseError.malformed(L("ed25519 length")) }
             return NIOSSHPrivateKey(ed25519Key: try Curve25519.Signing.PrivateKey(rawRepresentation: sk.prefix(32)))
         case "ecdsa-sha2-nistp256":
-            _ = try p.string() // 曲线名
-            _ = try p.blob() // 公钥点
-            var d = try p.blob() // mpint，可能带前导 0
+            _ = try p.string() // curve name
+            _ = try p.blob() // public point
+            var d = try p.blob() // mpint, may have a leading 0
             while d.count > 32, d.first == 0 { d.removeFirst() }
             guard d.count <= 32 else { throw ParseError.malformed(L("p256 length")) }
             let padded = [UInt8](repeating: 0, count: 32 - d.count) + d
@@ -59,19 +59,19 @@ public enum OpenSSHKey {
         }
     }
 
-    /// 生成一把新的 ed25519 私钥（「密码登录一次」那条路用：之后用这把登录，DESIGN.md 11.2）。
-    /// 返回 openssh-key-v1 文件的字节（没有口令，存钥匙串）和要装到对方 `authorized_keys` 里的那一行
+    /// Creates a new ed25519 private key (for "sign in once with a password": this key is used from then on, DESIGN.md §11.2).
+    /// Returns the bytes of an openssh-key-v1 file (no passphrase, goes to Keychain) and the line to add to `authorized_keys` on the other side
     public static func generateEd25519(comment: String) -> (privateFile: Data, publicLine: String) {
         let key = Curve25519.Signing.PrivateKey()
         return (serialize(ed25519: key, comment: comment), publicLine(ed25519: key, comment: comment))
     }
 
-    /// `ssh-ed25519 AAAA… 注释`
+    /// `ssh-ed25519 AAAA… comment`
     public static func publicLine(ed25519 key: Curve25519.Signing.PrivateKey, comment: String) -> String {
         "ssh-ed25519 " + Data(publicBlob(key.publicKey.rawRepresentation)).base64EncodedString() + (comment.isEmpty ? "" : " " + comment)
     }
 
-    /// 私钥文件里的那一行公钥（给界面显示、给测试比对）
+    /// The public key line of a private key file (shown in the UI, compared in tests)
     public static func publicLine(ofPrivateFile bytes: Data) throws -> String {
         let k = try parse(bytes)
         return String(openSSHPublicKey: k.publicKey)
@@ -84,7 +84,7 @@ public enum OpenSSHKey {
         return w.d
     }
 
-    /// 写成 openssh-key-v1（cipher none、kdf none），和 `ssh-keygen -t ed25519 -N ''` 出的格式一样
+    /// Writes openssh-key-v1 (cipher none, kdf none), the same format as `ssh-keygen -t ed25519 -N ''`
     public static func serialize(ed25519 key: Curve25519.Signing.PrivateKey, comment: String) -> Data {
         let pub = Array(key.publicKey.rawRepresentation)
         let seed = Array(key.rawRepresentation)
@@ -128,7 +128,7 @@ public enum OpenSSHKey {
         mutating func string(_ s: String) { blob(Array(s.utf8)) }
     }
 
-    /// 和 `ssh-keygen -lf` 一样的写法：`SHA256:` + base64（去掉末尾的 =）
+    /// Same form as `ssh-keygen -lf`: `SHA256:` + base64 (without the trailing =)
     public static func fingerprint(_ key: NIOSSHPublicKey) -> String {
         let line = String(openSSHPublicKey: key)
         let parts = line.split(separator: " ")
@@ -136,7 +136,7 @@ public enum OpenSSHKey {
         return "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
     }
 
-    /// 公钥算法名（ssh-ed25519 等）
+    /// Name of the public key algorithm (ssh-ed25519 etc.)
     public static func algorithm(_ key: NIOSSHPublicKey) -> String {
         String(String(openSSHPublicKey: key).split(separator: " ").first ?? "?")
     }

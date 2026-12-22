@@ -2,7 +2,7 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-// MARK: - 第 4 步的界面：附件条、取回的文件、设置（DESIGN.md 8.3、8.6、14.2、第 20 节）
+// MARK: - Step 4 UI: attachment strip, fetched files (DESIGN.md §8.3, §8.6, §14.2, §20)
 
 /// Attachment strip above the input: a 48 × 48 thumbnail per attachment (fills as it uploads), name and state on the right;
 /// a line below with the count and the one reason that matters
@@ -111,7 +111,7 @@ struct AttachmentChip: View {
 /// 48 × 48 thumbnail that fills up as the upload goes (DESIGN.md 8.3 drew it as an 8 × 8 pixel board; §25 made it smooth).
 /// Images: the not-yet-sent part is dimmed to 45% and the sent part is the full image, revealed from the bottom up
 /// with a straight edge. Other files: an ink tile that fills from the bottom the same way.
-/// The number in the top left matches 图1 / 文件1 in the prompt
+/// The number in the top left matches [Image 1] / [File 1] in the prompt
 struct AttachmentThumb: View {
     let attachment: Attachment
     let index: Int
@@ -179,7 +179,7 @@ struct AttachmentThumb: View {
     }
 }
 
-/// 从主机取回的文件：右上角一小块列表（新的在上），每行能预览、存到本机、拖到访达
+/// Files fetched from the host: a small list at the top right (newest first); each row can preview, save to this Mac, or drag to Finder
 struct FetchedPanel: View {
     @ObservedObject var model: AppModel
 
@@ -242,7 +242,7 @@ struct FetchedRow: View {
         .padding(.horizontal, 10)
         .frame(height: Theme.s(40))
         .contentShape(Rectangle())
-        // 拖到访达：交出本机临时文件的地址，访达会复制一份
+        // Drag to Finder: hand over the URL of the local temp file; Finder makes a copy
         .onDrag {
             if case .done(let url) = f.state, let p = NSItemProvider(contentsOf: url) {
                 AppLog.write("拖出：\(f.name) 开始拖（\(url.lastPathComponent)）")

@@ -1,18 +1,18 @@
 #!/bin/bash
-# Build the prototype and wrap it into build/Islet.app（开沙盒，ad-hoc 签名）
-# ISLET_NO_SANDBOX=1 ./scripts/bundle.sh 另出一个不开沙盒的 build/Islet-dev.app：
-# 只给自动验证用（它能按 --dev-key 读 ~/.ssh 里的私钥），不要拿来日常用。
-# 出开发版时只动 build/Islet-dev.app，不碰 build/Islet.app（用户可能正开着它）。
+# Build the prototype and wrap it into build/Islet.app (sandboxed, ad-hoc signed)
+# ISLET_NO_SANDBOX=1 ./scripts/bundle.sh builds a separate build/Islet-dev.app without the sandbox:
+# only for automated checks (with --dev-key it can read a private key in ~/.ssh), not for everyday use.
+# The dev build only touches build/Islet-dev.app, never build/Islet.app (the user may have it open).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# 用完整 Xcode 的工具链（@State 等 SwiftUI 宏只在 Xcode 里有，libghostty 也要它）。
-# 用环境变量指定，不需要 sudo xcode-select 切换全局设置
+# Use the full Xcode toolchain (SwiftUI macros such as @State exist only in Xcode, and libghostty needs it too).
+# Set through an environment variable, so there is no need to switch globally with sudo xcode-select
 if [ -z "${DEVELOPER_DIR:-}" ]; then
     if [ -d /Applications/Xcode.app/Contents/Developer ]; then
         export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
     else
-        echo "需要完整的 Xcode（/Applications/Xcode.app）：只装命令行工具编译不了 @State" >&2
+        echo "The full Xcode is needed (/Applications/Xcode.app): the command line tools alone can't compile @State" >&2
         exit 1
     fi
 fi
@@ -31,8 +31,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Islet" "$APP/Contents/MacOS/Islet"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 if [ "${ISLET_NO_SANDBOX:-}" = "1" ]; then
-    # 开发版用自己的包名：系统通知、通知权限、点通知回到哪个 App 都按包名分，
-    # 不然开发版发的通知会被算到正在用的 Islet.app 头上
+    # The dev build has its own bundle ID: notifications, notification permission and which app a click on a notification opens all go by it;
+    # otherwise the dev build's notifications would count as coming from the Islet.app in use
     plutil -replace CFBundleIdentifier -string local.islet.prototype.dev "$APP/Contents/Info.plist"
     plutil -replace CFBundleName -string "Islet Dev" "$APP/Contents/Info.plist"
 fi
@@ -47,7 +47,9 @@ ICON_SRC=Support/AppIcon.icon
 ICON_TMP=$(mktemp -d /tmp/islet-icon-build.XXXXXX)
 cp -R "$ICON_SRC" "$ICON_TMP/AppIcon.icon"
 # Deployment target matches Package.swift (platforms: .macOS("26.0"))
-xcrun actool "$ICON_TMP/AppIcon.icon" --compile "$APP/Contents/Resources" --platform macosx \
+# Absolute path: actool hands the job to a background process (ibtoold) that keeps the folder it was first started in,
+# so a relative path can end up in another checkout's build folder
+xcrun actool "$ICON_TMP/AppIcon.icon" --compile "$PWD/$APP/Contents/Resources" --platform macosx \
     --minimum-deployment-target 26.0 --app-icon AppIcon \
     --output-partial-info-plist "$ICON_TMP/icon.plist" --output-format human-readable-text > "$ICON_TMP/actool.log" 2>&1 \
     || { cat "$ICON_TMP/actool.log" >&2; exit 1; }
@@ -61,7 +63,7 @@ rm -rf "$ICON_TMP"
 for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
     [ -f "$f" ] && cp "$f" "$APP/Contents/Resources/"
 done
-# SwiftPM 的资源包（libghostty 的 GhosttyKit_GhosttyTerminal.bundle 等）：包会先在 Contents/Resources 里找（E12 报告 3.8）
+# SwiftPM resource bundles (libghostty's GhosttyKit_GhosttyTerminal.bundle and others): the package looks in Contents/Resources first (E12 report, 3.8)
 for b in "$BIN"/*.bundle; do
     [ -e "$b" ] && cp -R "$b" "$APP/Contents/Resources/"
 done
@@ -70,7 +72,7 @@ for t in Islet_Islet Islet_IsletKit; do
     for l in en zh-Hans; do
         f="$APP/Contents/Resources/$t.bundle/Contents/Resources/$l.lproj/Localizable.strings"
         if [ ! -s "$f" ]; then
-            echo "缺翻译：$f（swift build 没把 Sources/*/Resources 打进资源包？）" >&2
+            echo "missing translation: $f (did swift build leave Sources/*/Resources out of the resource bundle?)" >&2
             exit 1
         fi
     done

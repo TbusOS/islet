@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// L0 底板：整窗只有这一个 behind-window 模糊层。
+/// L0 backdrop: the only behind-window blur layer in the whole window.
 struct BackdropView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
         v.material = .hudWindow
         v.blendingMode = .behindWindow
-        // 一直保持激活：这个应用大部分时间在后台被瞄一眼，失活变灰板就没有玻璃了
+        // Always active: this app is mostly glanced at while in the background; an inactive window turns into a grey slab with no glass
         v.state = .active
         v.appearance = NSAppearance(named: .darkAqua)
         return v
@@ -16,14 +16,14 @@ struct BackdropView: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-/// 开发用的审查模式（--snapshot）：系统合成的毛玻璃截不进 App 自己的截图，
-/// 所以截图时用假壁纸 + 半透明色块模拟玻璃，只用来检查布局，不代表真实质感。
+/// Review mode for development (--snapshot): the glass the system composites isn't captured in the app's own screenshots,
+/// so screenshots imitate it with a fake wallpaper and translucent colour blocks. Only for checking layout; it doesn't show the real material.
 enum ReviewMode {
-    /// --dev-review：不退出、只换成假壁纸，开发脚本里的 snapshot 动作要靠它才截得到内容
+    /// --dev-review: doesn't quit, only switches to the fake wallpaper; the snapshot action in dev scripts needs it to capture any content
     static let isOn = CommandLine.arguments.contains("--snapshot") || CommandLine.arguments.contains("--dev-review")
-    /// 真正的截图退出模式：不发通知、不动 Dock 角标（--dev-review 照常发，方便同一轮里既截图又测提醒）
+    /// The real screenshot-and-quit mode: no notifications, no Dock badge (--dev-review keeps both, so one run can take screenshots and test alerts)
     static let isSnapshot = CommandLine.arguments.contains("--snapshot")
-    /// --wallpaper light：模拟亮色桌面
+    /// --wallpaper light: imitates a light desktop
     static let lightWallpaper: Bool = {
         let a = CommandLine.arguments
         guard let i = a.firstIndex(of: "--wallpaper"), i + 1 < a.count else { return false }
@@ -31,7 +31,7 @@ enum ReviewMode {
     }()
 }
 
-/// 底板 + 遮罩；"降低透明度"打开时改成不透明深色。
+/// Backdrop + scrim; becomes opaque dark when "Reduce transparency" is on.
 struct Backdrop: View {
     private let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
@@ -39,7 +39,7 @@ struct Backdrop: View {
         if Theme.native {
             NativeBackdrop()
         } else if ReviewMode.isOn {
-            // 假壁纸 + 深色 HUD 材质的近似；验收线：暗壁纸底板不低于 #131313，亮壁纸不高于 #4A4A4E
+            // Approximates a fake wallpaper + dark HUD material; acceptance: backdrop at least #131313 on dark wallpaper, at most #4A4A4E on light
             ZStack {
                 if ReviewMode.lightWallpaper {
                     LinearGradient(
@@ -66,8 +66,8 @@ struct Backdrop: View {
     }
 }
 
-/// 把窗口设成透明，让 behind-window 模糊能透出壁纸；只做暗色。
-/// 内容区最小尺寸跟着分屏布局走（每格不低于 60 列 × 12 行，单屏时 1040×640）
+/// Makes the window transparent so the behind-window blur can show the wallpaper; dark only.
+/// The minimum content size follows the split layout (each pane at least 60 columns × 12 rows; 1040×640 with a single pane)
 /// Native style (§26): an ordinary opaque window that follows the chosen appearance (nil = the app's, i.e. system)
 struct WindowConfigurator: NSViewRepresentable {
     var minContent = CGSize(width: 1040, height: 640)
@@ -123,7 +123,7 @@ struct WindowConfigurator: NSViewRepresentable {
 }
 
 extension View {
-    /// L2 Liquid Glass：只给本机控件（筛选、新建、额度坞、输入框）
+    /// L2 Liquid Glass: only for local controls (filter, new session, quota dock, composer)
     @ViewBuilder
     func islandGlass<S: Shape>(_ shape: S, tint: Color = Theme.glassTint, interactive: Bool = false) -> some View {
         if Theme.native {

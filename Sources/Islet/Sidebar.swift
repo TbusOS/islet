@@ -2,8 +2,8 @@ import AppKit
 import IsletKit
 import SwiftUI
 
-/// 侧栏没有自己的面板：卡片直接浮在毛玻璃底板上，额度坞压在列表底部。
-/// 卡片顺序固定；选中的卡永远留在列表里，即使当前筛选把它这一类藏起来了。
+/// The sidebar has no panel of its own: the cards float directly on the frosted glass, with the quota dock at the bottom of the list.
+/// The order of the cards is fixed; the selected card always stays in the list, even when the current filter hides its kind.
 struct SidebarColumn: View {
     @ObservedObject var model: AppModel
     let topInset: CGFloat
@@ -19,7 +19,7 @@ struct SidebarColumn: View {
                         card(s, neighborGlow: neighborGlow(list, i))
                     }
                     if model.newSession != nil {
-                        // 新建会话时侧栏末尾一张虚线卡（UI-PLAN-v5 B）
+                        // While creating a session, a dashed card at the end of the sidebar (UI-PLAN-v5 B)
                         PlaceholderCard(text: L("New session · pick a folder, write the first message"))
                     } else if list.isEmpty {
                         PlaceholderCard(text: model.sessions.isEmpty
@@ -28,13 +28,13 @@ struct SidebarColumn: View {
                     }
                 }
             }
-            // 第一张卡顶在 y = topInset + 2（窗口坐标 54），它的上内凹圆角正好接上终端标题条的分隔线
+            // The first card's top is at y = topInset + 2 (window coordinate 54): its upper concave corner meets the divider under the terminal's title strip
             .contentMargins(.top, topInset + 2 - Theme.gap, for: .scrollContent)
             .contentMargins(.bottom, Theme.dockHeight + Theme.gap * 2 + (model.demoTour ? DemoBanner.height + Theme.gap : 0), for: .scrollContent)
             .scrollIndicators(.never)
             .scrollClipDisabled()
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // 用 transform 合并，不能用 anchorPreference：后者会覆盖子视图（选中卡片）上报的位置
+            // Merge with transform, not anchorPreference: that would overwrite the position reported by a child view (the selected card)
             .transformAnchorPreference(key: BridgeAnchors.self, value: .bounds) { value, anchor in
                 value["list"] = anchor
             }
@@ -43,13 +43,13 @@ struct SidebarColumn: View {
             }
 
             VStack(spacing: Theme.gap) {
-                // 第 5 步：从空状态点「先看演示」进来的，坞上面一张说明卡（放这里不挡终端的标题条）
+                // Step 5: after “Try the Demo First” in the empty state, an info card above the dock (here it doesn't cover the terminal's title strip)
                 if model.demoTour {
                     DemoBanner(model: model)
                 }
-                // 额度和主机读数都来自主机：还没有主机时不显示坞
+                // Quota and host readings both come from the host: no dock until there is a host
                 if let host = model.host {
-                    // 真实模式：主机上 `claude -p /usage` 读到的；还没读到时只有主机行
+                    // Real mode: read from `claude -p /usage` on the host; until that arrives there is only the host row
                     QuotaDock(host: host, windows: model.quotaWindows, model: model)
                 }
             }
@@ -57,7 +57,7 @@ struct SidebarColumn: View {
         .frame(width: Theme.sidebarWidth)
     }
 
-    /// 紧挨着的卡在等你：朝向它的那条边借一点琥珀光
+    /// The card right next to it needs you: the edge facing it picks up a little amber light
     private func neighborGlow(_ list: [Session], _ i: Int) -> Edge? {
         guard list[i].status != .needsYou else { return nil }
         if i > 0, list[i - 1].status == .needsYou { return .top }
@@ -92,7 +92,7 @@ struct SidebarColumn: View {
                     model.hovered = nil
                 }
             }
-            // ⌘ 点卡片：不在分屏区就加一格，已在分屏区就收起那一格（UI-PLAN-split.md 第 2 节）
+            // ⌘-click on a card: adds a pane if it isn't in the split view, closes its pane if it is (UI-PLAN-split.md §2)
             .onTapGesture {
                 if NSEvent.modifierFlags.contains(.command) {
                     model.toggleInSplit(s.id)
@@ -128,7 +128,7 @@ struct SidebarColumn: View {
     }
 }
 
-/// 列表里一张卡都没有时：82 高的虚线空卡，一句话。字不直接写在玻璃底板上
+/// When the list has no cards: an empty dashed card, 82 high, with one sentence. Text never sits directly on the glass
 struct PlaceholderCard: View {
     let text: String
 
@@ -147,7 +147,7 @@ struct PlaceholderCard: View {
     }
 }
 
-// MARK: - 屏幕外的 NEEDS YOU
+// MARK: - NEEDS YOU off screen
 
 struct NeedsYouAnchors: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] = [:]
@@ -157,7 +157,7 @@ struct NeedsYouAnchors: PreferenceKey {
     }
 }
 
-/// 等你的卡滚出视野时，在列表上沿或额度坞上沿亮一个 96×24 的半椭圆光，告诉你"那边还有一个"
+/// When a card that needs you scrolls out of view, a 96×24 half ellipse glows at the top of the list or above the quota dock: there is another one there
 struct OffscreenGlow: View {
     let anchors: [String: Anchor<CGRect>]
     let topInset: CGFloat
@@ -197,7 +197,7 @@ struct OffscreenGlow: View {
     }
 }
 
-// MARK: - 顶区：筛选条（同时是全局状态读数）+ 新建
+// MARK: - Top area: filter bar (also the overall status readout) + new session
 
 struct FilterBar: View {
     @ObservedObject var model: AppModel
@@ -226,7 +226,7 @@ struct FilterBar: View {
         case .working:
             shape.fill(count > 0 ? Theme.working : Theme.ink(0.2)).frame(width: d, height: d)
         case .done:
-            // 有未读是蓝，全读过是空心
+            // Blue if any are unseen, hollow if all have been seen
             if model.sessions.contains(where: { $0.status == .done && $0.unread }) {
                 shape.fill(Theme.doneUnread).frame(width: d, height: d)
             } else {
@@ -297,9 +297,9 @@ struct NewSessionButton: View {
     }
 }
 
-// MARK: - 额度坞（账号级：5 小时 + 每周）
+// MARK: - Quota dock (per account: 5 hours + weekly)
 
-/// 平时只有读数：`2H24M`、`THU 09:00`。坞里一出现中文，就是在跟你说话。
+/// Normally only readouts: `2H24M`, `THU 09:00`. In the Chinese UI, when Chinese shows up in the dock, it is talking to you.
 struct QuotaDock: View {
     let host: HostInfo
     let windows: [QuotaWindow]
@@ -310,12 +310,12 @@ struct QuotaDock: View {
         host.latencyMs < 400 ? Theme.t3 : (host.latencyMs < 800 ? Theme.t1 : Theme.danger)
     }
 
-    /// 连不上的具体原因（第 5 步）：只在没连上时显示
+    /// The specific reason it can't connect (step 5): shown only while not connected
     private var problem: HostProblem? {
         host.state == .online ? nil : model?.hostProblem
     }
 
-    /// 主机灯：在线实心、连接中半亮、断线空心、认证或服务出错红。主机级的问题只在这里报一次红
+    /// Host lamp: solid online, half bright connecting, hollow offline, red for a sign-in or service error. Host problems turn red only here, once
     @ViewBuilder
     private var hostLamp: some View {
         let shape = Circle()
@@ -332,7 +332,7 @@ struct QuotaDock: View {
         }
     }
 
-    /// 右侧读数：在线时是延迟；连不上有原因时写原因（重试也好不了的用红字）；其余是中文状态词
+    /// Reading on the right: latency when online; the reason if it can't connect and there is one (red if retrying can't help); otherwise a status word
     @ViewBuilder
     private var hostReading: some View {
         if let p = problem, host.state != .connecting {
@@ -358,8 +358,15 @@ struct QuotaDock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(windows, id: \.label) { w in
-                QuotaRow(window: w)
+            if windows.isEmpty {
+                // Nothing read yet: the same two rows, empty, so the dock isn't a blank box and nothing moves when the reading arrives
+                ForEach(["5H", "7D"], id: \.self) { label in
+                    QuotaPlaceholderRow(label: label, reading: host.state == .online && model?.quotaNote == nil, first: label == "5H")
+                }
+            } else {
+                ForEach(windows, id: \.label) { w in
+                    QuotaRow(window: w)
+                }
             }
 
             HStack(spacing: 6) {
@@ -381,12 +388,39 @@ struct QuotaDock: View {
         .contentShape(Rectangle())
         .islandGlass(RoundedRectangle(cornerRadius: Theme.islandRadius, style: .continuous))
         .onTapGesture { showDetail.toggle() }
-        // 开发脚本的 dock-detail：打开这个弹层（截主机问题那一段）
+        // dock-detail in the development script: opens this popover (to capture the host problem part)
         .onReceive(NotificationCenter.default.publisher(for: DevScript.dockDetail)) { n in showDetail = (n.object as? Bool) ?? true }
         .popover(isPresented: $showDetail, arrowEdge: .trailing) {
             QuotaDetail(host: host, windows: windows, model: model)
         }
         .help(L("Click for usage details"))
+    }
+}
+
+/// A quota row before there is a reading (same columns as `QuotaRow`): an empty bar, and “READING…” or a dash if it can't be read.
+/// The reason is in the popover (`AppModel.quotaStatusLine`)
+struct QuotaPlaceholderRow: View {
+    let label: String
+    let reading: Bool
+    /// “READING…” once is enough: only the first row says it
+    let first: Bool
+
+    var body: some View {
+        HStack(spacing: Theme.s(8)) {
+            Text(label)
+                .readout(.label)
+                .foregroundStyle(Theme.t4)
+                .frame(width: Theme.s(22), alignment: .leading)
+            Meter(value: 0, width: Theme.s(136), height: 6)
+            Text(reading ? (first ? L("READING…") : "") : "—")
+                .readout(.word)
+                .foregroundStyle(Theme.t3)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(height: Theme.s(14))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("Usage not read yet (read after connecting, every 5 minutes)"))
     }
 }
 
@@ -417,11 +451,11 @@ struct QuotaRow: View {
                 .frame(width: Theme.s(76), alignment: .trailing)
         }
         .frame(height: Theme.s(14))
-        // 读数过期（超过 10 分钟没读到、或断线）：整行变暗，右边写多久以前
+        // Stale reading (nothing read for more than 10 minutes, or disconnected): the whole row is dimmed and the right side says how long ago
         .opacity(window.stale ? 0.45 : 1)
     }
 
-    /// 平时是重置时间；按当前速度会在重置前用完时，换成"40M 用完"；用完后是"1H12M 恢复"
+    /// Normally the reset time; if it will run out before the reset at the current rate, `40M 用完` (“40M LEFT”); once used up, `1H12M 恢复` (“BACK 1H12M”)
     @ViewBuilder
     private var resetColumn: some View {
         if window.stale, let age = window.age {
@@ -454,7 +488,7 @@ struct QuotaRow: View {
     }
 }
 
-/// 点击额度坞的弹层：完整句子、精确重置时间、套餐
+/// Popover from clicking the quota dock: full sentences, exact reset times, the plan
 struct QuotaDetail: View {
     let host: HostInfo
     let windows: [QuotaWindow]
@@ -496,7 +530,7 @@ struct QuotaDetail: View {
                     Text(host.state == .online
                          ? L("Host %@ · %@ · %@ · round trip %@ms", host.name, host.transport.label, host.address, host.latencyMs)
                          : L("Host %@ · %@ · %@", host.name, host.transport.label, host.address))
-                    // 有具体问题时下面的问题块已经说了原因，原始状态不再重复一遍
+                    // With a specific problem, the problem block below already gives the reason, so the raw state isn't repeated
                     if host.state == .online || model.hostProblem == nil {
                         Text(model.hostReason.isEmpty ? L("State %@", host.state.rawValue) : L("State %@ · %@", host.state.rawValue, model.hostReason))
                     }

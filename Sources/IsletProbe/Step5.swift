@@ -1,27 +1,27 @@
-// 第 5 步的自测和实测（DESIGN.md 第 21 节）：添加主机的五步检查、出错分类、跳板机、密码登录装密钥、主机能力。
-// 私钥只按路径读成字节；随机生成的私钥只在内存里；测试密码只给本机的测试服务器用，不打印。
+// Self-tests and live tests for step 5 (DESIGN.md §21): the five checks, error classification, jump host, key install after a password sign-in, host capabilities.
+// Private keys are only read as bytes from a path; random keys stay in memory; the test password is only for the local test server and is never printed.
 import Foundation
 import IsletKit
 import NIOCore
 import NIOPosix
 import NIOSSH
 
-// MARK: - 不连网的自测
+// MARK: - Self-tests without network
 
 func selftestStep5() {
-    // 生成的密钥：能被自己的解析器读回，公钥一行和从私钥文件算出来的一样
+    // A generated key can be read back by our own parser, and its public key line is the same as the one derived from the private key file
     let (priv, pub) = OpenSSHKey.generateEd25519(comment: "islet@test")
     let parsed = try? OpenSSHKey.parse(priv)
     check("key.gen-parse", parsed != nil)
-    // 从私钥文件算出的那一行没有注释（NIO 的写法），和生成时给的那行去掉注释后一样
+    // The line derived from the private key file has no comment (that's how NIO writes it); it equals the generated line minus the comment
     let fromFile = (try? OpenSSHKey.publicLine(ofPrivateFile: priv)) ?? "nil"
     check("key.gen-publine", pub == fromFile + " islet@test" && pub.hasPrefix("ssh-ed25519 "), "\(pub) / \(fromFile)")
     check("key.gen-format", String(decoding: priv, as: UTF8.self).hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----\n"))
     check("key.gen-pub-nio", (try? NIOSSHPublicKey(openSSHPublicKey: pub)) == parsed?.publicKey)
-    // 两次生成不一样
+    // Two generated keys differ
     check("key.gen-random", OpenSSHKey.generateEd25519(comment: "x").publicLine != OpenSSHKey.generateEd25519(comment: "x").publicLine)
 
-    // 老存档（第 1 步存的：没有 id、keySource、keyAccount）能读出来；钥匙串账户沿用主机名
+    // Old data (saved by step 1: no id, keySource or keyAccount) loads; the Keychain account is still the host name
     let legacy = #"{"name":"mac mini","kind":"ssh","ssh":{"host":"100.64.0.10","port":22,"user":"me"},"hcPath":"/Users/me/.local/bin/hc","fingerprint":"SHA256:abc"}"#
     let old = try? JSONDecoder().decode(HostConfig.self, from: Data(legacy.utf8))
     check("config.legacy", old?.id == "legacy-mac mini" && old?.keyAccount == "mac mini" && old?.keySource == .file && old?.jump == nil,
@@ -36,7 +36,7 @@ func selftestStep5() {
     check("config.roundtrip", round == cfg)
     check("quote.single", ShellQuote.single("it's") == "'it'\\''s'")
 
-    // 出错分类：每一种连接层错误 → 哪一步、一句话、重试有没有用
+    // Error classification: every connection-layer error → which step, one sentence, whether retrying helps
     let t = SSHTarget(host: "mini", port: 22, user: "z")
     func kind(_ e: Error, _ step: CheckStep = .reach, wasOnline: Bool = false) -> HostProblem {
         HostProblem.from(e, step: step, name: "mac mini", target: t, jump: SSHTarget(host: "jumpbox", port: 22, user: "j"), wasOnline: wasOnline)
@@ -57,10 +57,10 @@ func selftestStep5() {
     check("problem.hc-127", kind(TransportError.serviceMissing("（127）")).kind == .serviceMissing)
     check("problem.lost", kind(LinkLost(reason: "连接没有回应")).kind == .lost && kind(LinkLost(reason: "x")).retryHelps)
     check("problem.keyfile", kind(OpenSSHKey.ParseError.notOpenSSHFormat).kind == .keyUnreadable)
-    // 反向：被拒的凭据不能被当成「重试就好」
+    // Reverse: rejected credentials must not be treated as “just retry”
     check("problem.reverse", !kind(TransportError.authFailed("x")).retryHelps && kind(TransportError.refused("x")).retryHelps)
 
-    // hello → 服务能力
+    // hello → what the service can do
     let hello = try! JSONValue.parse(Data(#"{"version":"0.1.23","generation":1,"features":["put_chunks"],"methods":["terminal.attach","terminal.send","terminal.run","terminal.keys","events.subscribe","terminal.put","terminal.put_begin","terminal.put_chunk","terminal.put_finish","machine.exec"],"login_session":{"gui":true}}"#.utf8))
     var si = ServiceInfo(hello: hello)
     check("service.full", si.missingRequired.isEmpty && si.missingWanted.isEmpty && si.canUpload && si.canExec && si.gui == true)
@@ -69,14 +69,14 @@ func selftestStep5() {
     let old2 = ServiceInfo(hello: try! JSONValue.parse(Data(#"{"version":"0.0.9","generation":1,"methods":["terminal.attach"]}"#.utf8)))
     check("service.old", !old2.missingRequired.isEmpty && old2.gui == nil)
 
-    // claude auth status：只留路径、版本、登录了没、方式（邮箱等不留）
+    // claude auth status: keep only the path, version, signed in or not, and the method (no email and so on)
     let ci = ClaudeInfo.parse("claude=/Users/z/.local/bin/claude\nver=2.1.353 (Claude Code)\n---auth---\n{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"someone@example.com\"}\n")
     check("claude.parse", ci.path == "/Users/z/.local/bin/claude" && ci.version == "2.1.353 (Claude Code)" && ci.loggedIn == true && ci.authMethod == "claude.ai")
     check("claude.no-email", !"\(ci)".contains("example.com"), "\(ci)")
     check("claude.missing", ClaudeInfo.parse("claude=\n").path == nil)
     check("claude.logged-out", ClaudeInfo.parse("claude=/c\nver=1\n---auth---\n{\"loggedIn\":false}").loggedIn == false)
 
-    // 主机能力 → 变灰原因
+    // Host capabilities → reason for graying out
     var caps = HostCaps()
     caps.service = ServiceInfo(hello: hello)
     caps.gui = true
@@ -95,7 +95,7 @@ func selftestStep5() {
     nopb.apply(fields: ["os": "Darwin"])
     check("caps.no-pbcopy", nopb.clipboardBlock?.contains("pbcopy") == true, nopb.clipboardBlock ?? "nil")
 
-    // 附件目录放行规则
+    // Rule that allows reading the attachment directory
     check("launch.read-rule", ClaudeLaunch.readRule("/Users/z/.local/state/herdr-core/default/files/") == "Read(//Users/z/.local/state/herdr-core/default/files/**)")
     var l = ClaudeLaunch(claudePath: "/c", start: .fresh(sessionId: "s"), permissionMode: "manual", worktree: true)
     l.allowReadDir = "/f"
@@ -104,17 +104,18 @@ func selftestStep5() {
     l.allowReadDir = "relative"
     check("launch.reject-relative", !l.argv.contains("--allowedTools"))
 
-    // 装密钥的那段 sh：只加一行、判重用整行比对、目录 700 文件 600；ISLET_HOME 只在测试时出现
+    // The sh script that installs the key: adds one line, compares whole lines for duplicates, directory 700, file 600; ISLET_HOME only appears in tests
     let s = HostScripts.installKey(publicLine: "ssh-ed25519 AAAA it's")
     check("installkey.script", s.contains("grep -qxF") && s.contains("chmod 700") && s.contains("chmod 600") && s.contains("'ssh-ed25519 AAAA it'\\''s'") && !s.hasPrefix("ISLET_HOME="))
     check("installkey.override", HostScripts.installKey(publicLine: "k", homeOverride: "/tmp/x y").hasPrefix("ISLET_HOME='/tmp/x y'; "))
     check("install.command", HostScripts.installCommand == "curl -fsSL https://releases.herdr.dev/core/install.sh | sh")
 }
 
-// MARK: - 本机的测试服务器（只听 127.0.0.1）
+// MARK: - Local test server (listens on 127.0.0.1 only)
 
-/// 模拟几种主机：`ssh` 是一台没装 herdr-core 的 Mac（认密码，也认「装进来」的公钥）；
-/// `pubonly` 只认公钥（测「不允许密码登录」）；`silent` 连上不说话；`http` 回一行 HTTP（测「端口上不是 SSH」）
+/// Simulates several kinds of host: `ssh` is a Mac without herdr-core (accepts the password, and the public key once it has been “installed”);
+/// `pubonly` takes public keys only (tests “password sign-in not allowed”), `pwonly` passwords only; `silent` says nothing, `close` hangs up at once;
+/// `http` answers one line of HTTP (tests “not SSH on this port”)
 final class TestSSHD: @unchecked Sendable {
     let port: Int
     let mode: String
@@ -139,7 +140,7 @@ final class TestSSHD: @unchecked Sendable {
     func start() throws {
         if mode == "silent" || mode == "http" || mode == "close" {
             let http = mode == "http"
-            // close：连上就关（像 SSH 端口转发的那头没人听时：本机这头接了，马上又关）
+            // close: closes right after connecting (like an SSH port forward with no listener at the far end: the local end accepts, then closes at once)
             let close = mode == "close"
             channel = try ServerBootstrap(group: group)
                 .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
@@ -197,7 +198,7 @@ final class TestSSHD: @unchecked Sendable {
         }
     }
 
-    /// exec：认得 islet 会跑的几段 sh，回固定的结果（这台「没装 herdr-core」）
+    /// exec: recognizes the sh scripts islet runs and returns fixed results (this host has no herdr-core)
     final class Exec: ChannelDuplexHandler {
         typealias InboundIn = SSHChannelData
         typealias OutboundIn = Never
@@ -212,8 +213,8 @@ final class TestSSHD: @unchecked Sendable {
             var code = 0
             let cmd = e.command
             if cmd.contains("authorized_keys") {
-                // 装密钥：从 sh 里取出 line='…' 那一行公钥，记下来，之后认它
-                // 命令是 /bin/sh -c '…'：里面的单引号写成了 '\''，先还原
+                // Installing the key: take the public key from the line='…' line of the script, remember it and accept it from then on
+                // The command is /bin/sh -c '…' with inner single quotes written as '\'', so undo that first
                 let inner = cmd.replacingOccurrences(of: "'\\''", with: "'")
                 if let r = inner.range(of: "line='"), let end = inner[r.upperBound...].range(of: "'\n") {
                     let line = String(inner[r.upperBound ..< end.lowerBound])
@@ -247,8 +248,8 @@ final class TestSSHD: @unchecked Sendable {
     }
 }
 
-/// `islet-probe testsshd --port P [--mode ssh|pubonly|silent|http] [--seconds N]`：给界面测试用，跑到时间或被结束。
-/// 测试密码从环境变量 ISLET6_TEST_PASSWORD 读（不进命令行、不打印）
+/// `islet-probe testsshd --port P [--mode ssh|pubonly|pwonly|silent|close|http] [--seconds N]`: for UI tests; runs until the time is up or it is stopped.
+/// The test password comes from the environment variable ISLET6_TEST_PASSWORD (not on the command line, not printed)
 func cmdTestSSHD(_ o: Opts) async throws {
     let pw = ProcessInfo.processInfo.environment["ISLET6_TEST_PASSWORD"] ?? ""
     let s = TestSSHD(port: o.port, mode: o.mode, password: pw)
@@ -259,7 +260,7 @@ func cmdTestSSHD(_ o: Opts) async throws {
     log("testsshd: 到时间，停了")
 }
 
-// MARK: - 五步检查（对真主机，加本机测试服务器）
+// MARK: - The five checks (against a real host, plus the local test server)
 
 func describe(_ s: StepState) -> String {
     switch s {
@@ -272,7 +273,7 @@ func describe(_ s: StepState) -> String {
     }
 }
 
-/// 跑一次检查，打印每一步的最后状态，返回报告和最后状态
+/// Runs one check, prints the final state of every step, returns the report and the final states
 func runCheck(_ label: String, _ input: HostCheckInput, keep: Bool = false) async -> (HostCheckReport, [CheckStep: StepState], HostChecker) {
     let states = Box<[CheckStep: StepState]>([:])
     let q = DispatchQueue(label: "check")
@@ -302,9 +303,9 @@ func isOK(_ st: [CheckStep: StepState], _ step: CheckStep) -> Bool {
     return false
 }
 
-/// `islet-probe step5 --host 主机地址 --user 用户名 --key 私钥路径 --fp 指纹`：
-/// 成功路径、第一次确认指纹、错指纹、随机私钥、错端口、查不到的名字、没回应的地址、不是 SSH 的端口、跳板机（mini 经它自己的 127.0.0.1:22）、
-/// 开发开关（没装 hc、没 put_chunks、claude 没登录）、安装演练、装密钥（装到 /tmp 下的临时家目录）、主机能力
+/// `islet-probe step5 --host ADDRESS --user USER --key PRIVATE_KEY_PATH --fp FINGERPRINT`:
+/// success, first fingerprint, wrong fingerprint, random key, wrong port, unknown name, no response, not SSH, jump host (the host via its own 127.0.0.1:22),
+/// development switches (no hc, no put_chunks, claude not signed in), install dry run, key install (temporary home under /tmp), host capabilities
 func cmdStep5(_ o: Opts) async throws {
     let key = try OpenSSHKey.parse(try keyBytes(o))
     guard let fp = o.fp else { return check("step5.args", false, "要给 --fp") }
@@ -315,14 +316,14 @@ func cmdStep5(_ o: Opts) async throws {
         return i
     }
 
-    // 1. 成功路径
+    // 1. Success
     let (ok, okSt, okCh) = await runCheck("成功", input(), keep: true)
     check("s5.ok", ok.canConnect && isOK(okSt, .reach) && isOK(okSt, .identity) && isOK(okSt, .signIn) && isOK(okSt, .service) && isOK(okSt, .claude),
           "hc \(ok.hcPath ?? "?") claude \(ok.claude?.path ?? "?") \(ok.claude?.version ?? "?") 登录 \(ok.claude?.loggedIn.map { "\($0)" } ?? "?")")
     check("s5.ok-service", ok.service?.canUpload == true && ok.service?.canExec == true, "herdr-core \(ok.service?.version ?? "?") features \(ok.service?.features.sorted() ?? [])")
     check("s5.ok-latency", (ok.connectMs ?? 0) > 0, "\(f0(ok.connectMs ?? 0)) ms")
 
-    // 主机能力（连上后 App 查的那一段），经 machine.exec
+    // Host capabilities (the script the app runs after connecting), through machine.exec
     if let c = okCh.client {
         let e = try await c.exec(["/bin/sh", "-c", HostScripts.caps], timeout: 15)
         var caps = HostCaps()
@@ -333,13 +334,13 @@ func cmdStep5(_ o: Opts) async throws {
               "os=\(caps.os ?? "?") gui=\(caps.gui.map { "\($0)" } ?? "?") files=\(caps.filesDir ?? "?")")
         check("s5.caps-files", caps.filesDir == "/Users/\(o.user)/.local/state/herdr-core/default/files", caps.filesDir ?? "nil")
     }
-    // 安装演练：只读
+    // Install dry run: read-only
     do {
         let lines = try await okCh.installRehearsal()
         for l in lines { log("[演练] \(l)") }
         check("s5.rehearsal", lines.contains { $0.contains("能写") } && lines.last?.contains(HostScripts.installCommand) == true)
     } catch { check("s5.rehearsal", false, "\(error)") }
-    // 装密钥：装到 /tmp/islet6-home（ISLET_HOME），不碰真的 authorized_keys；装两次，第二次应该是 already
+    // Key install: into /tmp/islet6-home (ISLET_HOME), not the real authorized_keys; done twice, the second should say already
     do {
         let (_, pub) = OpenSSHKey.generateEd25519(comment: "islet6-test")
         let a = try await okCh.installKey(publicLine: pub, homeOverride: "/tmp/islet6-home")
@@ -351,30 +352,30 @@ func cmdStep5(_ o: Opts) async throws {
     } catch { check("s5.installkey", false, "\(error)") }
     okCh.close()
 
-    // 2. 第一次连：拿到指纹就停，不发登录信息
+    // 2. First connection: stop once we have the fingerprint, send no sign-in details
     let (_, trSt, _) = await runCheck("第一次", input(fp: nil))
     if case let .needsTrust(got, _, j)? = trSt[.identity] {
         check("s5.trust", got == fp && !j && trSt[.signIn] == .pending, got)
     } else { check("s5.trust", false, describe(trSt[.identity] ?? .pending)) }
 
-    // 3. 指纹不对
+    // 3. Wrong fingerprint
     let (_, badFp, _) = await runCheck("错指纹", input(fp: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
     check("s5.fp-changed", failedKind(badFp, .identity)?.kind == .hostKeyChanged && badFp[.signIn] == .pending)
 
-    // 4. 随机私钥（谁都没授权过）
+    // 4. Random private key (never authorized anywhere)
     let rnd = try OpenSSHKey.parse(OpenSSHKey.generateEd25519(comment: "islet6-random").privateFile)
     let (_, badKey, _) = await runCheck("随机私钥", input(cred: .key(rnd)))
     check("s5.key-rejected", failedKind(badKey, .signIn)?.kind == .keyRejected && isOK(badKey, .identity))
 
-    // 5. 端口没人听（本机 127.0.0.1:2）
+    // 5. Nobody listens on the port (local 127.0.0.1:2)
     let (_, refused, _) = await runCheck("端口拒绝", input(SSHTarget(host: "127.0.0.1", port: 2, user: o.user)))
     check("s5.refused", failedKind(refused, .reach)?.kind == .refused)
 
-    // 6. 查不到的名字（.invalid 保证不存在）
+    // 6. Name that can't be found (.invalid is guaranteed not to exist)
     let (_, noName, _) = await runCheck("名字", input(SSHTarget(host: "islet6-nohost.invalid", port: 22, user: o.user)))
     check("s5.name", failedKind(noName, .reach)?.kind == .nameNotFound, describe(noName[.reach] ?? .pending))
 
-    // 7. 不是 SSH 的端口：本机起一个回 HTTP 的、一个不说话的
+    // 7. Ports that aren't SSH: start one locally that answers HTTP and one that says nothing
     for mode in ["http", "silent"] {
         let srv = TestSSHD(port: o.testPort + (mode == "http" ? 1 : 2), mode: mode, password: "")
         try srv.start()
@@ -383,13 +384,13 @@ func cmdStep5(_ o: Opts) async throws {
         srv.stop()
     }
 
-    // 8. 没有回应：RFC 5737 的文档地址（保证没有人用），等连接超时
+    // 8. No response: a documentation address from RFC 5737 (guaranteed unused), wait for the connection to time out
     if o.noAnswer {
         let (_, na, _) = await runCheck("没回应", input(SSHTarget(host: "192.0.2.1", port: 22, user: o.user)))
         check("s5.noanswer", failedKind(na, .reach)?.kind == .noAnswer, describe(na[.reach] ?? .pending))
     }
 
-    // 9. hc 路径写错 / 开发开关
+    // 9. Wrong hc path / development switches
     let (_, wrongHC, _) = await runCheck("hc 路径错", input(hc: "/nonexistent/islet6/hc"))
     check("s5.hc-path", failedKind(wrongHC, .service)?.kind == .serviceMissing && isOK(wrongHC, .signIn))
     let (_, noHC, _) = await runCheck("开关 no-hc", input(faults: "no-hc"))
@@ -401,7 +402,7 @@ func cmdStep5(_ o: Opts) async throws {
     let (_, noClaude, _) = await runCheck("开关 no-claude", input(faults: "no-claude"))
     check("s5.no-claude", warnKind(noClaude, .claude)?.kind == .claudeMissing)
 
-    // 10. 跳板机：mini 当跳板机，经它连它自己的 127.0.0.1:22（同一把钥匙、同一个主机钥）
+    // 10. Jump host: the host is its own jump host, reaching its own 127.0.0.1:22 through itself (same key, same host key)
     let loop = SSHTarget(host: "127.0.0.1", port: 22, user: o.user)
     let (jr, jSt, _) = await runCheck("跳板机", input(loop, jump: JumpHost(ssh: mini, fingerprint: fp)))
     check("s5.jump", jr.canConnect && jr.jumpFingerprint == fp && jr.fingerprint == fp, "跳板机指纹 \(jr.jumpFingerprint ?? "?")")
@@ -414,9 +415,9 @@ func cmdStep5(_ o: Opts) async throws {
     check("s5.jump-unreach", failedKind(jUnreach, .reach)?.kind == .unreachable, describe(jUnreach[.reach] ?? .pending))
 }
 
-/// `islet-probe step5pw --port P`：本机测试服务器上走密码那条路：
-/// 第一次确认指纹 → 错密码 → 对密码（服务那步停在没装 herdr-core）→ 演练 → 装 islet 的密钥 → 用新钥匙登录；
-/// 再起一个只认公钥的，测「不允许密码登录」，以及用私钥连只认密码的（拿随机私钥）
+/// `islet-probe step5pw --port P`: the password path against the local test server:
+/// first fingerprint → wrong password → right password (stops at Service, no herdr-core) → dry run → install islet's key → sign in with the new key;
+/// then a server that takes public keys only (tests “password sign-in not allowed”), and a private key against one that takes passwords only (a random key)
 func cmdStep5Password(_ o: Opts) async throws {
     let pw = "islet6-" + UUID().uuidString.prefix(8)
     let srv = TestSSHD(port: o.testPort, mode: "ssh", password: pw)
@@ -447,7 +448,7 @@ func cmdStep5Password(_ o: Opts) async throws {
         check("pw.new-key-login", true, "用 islet 刚装的钥匙登录成功")
     } catch { check("pw.new-key-login", false, "\(error)") }
     tr.close()
-    // 私钥连只开了密码的？这台两种都认；用一把没装过的私钥 → 私钥被拒
+    // A private key against a password-only server? This one accepts both; use a key that was never installed → key rejected
     let rnd = try OpenSSHKey.parse(OpenSSHKey.generateEd25519(comment: "r").privateFile)
     let (_, rk, _) = await runCheck("私钥·没装过", input(.key(rnd), fp: fp))
     check("pw.key-rejected", failedKind(rk, .signIn)?.kind == .keyRejected)

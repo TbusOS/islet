@@ -1,19 +1,19 @@
 import Foundation
 
-/// 很小的终端屏幕模型：只为了回答「输入框里有没有人敲了还没发的字」。
+/// A very small terminal screen model, only to answer "is there text in the input box that someone typed but hasn't sent?".
 ///
-/// 为什么不直接用 `terminal.read` 的文字：Claude Code 2.1.353 在空输入框里会用暗色（SGR 2）
-/// 画占位提示（`Try "create a util logging.py that…"`），一轮做完后还会用暗色画「下一句建议」
-/// （例如 `只回复 5`）。纯文字里这两种和真草稿长得一样（第 1 步 e2e 实测，
-/// logs/probe/screen-3-cleared.txt、screen-6-approved.txt）。所以要知道每个格子是不是暗色。
+/// Why not just use the text from `terminal.read`: in an empty input box Claude Code 2.1.353 draws a placeholder in dim (SGR 2)
+/// (`Try "create a util logging.py that…"`), and after a turn it also draws a suggested next message in dim
+/// (such as "reply with just 5"). In plain text both look the same as a real draft (tested end to end in step 1,
+/// logs/probe/screen-3-cleared.txt, screen-6-approved.txt). So we need to know whether each cell is dim.
 ///
-/// 只实现 Claude Code 实际用到的那部分：光标移动、擦除、SGR 里的暗色、REP、滚动区、换行滚屏、
-/// 备用屏幕。颜色、粗体之类不记。宽字符按常见的东亚宽字符范围算两格。
+/// Implements only what Claude Code really uses: cursor movement, erasing, dim in SGR, REP, scroll regions, scrolling on line feed,
+/// the alternate screen. Colours, bold and so on aren't recorded. Wide characters take two cells, by the usual East Asian wide ranges.
 public final class ScreenModel: @unchecked Sendable {
     public struct Cell: Equatable {
         public var ch: Character = " "
         public var dim = false
-        /// 宽字符的后半格
+        /// Second half of a wide character
         public var cont = false
     }
 
@@ -30,7 +30,7 @@ public final class ScreenModel: @unchecked Sendable {
     private var bottom: Int
     private var lastChar: Character?
 
-    // 解析状态
+    // Parser state
     private enum St { case ground, esc, escSkip1, csi, osc, oscEsc, str, strEsc }
     private var st = St.ground
     private var params = ""
@@ -45,7 +45,7 @@ public final class ScreenModel: @unchecked Sendable {
         bottom = max(1, rows) - 1
     }
 
-    /// 清屏、光标回左上角、属性复位（换一次 attach 时用）
+    /// Clear the screen, cursor to the top left, attributes reset (used when attaching again)
     public func reset() {
         grid = Self.blank(cols, rows)
         altGrid = nil
@@ -62,7 +62,7 @@ public final class ScreenModel: @unchecked Sendable {
 
     static func blank(_ c: Int, _ r: Int) -> [[Cell]] { Array(repeating: Array(repeating: Cell(), count: c), count: r) }
 
-    /// 改尺寸：保留左上角的内容，光标夹进新范围。之后程序一般会整屏重画。
+    /// Resize: keeps the content at the top left and clamps the cursor to the new size. The program usually redraws the whole screen afterwards.
     public func resize(cols c: Int, rows r: Int) {
         let c = max(1, c), r = max(1, r)
         guard c != cols || r != rows else { return }
@@ -81,7 +81,7 @@ public final class ScreenModel: @unchecked Sendable {
         wrapPending = false
     }
 
-    /// 屏幕文字。`hideDim` 为 true 时暗色格子当空格（占位提示和建议就消失了）。
+    /// Text on the screen. With `hideDim` true, dim cells count as spaces (placeholder and suggestion disappear).
     public func text(hideDim: Bool = false) -> String {
         grid.map { row in
             var s = ""
@@ -93,7 +93,7 @@ public final class ScreenModel: @unchecked Sendable {
         }.joined(separator: "\n")
     }
 
-    /// 第 4 步开发用：这段字在屏幕上第几行、从第几格开始（宽字符占两格，按格数算）。找不到为 nil
+    /// For development in step 4: row and starting cell of this text on the screen (in cells, a wide character takes two). nil if not found
     public func locate(_ needle: String) -> (row: Int, col: Int)? {
         guard !needle.isEmpty else { return nil }
         for (y, row) in grid.enumerated() {
@@ -111,8 +111,8 @@ public final class ScreenModel: @unchecked Sendable {
         return nil
     }
 
-    /// 第 4 步 ⌘ 点：第 row 行第 col 格（从 0 数，宽字符的后半格也算）所在的那一串不含空格的字，去掉两头的括号、引号和句末标点。
-    /// 空格上、越界为 nil。路径里带空格、被折成两行的认不全
+    /// Step 4, ⌘-click: the run without spaces at `row`, `col` (from 0; the second half of a wide character counts too), minus brackets, quotes and
+    /// closing punctuation at both ends. nil on a space or out of range. Paths with spaces or wrapped onto two lines aren't fully recognised
     public func token(row: Int, col: Int) -> String? {
         guard row >= 0, row < grid.count, col >= 0 else { return nil }
         var chars: [Character] = []
@@ -139,8 +139,8 @@ public final class ScreenModel: @unchecked Sendable {
         for b in data { byte(b) }
     }
 
-    /// 画面上内容到第几行为止（从 1 数，全空为 0）：最后一行有字的行；光标正好在它下面一行时也算上（输入行）。
-    /// 分屏时输入条压在格底部，只有内容会被盖住才把画面上移（DESIGN.md 第 19 节 第 7 条）
+    /// How far down the content reaches (rows from 1, 0 if empty): the last row with text, or the one right below if the cursor is there (input line).
+    /// In split view the input bar covers the bottom of the pane; the screen only moves up if content would be covered (DESIGN.md §19, item 7)
     public func contentRows() -> Int {
         var last = -1
         for r in stride(from: rows - 1, through: 0, by: -1) where grid[r].contains(where: { $0.ch != " " }) {
@@ -151,7 +151,7 @@ public final class ScreenModel: @unchecked Sendable {
         return max(last, withCursor) + 1
     }
 
-    // MARK: - 字节
+    // MARK: - Bytes
 
     private func byte(_ b: UInt8) {
         switch st {
@@ -257,7 +257,7 @@ public final class ScreenModel: @unchecked Sendable {
         case 0x3C ... 0x3F:
             if params.isEmpty, marker == 0 { marker = b } else { params.append(Character(UnicodeScalar(b))) }
         case 0x20 ... 0x2F:
-            marker = marker == 0 ? b : marker // 中间字节：当作带标记，下面只认无标记的
+            marker = marker == 0 ? b : marker // intermediate byte: treat it as having a marker; below, only sequences without one are handled
         case 0x40 ... 0x7E:
             st = .ground
             dispatch(b)
@@ -281,7 +281,7 @@ public final class ScreenModel: @unchecked Sendable {
     }
 
     private func dispatch(_ f: UInt8) {
-        // DECSTR（ESC [ ! p）：软复位。hc 每次 attach 的第一帧都以它开头（logs/probe/attach-islet-s1.raw 头 4 字节后）
+        // DECSTR (ESC [ ! p): soft reset. The first frame of every hc attach starts with it (logs/probe/attach-islet-s1.raw, after the first 4 bytes)
         if marker == UInt8(ascii: "!"), f == UInt8(ascii: "p") {
             dim = false
             top = 0
@@ -381,7 +381,7 @@ public final class ScreenModel: @unchecked Sendable {
         let a: [String] = params.isEmpty ? ["0"] : params.split(separator: ";", omittingEmptySubsequences: false).map { $0.isEmpty ? "0" : String($0) }
         var i = 0
         while i < a.count {
-            // 带冒号的写法（38:2::r:g:b）整个是一项
+            // The form with colons (38:2::r:g:b) is one item as a whole
             if a[i].contains(":") {
                 i += 1
                 continue
@@ -399,7 +399,7 @@ public final class ScreenModel: @unchecked Sendable {
         }
     }
 
-    // MARK: - 写格子
+    // MARK: - Writing cells
 
     private func clampR(_ r: Int) -> Int { min(max(0, r), rows - 1) }
     private func clampC(_ c: Int) -> Int { min(max(0, c), cols - 1) }
@@ -423,7 +423,7 @@ public final class ScreenModel: @unchecked Sendable {
             cursorCol = 0
             lineFeed()
         }
-        // 覆盖半个宽字符时把另一半也清掉
+        // When overwriting half of a wide character, clear the other half too
         if grid[cursorRow][cursorCol].cont, cursorCol > 0 { grid[cursorRow][cursorCol - 1] = Cell() }
         grid[cursorRow][cursorCol] = Cell(ch: ch, dim: dim, cont: false)
         if w == 2, cursorCol + 1 < cols {
@@ -469,7 +469,7 @@ public final class ScreenModel: @unchecked Sendable {
         }
     }
 
-    /// 字符占几格：常见东亚宽字符和表情 2 格，组合字符 0 格，其余 1 格
+    /// Cells per character: common East Asian wide characters and emoji 2, combining characters 0, everything else 1
     public static func width(_ ch: Character) -> Int {
         guard let v = ch.unicodeScalars.first?.value else { return 1 }
         switch v {
@@ -484,12 +484,12 @@ public final class ScreenModel: @unchecked Sendable {
 }
 
 public extension ClaudeScreen {
-    /// 用屏幕模型看输入框：暗色的占位提示和建议不算草稿
+    /// Reads the input box from the screen model: the dim placeholder and suggestion don't count as a draft
     static func inputDraft(_ model: ScreenModel) -> String? {
         inputDraft(model.text(hideDim: true))
     }
 
-    /// 用屏幕模型看权限模式（不藏暗色：模式那一行有的版本是暗色的）
+    /// Reads the permission mode from the screen model (dim text isn't hidden: some versions draw the mode line in dim)
     static func permissionMode(_ model: ScreenModel) -> ModeReading? {
         permissionMode(model.text())
     }

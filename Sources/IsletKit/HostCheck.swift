@@ -2,25 +2,25 @@ import Foundation
 import IsletWire
 import NIOSSH
 
-// MARK: - 第 5 步：添加主机的五步检查（UI-PLAN-v5 A、DESIGN.md 第 21 节）
+// MARK: - Step 5: the five checks when adding a host (UI-PLAN-v5 A, DESIGN.md §21)
 //
-//   能连通 ── TCP 连上、读到 SSH 欢迎行，量延迟
-//   主机指纹 ── 第一次：拿到指纹就停，不发凭据，等用户点「信任」；变了：红色停下
-//   登录 ── 私钥，或只用一次的密码
-//   服务 ── 找 herdr-core（hc），hello 里要有 terminal.put、machine.exec，看有没有 put_chunks
-//   Claude ── 经 herdr-core 的 machine.exec 找 claude、看登录了没（和会话同一个环境，SSH 会话里读不到图形界面的钥匙串）
+//   Reachable ── TCP connects and the SSH banner arrives; measures latency
+//   Host key  ── first time: stop once we have the fingerprint, send no credentials, wait for “Trust”; changed: stop in red
+//   Sign in   ── a private key, or a password that is used only once
+//   Service   ── find herdr-core (hc); its hello should have terminal.put and machine.exec; see whether it has put_chunks
+//   Claude    ── find claude and see if it is signed in, via herdr-core's machine.exec (same environment as sessions; SSH can't read the GUI Keychain)
 //
-// 出错只停在那一步，给出「哪几样没问题、哪一样有问题、你能做什么」（HostProblem）。
+// An error stops the check at that step and says what is fine, what is wrong and what you can do (HostProblem).
 //
-// Tailscale 直连（第 5 步后一半，DESIGN.md 第 22 节）是四步：能连通 → 配对 → 服务 → Claude。
-// 主机指纹、登录两步换成「配对」：第一次用 6 位配对码换长期令牌，之后验令牌。
+// Tailscale direct connection (second half of step 5, DESIGN.md §22) has four checks: Reachable → Pair → Service → Claude.
+// “Pair” replaces Host key and Sign in: the first time, a 6-digit pairing code is exchanged for a long-lived token; after that the token is checked.
 
 public enum CheckStep: Int, CaseIterable, Sendable, Comparable {
     case reach, identity, signIn, pair, service, claude
 
     public static func < (a: CheckStep, b: CheckStep) -> Bool { a.rawValue < b.rawValue }
 
-    /// 这种连接方式走哪几步（界面按它画，不写死五步）
+    /// The checks this kind of connection goes through (the UI draws from this instead of assuming five)
     public static func steps(for kind: HostConfig.Kind) -> [CheckStep] {
         kind == .tailscale ? [.reach, .pair, .service, .claude] : [.reach, .identity, .signIn, .service, .claude]
     }
@@ -48,7 +48,7 @@ public enum CheckStep: Int, CaseIterable, Sendable, Comparable {
         }
     }
 
-    /// 还没跑到这一步时的说明
+    /// Description shown before the check gets to this step
     public var idle: String {
         switch self {
         case .reach: return L("Address and port; measures latency")
@@ -61,7 +61,7 @@ public enum CheckStep: Int, CaseIterable, Sendable, Comparable {
     }
 }
 
-/// 一个问题：出了什么事、哪几样没问题、你能做什么（UI-PLAN-v5 A「出错时只展开出错那一步」、G 节）
+/// One problem: what happened, what is fine, what you can do (UI-PLAN-v5 A “on error, expand only the step that failed”, section G)
 public struct HostProblem: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case nameNotFound, refused, noAnswer, notSSH, unreachable
@@ -70,22 +70,22 @@ public struct HostProblem: Equatable, Sendable {
         case serviceMissing, serviceOld, serviceFailed
         case claudeMissing, claudeLoggedOut
         case lost, other
-        // Tailscale 直连
+        // Tailscale direct connection
         case notIslet, hostdSilent, tokenRejected, codeWrong, codeExpired, codeDead, noCode, protocolOld
     }
 
     public var kind: Kind
     public var step: CheckStep
-    /// 出在跳板机那一跳
+    /// It happened on the jump host hop
     public var atJump: Bool
-    /// 一句话：出了什么事
+    /// One sentence: what happened
     /// title, fine and fix are stored as LText (key + args) and resolved in the current language when shown: the problem block stays on screen and must follow a language switch
     public var titleText: LText
-    /// 哪几样没问题（可以空）
+    /// What is fine (may be empty)
     public var fineText: LText
-    /// 你能做什么
+    /// What you can do
     public var fixText: LText
-    /// 原始报错（折叠显示、写日志）
+    /// Raw error (shown collapsed, written to the log)
     public var detail: String
     /// The new fingerprint after a change (for “Trust the New Fingerprint”). It used to be parsed out of the Chinese raw error, which stops working once errors are in English
     public var newFingerprint: String?
@@ -104,7 +104,7 @@ public struct HostProblem: Equatable, Sendable {
         self.detail = detail
     }
 
-    /// 重试能不能好：指纹变了、凭据不对、方式不允许，重试也一样
+    /// Whether retrying can help: with a changed fingerprint, wrong credentials or a method that isn't allowed, it can't
     public var retryHelps: Bool {
         switch kind {
         case .hostKeyChanged, .hostKeyUnknown, .keyRejected, .passwordWrong, .keyNotAllowed, .passwordNotAllowed, .keyUnreadable, .handshake,
@@ -115,7 +115,7 @@ public struct HostProblem: Equatable, Sendable {
         }
     }
 
-    /// 坞里的一行（短）
+    /// The one line in the dock (short)
     public var short: String {
         switch kind {
         case .nameNotFound: return L("Name not found")
@@ -149,8 +149,8 @@ public struct HostProblem: Equatable, Sendable {
         }
     }
 
-    /// 连接层的错误 → 问题。`name` 是主机的名字（mac mini），`wasOnline` 表示刚才还连着（没有回应时多半是睡着了）。
-    /// `method` 是连接方式：同一种错（比如端口拒绝）两种方式下「你能做的」不一样
+    /// Connection-layer error → problem. `name` is the host's display name; `wasOnline`: it was connected a moment ago (no response then usually means asleep).
+    /// `method` is the kind of connection: for the same error (such as port refused), what you can do differs between the two
     public static func from(_ error: Error, step: CheckStep, name: String, target: SSHTarget, jump: SSHTarget? = nil,
                             wasOnline: Bool = false, method: HostConfig.Kind = .ssh) -> HostProblem
     {
@@ -166,7 +166,7 @@ public struct HostProblem: Equatable, Sendable {
         }
         guard let te = error as? TransportError else {
             let text = "\(error)"
-            // HCClient 把流结束的原因转成了字符串：hc 不在时 shell 退出 127
+            // HCClient turns the reason a stream ended into a string: when hc is missing the shell exits with 127
             // Both wordings are recognized: the error is written in the language active when it happened
             if Self.saysNoHC(text) {
                 return serviceMissing(name: name, detail: text, method: method)
@@ -185,7 +185,7 @@ public struct HostProblem: Equatable, Sendable {
         case .refused where direct:
             p = HostProblem(kind: .refused, step: .reach, title: T("%@:%@ refused the connection", addr.host, addr.port),
                             fine: T("The machine is online (it answered “refused”)"),
-                            fix: T("The islet service isn't running on this port. In Terminal on the host Mac, run `%@` (it prints the address, port and pairing code), or check the port (default %@)", HostdInstall.upCommand, HostdInstall.defaultPort))
+                            fix: T("The islet service isn't running on this port. Run the install command in Terminal on the host Mac: it installs the service or starts it again, and prints the address and port to enter (default %@). Paired devices stay paired", HostdInstall.defaultPort))
         case .refused:
             p = HostProblem(kind: .refused, step: .reach, title: T("%@:%@ refused the connection", addr.host, addr.port),
                             fine: T("The machine is online (it answered “refused”)"),
@@ -248,11 +248,11 @@ public struct HostProblem: Equatable, Sendable {
             p = HostProblem(kind: .notIslet, step: .reach, title: T("%@:%@ is not the islet service", addr.host, addr.port),
                             fine: T("The address is reachable"),
                             fix: Self.saysSSH(s) ? T("This is an SSH port. Direct needs the islet-hostd port (default %@); to use SSH, go back and choose SSH", HostdInstall.defaultPort)
-                                : T("Wrong port? islet-hostd uses %@ by default; running `%@` on the host Mac prints the address and port it listens on", HostdInstall.defaultPort, HostdInstall.upCommand))
+                                : T("Wrong port? islet-hostd uses %@ by default; running `%@` on the host Mac prints the address and port it listens on", HostdInstall.defaultPort, HostdInstall.statusCommand))
         case .silentClose:
             p = HostProblem(kind: .hostdSilent, step: .reach, title: T("Connected to %@:%@, but the islet service didn't answer", addr.host, addr.port),
                             fine: T("The address is reachable"),
-                            fix: T("There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run `%@` on the host Mac, then click “Retry”", HostdInstall.upCommand))
+                            fix: T("There's probably a forwarder in between (port forward, proxy) and islet-hostd behind it isn't running. Run the install command in Terminal on the host Mac to start it, then click “Retry”"))
         case .tokenRejected:
             p = HostProblem(kind: .tokenRejected, step: .pair, title: T("%@ no longer accepts this computer's token", name),
                             fine: T("The address is reachable and the islet service is running"),
@@ -309,21 +309,21 @@ public struct HostProblem: Equatable, Sendable {
     }
 }
 
-/// 把一个现成的问题当错误抛（检查里自己判出来的问题）
+/// Throws an existing problem as an error (for problems the check works out itself)
 public struct HostProblemError: Error, Sendable {
     public let problem: HostProblem
     public init(_ p: HostProblem) { problem = p }
 }
 
-/// 一步的状态
+/// State of one step
 public enum StepState: Equatable, Sendable {
     case pending
     case running
-    /// 过了：一句说明，右边的读数（延迟、版本）
+    /// Passed: a one-line description, with a reading on the right (latency, version)
     case ok(LText, trailing: LText?)
-    /// 过了，但有要你知道的事（herdr-core 旧、Claude 没登录）；仍然能连
+    /// Passed, but there is something you should know (old herdr-core, Claude not signed in); you can still connect
     case warn(LText, problem: HostProblem)
-    /// 第一次连：等你确认指纹
+    /// First connection: waiting for you to confirm the fingerprint
     case needsTrust(fingerprint: String, algorithm: String, atJump: Bool)
     case failed(HostProblem)
 
@@ -335,15 +335,15 @@ public enum StepState: Equatable, Sendable {
     }
 }
 
-/// 检查要用到的输入
+/// Input for the check
 public struct HostCheckInput: Sendable {
     public var name: String
     public var target: SSHTarget
     public var jump: JumpHost?
-    /// 已经信任的主机指纹；nil = 第一次连，拿到指纹先停
+    /// Host key fingerprint already trusted; nil = first connection, stop once we have the fingerprint
     public var fingerprint: String?
     public var credential: SSHCredential
-    /// 用户指定的 hc 路径；nil = 自己找
+    /// hc path given by the user; nil = look for it
     public var hcPath: String?
     public var faults = DevFaults()
 
@@ -359,13 +359,13 @@ public struct HostCheckInput: Sendable {
     }
 }
 
-/// Tailscale 直连检查的输入：有令牌就验令牌；填了配对码就先配对（重新配对时两样都有，以配对码为准）
+/// Input for the direct connection check: a token is checked; a pairing code is used to pair first (re-pairing has both, and the code wins)
 public struct DirectCheckInput: Sendable {
     public var name: String
     public var target: DirectTarget
     public var token: String?
     public var code: String?
-    /// 配对时报给主机的这台电脑的名字（主机上 `islet-hostd devices` 列出来的那个）
+    /// This computer's name as reported to the host when pairing (the one `islet-hostd devices` lists there)
     public var deviceName: String
     public var faults = DevFaults()
 
@@ -378,14 +378,14 @@ public struct DirectCheckInput: Sendable {
     }
 }
 
-/// 开发开关：不碰主机，假装主机缺东西（测「检测到没装」「版本旧」「没登录」这几条判断）
+/// Development switches: pretend the host lacks something without touching it (tests the “not installed”, “too old” and “not signed in” branches)
 public struct DevFaults: Sendable, Equatable {
-    /// 当作找不到 hc
+    /// Act as if hc can't be found
     public var hideHC = false
-    /// 当作 hello 里没有这些 feature / method
+    /// Act as if hello doesn't have these features / methods
     public var stripFeatures: [String] = []
     public var stripMethods: [String] = []
-    /// 当作找不到 claude / 没登录
+    /// Act as if claude can't be found / isn't signed in
     public var hideClaude = false
     public var claudeLoggedOut = false
 
@@ -409,7 +409,7 @@ public struct DevFaults: Sendable, Equatable {
     }
 }
 
-/// 检查得到的东西（存进主机设置、给设置页显示）
+/// What the check found out (saved in the host settings, shown on the settings page)
 public struct HostCheckReport: Sendable, Equatable {
     public var connectMs: Double?
     public var banner: String?
@@ -424,38 +424,38 @@ public struct HostCheckReport: Sendable, Equatable {
     public var hcPath: String?
     public var service: ServiceInfo?
     public var claude: ClaudeInfo?
-    /// 停在哪一步（nil = 五步都走完）
+    /// The step it stopped at (nil = went through all of them)
     public var stoppedAt: CheckStep?
     public var problem: HostProblem?
-    /// 有黄色提醒的步
+    /// Steps with a yellow warning
     public var warnings: [HostProblem] = []
-    /// 走的哪种方式
+    /// Which kind of connection was used
     public var method: HostConfig.Kind = .ssh
-    /// Tailscale 直连：主机给这台电脑的设备编号、islet-hostd 的版本、这次是不是刚配的对
+    /// Direct connection: the device ID the host gave this computer, the islet-hostd version, and whether it was paired just now
     public var deviceID: String?
     public var hostdVersion: String?
     public var pairedNow = false
-    /// Tailscale 直连：islet-hostd 跑在哪个用户下
+    /// Direct connection: the user islet-hostd runs as
     public var user: String?
 
     public init() {}
 
-    /// 能不能点「连接」：五步都过了（黄色提醒不挡）
+    /// Whether “Connect” is enabled: every step passed (yellow warnings don't block)
     public var canConnect: Bool { stoppedAt == nil && service != nil }
 }
 
-/// hello 里和 islet 有关的几样（DESIGN.md 20.13：要有 terminal.put、machine.exec，看 put_chunks）
+/// The parts of hello that islet cares about (DESIGN.md 20.13: should have terminal.put and machine.exec; look for put_chunks)
 public struct ServiceInfo: Sendable, Equatable {
     public var version: String
     public var generation: Int
     public var methods: Set<String>
     public var features: Set<String>
-    /// hello 的 login_session.gui：herdr-core 是不是跑在有人登录的图形界面里（剪贴板要用）。nil = 没报
+    /// login_session.gui in hello: whether herdr-core runs in a GUI session with someone logged in (the clipboard needs it). nil = not reported
     public var gui: Bool?
 
-    /// 会话离不开的方法：少一个就连不上
+    /// Methods sessions can't do without: if one is missing we can't connect
     public static let required = ["terminal.attach", "terminal.send", "terminal.run", "terminal.keys", "events.subscribe"]
-    /// 传文件、剪贴板要的方法
+    /// Methods needed for file transfer and the clipboard
     public static let wanted = ["terminal.put", "terminal.put_begin", "terminal.put_chunk", "terminal.put_finish", "machine.exec"]
 
     public init(hello: JSONValue) {
@@ -481,7 +481,7 @@ public struct ServiceInfo: Sendable, Equatable {
     public var canExec: Bool { methods.contains("machine.exec") }
 }
 
-/// 「Claude」那一步读到的：路径、版本、登录了没（只留这几项，`claude auth status` 里的邮箱等不留）
+/// What the Claude step read: path, version, signed in or not (only these are kept; the email and the rest of `claude auth status` are dropped)
 public struct ClaudeInfo: Sendable, Equatable {
     public var path: String?
     public var version: String?
@@ -495,7 +495,7 @@ public struct ClaudeInfo: Sendable, Equatable {
         self.authMethod = authMethod
     }
 
-    /// 解析探测脚本的输出：`claude=路径`、`ver=…`，`---auth---` 之后是 `claude auth status --json` 的输出
+    /// Parses the probe script's output: `claude=PATH`, `ver=…`, and after `---auth---` the output of `claude auth status --json`
     public static func parse(_ out: String) -> ClaudeInfo {
         var info = ClaudeInfo()
         let parts = out.components(separatedBy: "---auth---")
@@ -516,9 +516,9 @@ public struct ClaudeInfo: Sendable, Equatable {
     }
 }
 
-/// 主机上跑的几段 sh（都只读；装东西的那段只在用户点了以后跑）
+/// The sh scripts run on the host (all read-only; the one that installs something runs only after the user clicks)
 public enum HostScripts {
-    /// 「服务」那一步：系统、架构、找 hc。`$1` 是用户指定的 hc 路径（可空）
+    /// Service step: system, architecture, find hc. `$1` is the hc path given by the user (may be empty)
     public static let discover = #"""
     echo "os=$(uname -s 2>/dev/null)"
     echo "arch=$(uname -m 2>/dev/null)"
@@ -536,7 +536,7 @@ public enum HostScripts {
     command -v curl >/dev/null 2>&1 && echo "curl=yes"
     """#
 
-    /// 「Claude」那一步（经 machine.exec 跑在 herdr-core 的环境里）
+    /// Claude step (run through machine.exec, in herdr-core's environment)
     public static let claude = #"""
     c=
     for p in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
@@ -551,7 +551,7 @@ public enum HostScripts {
     fi
     """#
 
-    /// 连上之后查主机能力（剪贴板、附件目录）。经 machine.exec 跑
+    /// Reads what the host can do after connecting (clipboard, attachment directory). Run through machine.exec
     public static let caps = #"""
     echo "os=$(uname -s 2>/dev/null)"
     command -v pbcopy >/dev/null 2>&1 && echo "pbcopy=yes"
@@ -559,10 +559,10 @@ public enum HostScripts {
     echo "files=${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/default/files"
     """#
 
-    /// herdr-core 的安装命令（herdr-core README「Install」一节）：装进 ~/.local/bin，不要管理员权限
+    /// herdr-core's install command (“Install” in the herdr-core README): installs into ~/.local/bin, no admin rights needed
     public static let installCommand = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
 
-    /// 「替你装好」的演练：只查装得上装不上、会装到哪，不下载、不写任何文件
+    /// Dry run of “install it for you”: only checks whether it can be installed and where it would go; downloads nothing, writes no files
     public static let installRehearsal = #"""
     echo "os=$(uname -s 2>/dev/null)"
     echo "arch=$(uname -m 2>/dev/null)"
@@ -575,8 +575,8 @@ public enum HostScripts {
     [ -e "$b/hc" ] && echo "hc_exists=yes"
     """#
 
-    /// 把 islet 自己的公钥装进 `~/.ssh/authorized_keys`（「密码登录一次」那条路，用户点了才跑）：
-    /// 已经有这一行就不再加；目录 700、文件 600。`ISLET_HOME` 只给测试用（装到临时目录，不碰真的 authorized_keys）
+    /// Adds islet's own public key to `~/.ssh/authorized_keys` (the “sign in with a password once” path; runs only after the user clicks):
+    /// not added again if the line is there; directory 700, file 600. `ISLET_HOME` is for tests only (a temporary directory, not the real authorized_keys)
     public static func installKey(publicLine: String, homeOverride: String? = nil) -> String {
         let prefix = homeOverride.map { "ISLET_HOME=\(ShellQuote.single($0)); " } ?? ""
         return prefix + #"""
@@ -589,13 +589,13 @@ public enum HostScripts {
     }
 }
 
-/// 跑五步检查。一次检查用一个；`onStep` 在调用方给的队列上回调。跑完后 `transport`、`client` 还连着
-/// （「密码登录一次」要接着装密钥；「连接」时直接关掉、交给 HostLink 重新连），调用方负责 `close()`
+/// Runs the checks. Use one per check; `onStep` is called on the queue the caller gives. `transport` and `client` are still connected afterwards
+/// (“sign in with a password once” goes on to install the key; “Connect” closes them and lets HostLink connect again), so the caller must `close()`
 public final class HostChecker: @unchecked Sendable {
-    /// SSH 是 SSHTransport，Tailscale 直连是 DirectTransport
+    /// SSHTransport for SSH, DirectTransport for a direct connection
     public private(set) var transport: ExecTransport?
     public private(set) var client: HCClient?
-    /// Tailscale 直连这次配对拿到的令牌（存钥匙串用；不放进 report，免得被打进日志）
+    /// The token this direct pairing produced (for the Keychain; kept out of the report so it doesn't get logged)
     public private(set) var pairedToken: String?
     private let queue: DispatchQueue
     private let onStep: (CheckStep, StepState) -> Void
@@ -625,7 +625,7 @@ public final class HostChecker: @unchecked Sendable {
         transport = nil
     }
 
-    /// 停在出错的那一步：把那一步标红、后面的留着灰的
+    /// Stops at the step that failed: that step turns red, the ones after it stay gray
     private func stop(_ r: inout HostCheckReport, _ p: HostProblem) -> HostCheckReport {
         r.stoppedAt = p.step
         r.problem = p
@@ -637,7 +637,7 @@ public final class HostChecker: @unchecked Sendable {
         var r = HostCheckReport()
         for s in CheckStep.steps(for: .ssh) { emit(s, .pending) }
 
-        // 1. 能连通
+        // 1. Reachable
         emit(.reach, .running)
         let first = input.jump?.ssh ?? input.target
         do {
@@ -653,13 +653,13 @@ public final class HostChecker: @unchecked Sendable {
         }
         if isCancelled { return r }
 
-        // 2、3. 主机指纹 + 登录（同一次握手）
+        // 2 and 3. Host key + sign in (one handshake)
         emit(.identity, .running)
         let tr = SSHTransport(
             target: input.target, credential: input.credential,
             hostKey: input.fingerprint.map { .pinned($0) } ?? .askFirst, serviceCommand: "",
             jump: input.jump.map { ($0.ssh, $0.fingerprint.map { .pinned($0) } ?? .askFirst) })
-        // 检查只要一会儿，探针放慢一点
+        // The check is short, so slow the liveness probe down a little
         tr.probeInterval = .seconds(5)
         do {
             try await tr.connect()
@@ -677,7 +677,7 @@ public final class HostChecker: @unchecked Sendable {
                 emit(.identity, .ok(identityLine(tr, input), trailing: T("Trusted")))
             }
             if p.step == .reach {
-                // 跳板机登录了但连不到主机：算「能连通」那一步
+                // Signed in to the jump host but it can't reach the host: that counts as the Reachable step
                 emit(.identity, .pending)
             }
             return stop(&r, p)
@@ -691,7 +691,7 @@ public final class HostChecker: @unchecked Sendable {
         emit(.signIn, .ok(input.credential.isPassword ? T("%@ · password (this time only)", input.target.user) : T("%@ · private key", input.target.user), trailing: nil))
         if isCancelled { return r }
 
-        // 4. 服务
+        // 4. Service
         emit(.service, .running)
         let found: CommandResult
         do {
@@ -723,14 +723,14 @@ public final class HostChecker: @unchecked Sendable {
         return r
     }
 
-    /// Tailscale 直连的四步：能连通 → 配对（或验令牌）→ 服务 → Claude（DESIGN.md 第 22 节）
+    /// The four checks of a direct connection: Reachable → Pair (or check the token) → Service → Claude (DESIGN.md §22)
     public func runDirect(_ input: DirectCheckInput) async -> HostCheckReport {
         var r = HostCheckReport()
         r.method = .tailscale
         for s in CheckStep.steps(for: .tailscale) { emit(s, .pending) }
         let shown = input.target.asSSHTarget
 
-        // 1. 能连通：连上、读到 islet-hostd 的欢迎行，什么都不发
+        // 1. Reachable: connect and read islet-hostd's banner, send nothing
         emit(.reach, .running)
         do {
             let reach = try await DirectReach.probe(input.target)
@@ -742,7 +742,7 @@ public final class HostChecker: @unchecked Sendable {
         }
         if isCancelled { return r }
 
-        // 2. 配对：填了配对码就换令牌；没填就验存着的令牌
+        // 2. Pair: with a pairing code, exchange it for a token; without one, check the saved token
         emit(.pair, .running)
         var token = input.token
         if let raw = input.code, !raw.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -784,7 +784,7 @@ public final class HostChecker: @unchecked Sendable {
                         trailing: r.pairedNow ? T("Paired") : nil))
         if isCancelled { return r }
 
-        // 3. 服务：islet-hostd 自己找 hc（和 SSH 那条路同一个顺序），找到了就开一条流说 hello
+        // 3. Service: islet-hostd finds hc itself (same order as over SSH); once found, open a stream and say hello
         emit(.service, .running)
         var hc = info?.hc ?? ""
         if input.faults.hideHC { hc = "" }
@@ -813,7 +813,7 @@ public final class HostChecker: @unchecked Sendable {
         return p
     }
 
-    /// 「服务」那一步（两种方式共用）：开一条到 hc connect 的流，读 hello，看方法齐不齐。出错返回问题，过了返回 nil
+    /// Service step (shared by both kinds): open a stream to hc connect, read hello, see if all methods are there. Returns the problem, nil if it passed
     private func serviceStep(_ r: inout HostCheckReport, name: String, hc: String, faults: DevFaults, method: HostConfig.Kind,
                              target: SSHTarget, open: () async throws -> ByteStream) async -> HostProblem?
     {
@@ -852,7 +852,7 @@ public final class HostChecker: @unchecked Sendable {
         }
     }
 
-    /// 「Claude」那一步（两种方式共用）：找 claude、看登录了没。只出黄色提醒，不挡连接
+    /// Claude step (shared by both kinds): find claude and see if it is signed in. Only gives yellow warnings, never blocks connecting
     private func claudeStep(_ r: inout HostCheckReport, name: String, faults: DevFaults, on tr: ExecTransport) async {
         emit(.claude, .running)
         var ci = ClaudeInfo()
@@ -901,7 +901,7 @@ public final class HostChecker: @unchecked Sendable {
         return T("%@ (jump host %@)", fp, tr.seenJumpFingerprint ?? input.jump?.fingerprint ?? "?")
     }
 
-    /// 「替你装好」的演练：只读地查一遍，返回要跑的命令和会发生什么（一句一行）
+    /// Dry run of “install it for you”: a read-only look that returns the command that would run and what would happen (one sentence per line)
     public func installRehearsal() async throws -> [String] {
         guard let tr = transport else { throw TransportError.closed(L("Not connected")) }
         let r = try await tr.run("/bin/sh -c \(ShellQuote.single(HostScripts.installRehearsal))")
@@ -917,7 +917,7 @@ public final class HostChecker: @unchecked Sendable {
         return out
     }
 
-    /// 把 islet 自己的公钥装进主机的 authorized_keys。返回 `added` 或 `already`
+    /// Adds islet's own public key to the host's authorized_keys. Returns `added` or `already`
     public func installKey(publicLine: String, homeOverride: String? = nil) async throws -> String {
         guard let tr = transport as? SSHTransport else { throw TransportError.closed(L("No SSH connection")) }
         let r = try await tr.run("/bin/sh -c \(ShellQuote.single(HostScripts.installKey(publicLine: publicLine, homeOverride: homeOverride)))")
@@ -928,17 +928,17 @@ public final class HostChecker: @unchecked Sendable {
     }
 }
 
-/// 连上以后查到的主机能力（DESIGN.md 20.13：剪贴板要主机是 macOS、有人登录图形界面；传文件要 put_chunks）
+/// What the host can do, read after connecting (DESIGN.md 20.13: the clipboard needs macOS and a GUI login; sending files needs put_chunks)
 public struct HostCaps: Equatable, Sendable {
     public var os: String?
     public var gui: Bool?
     public var pbcopy = true
     public var osascript = true
     public var service: ServiceInfo?
-    /// herdr-core 放上传文件的目录（给新会话的 `--allowedTools Read(//…/**)` 用）
+    /// Directory where herdr-core puts uploaded files (for `--allowedTools Read(//…/**)` of new sessions)
     public var filesDir: String?
     public var checked = false
-    /// Tailscale 直连：那台 Mac 上 islet-hostd 的版本（SSH 方式是 nil）
+    /// Direct connection: version of islet-hostd on the host Mac (nil over SSH)
     public var hostdVersion: String?
 
     public init() {}
@@ -951,7 +951,7 @@ public struct HostCaps: Equatable, Sendable {
         checked = true
     }
 
-    /// 推拉剪贴板、自动同步为什么不能用；nil = 能用
+    /// Why clipboard push, pull and auto sync can't be used; nil = they can
     public var clipboardBlock: String? {
         if let s = service, !s.canExec { return L("The host's herdr-core %@ has no machine.exec, so its clipboard can't be read or written. Run hc update on the host Mac", s.version) }
         if let o = os, o != "Darwin" { return L("The host isn't macOS (it's %@). Clipboard push and pull need macOS pbcopy and osascript", o) }
@@ -960,19 +960,19 @@ public struct HostCaps: Equatable, Sendable {
         return nil
     }
 
-    /// 传文件给 Claude 为什么不能用；nil = 能用
+    /// Why files can't be sent to Claude; nil = they can
     public var uploadBlock: String? {
         if let s = service, !s.canUpload { return L("The host's herdr-core %@ doesn't support chunked upload (no put_chunks in hello). Run hc update on the host Mac", s.version) }
         return nil
     }
 
-    /// 从主机取回文件为什么不能用；nil = 能用
+    /// Why files can't be fetched from the host; nil = they can
     public var fetchBlock: String? {
         if let s = service, !s.canExec { return L("The host's herdr-core %@ has no machine.exec, so files can't be fetched. Run hc update on the host Mac", s.version) }
         return nil
     }
 
-    /// `--dev-caps linux|nogui|oldhc`：假装主机是这样（测变灰）
+    /// `--dev-caps linux|nogui|oldhc`: pretend the host is like this (tests the grayed-out states)
     public mutating func applyDev(_ s: String?) {
         guard let s else { return }
         for p in s.split(separator: ",") {

@@ -1,80 +1,80 @@
 import Foundation
 
-/// 一条到主机后台服务（现在是 herdr-core 的 `hc connect`）的双向字节流。
-/// SSH 方式是 exec 通道；Tailscale 直连方式是到 islet-hostd 的一条 TCP 连接（DirectTransport.swift）。上层（HCClient）只看到这个接口。
+/// A two-way byte stream to the service on the host (currently herdr-core's `hc connect`).
+/// SSH: an exec channel. Direct connection: a TCP connection to islet-hostd (DirectTransport.swift). The layer above (HCClient) sees only this.
 public protocol ByteStream: AnyObject, Sendable {
-    /// 任意线程可调；按调用顺序发出
+    /// Callable from any thread; sent in call order
     func write(_ data: Data)
-    /// 主动关闭；之后会回调一次 onClose
+    /// Close from this side; onClose is called once afterwards
     func close()
-    /// 设置收数据和关闭的回调（回调在传输层自己的线程上）。设置之前到的数据会先缓存，设置时补发。
+    /// Set the data and close callbacks (called on the transport's own thread). Data that arrived earlier is buffered and delivered on setting.
     func setHandlers(onData: @escaping @Sendable (Data) -> Void, onClose: @escaping @Sendable (Error?) -> Void)
 }
 
-/// 主机上跑着的一条命令：除了字节流，还能拿到标准错误的开头和退出码
-/// （主机上没有 hc 时 sh 退出 127，界面按它说「没装 herdr-core」）
+/// A command running on the host: besides the byte stream, gives the start of stderr and the exit code
+/// (without hc on the host, sh exits with 127 and the UI then says “herdr-core not installed”)
 public protocol ExecStream: ByteStream {
     var stderrText: String { get }
     var exitStatus: Int? { get }
 }
 
-/// 连主机的一种方式（DESIGN.md 11.6：SSH 和 Tailscale 直连两种，连上之后说同一套协议）。
-/// SSH 是 `SSHTransport`，Tailscale 直连是 `DirectTransport`（第 5 步后一半，DESIGN.md 第 22 节）。
+/// A way to connect to the host (DESIGN.md §11.6: SSH and direct connection over Tailscale; both speak the same protocol once connected).
+/// SSH is `SSHTransport`, the direct connection is `DirectTransport` (second half of step 5, DESIGN.md §22).
 public protocol HostTransport: AnyObject, Sendable {
-    /// 给界面看的方式名：SSH / TS
+    /// Name of the connection kind for the UI: SSH / DIRECT
     var kindTag: String { get }
-    /// 建连、校验主机、登录
+    /// Open the connection, verify the host, sign in
     func connect() async throws
-    /// 开一条到主机后台服务的流
+    /// Open a stream to the service on the host
     func openServiceStream() async throws -> ByteStream
-    /// 连接断了（存活检测判死、对端关闭）时回调一次。主动 close() 不回调。
+    /// Called once when the connection is lost (declared dead by liveness detection, or closed by the peer). Not called for close().
     func setOnLost(_ handler: @escaping @Sendable (TransportError) -> Void)
     func close()
 }
 
-/// 连接层的错误，分清是哪一步出的问题（herdrm #170：报错写清楚原因）。
-/// 第 5 步把「连不上」细分成名字查不到、端口拒绝、没有回应几种，界面按它给下一步（`HostProblem`）
+/// Errors of the connection layer, telling apart which step failed (herdrm #170: errors must state the cause).
+/// Step 5 split “can't connect” into name not found, port refused and no response, so the UI can suggest the next step (`HostProblem`)
 public indirect enum TransportError: Error, CustomStringConvertible, Equatable, Sendable {
-    /// TCP 连不上（其他原因）
+    /// TCP connection failed (other causes)
     case unreachable(String)
-    /// 端口拒绝连接：那台机器在，但这个端口没人听（远程登录没开、端口填错）
+    /// Port refused: the machine is there but nothing listens on this port (Remote Login is off, wrong port)
     case refused(String)
-    /// 没有回应：超时、到不了（关机、睡着、地址错、不在同一个网络）
+    /// No response: timeout or unreachable (off, asleep, wrong address, not on the same network)
     case noAnswer(String)
-    /// 名字查不到（DNS / MagicDNS）
+    /// Name not found (DNS / MagicDNS)
     case nameNotFound(String)
-    /// 端口上回话的不是 SSH
+    /// What answers on this port isn't SSH
     case notSSH(String)
-    /// 第一次连、还没信任这台主机：已经拿到指纹，没有发送任何登录凭据就停了，等用户确认
+    /// First connection, host not trusted yet: got the fingerprint, then stopped before sending any credentials; waits for the user to confirm
     case hostKeyUnknown(fingerprint: String, algorithm: String)
-    /// 主机指纹和存下的不一样：在发送凭据前就断开了
+    /// The host's fingerprint differs from the saved one: disconnected before sending credentials
     case hostKeyMismatch(expected: String, got: String)
-    /// 私钥或密码被拒
+    /// Private key or password rejected
     case authFailed(String)
-    /// 那台机器不允许这种登录方式（只开了密码，或只开了密钥）
+    /// The machine doesn't allow this sign-in method (only passwords, or only keys, are enabled)
     case authMethodRefused(String)
-    /// 握手失败（多半是算法不匹配：NIO SSH 只支持 aes-gcm、ed25519 / ecdsa，DESIGN.md 13.2 规则 8）
+    /// Handshake failed (usually no common algorithm: NIO SSH only supports aes-gcm and ed25519 / ecdsa, DESIGN.md §13.2 rule 8)
     case handshakeFailed(String)
-    /// 后台服务起不来（exec 被拒、进程退出）
+    /// The service didn't start (exec refused, process exited)
     case serviceFailed(String)
-    /// 主机上找不到 herdr-core（`hc` 不在给的路径上）
+    /// herdr-core not found on the host (`hc` isn't at the given path)
     case serviceMissing(String)
-    /// 存活检测判死：连续多个间隔没收到任何字节
+    /// Declared dead by liveness detection: no bytes for several intervals in a row
     case timedOut(seconds: Double)
-    /// 对端关了连接
+    /// The peer closed the connection
     case closed(String)
     case notImplemented(String)
-    /// 跳板机那一跳出的错
+    /// Error on the jump host hop
     case atJump(TransportError)
-    /// Tailscale 直连：端口上回话的不是 islet-hostd（比如填成了 SSH 的 22）
+    /// Direct connection: what answers on this port isn't islet-hostd (for example SSH's 22 was entered)
     case notIslet(String)
-    /// Tailscale 直连：连上了但对方没说话就关了（中间有转发、后面的 islet-hostd 没在跑）
+    /// Direct connection: connected, but the other side closed without a word (a forwarder in between, islet-hostd behind it not running)
     case silentClose(String)
-    /// Tailscale 直连：islet-hostd 不认这个令牌（吊销了、换过数据目录）
+    /// Direct connection: islet-hostd doesn't accept this token (revoked, or its data directory changed)
     case tokenRejected(String)
-    /// Tailscale 直连：配对没成。`code` 是 islet-hostd 回的种类（no-code、wrong-code、expired、code-dead），`left` 是还能试几次
+    /// Direct connection: pairing failed. `code` is the kind from islet-hostd (no-code, wrong-code, expired, code-dead), `left` how many tries remain
     case pairRejected(code: String, message: String, left: Int?)
-    /// Tailscale 直连：两边的协议代数不一样
+    /// Direct connection: the two sides use different protocol generations
     case protocolMismatch(String)
 
     public var description: String {
@@ -103,7 +103,7 @@ public indirect enum TransportError: Error, CustomStringConvertible, Equatable, 
         }
     }
 
-    /// 重试有没有意义：指纹不对、登录被拒、没实现，重试也一样
+    /// Whether retrying makes sense: with a wrong fingerprint, a rejected sign-in or something not implemented it would fail again
     public var isRetryable: Bool {
         switch self {
         case .hostKeyMismatch, .hostKeyUnknown, .authFailed, .authMethodRefused, .notImplemented, .notSSH,
@@ -113,7 +113,7 @@ public indirect enum TransportError: Error, CustomStringConvertible, Equatable, 
         }
     }
 
-    /// 去掉跳板机那层，看最里面是哪种错
+    /// The innermost error, without the jump host layer
     public var innermost: TransportError {
         if case .atJump(let e) = self { return e.innermost }
         return self
@@ -125,15 +125,15 @@ public indirect enum TransportError: Error, CustomStringConvertible, Equatable, 
     }
 }
 
-/// 能在主机上跑命令的连接（两种方式都能）：读数助手、添加主机时找 hc 和 claude、安装演练都靠它
+/// A connection that can run commands on the host (both kinds can): for the stats helper, finding hc and claude for a new host, install rehearsal
 public protocol ExecTransport: HostTransport {
-    /// 跑一条命令（交给 /bin/sh -c；SSH 是登录 shell 的 -c），返回它的字节流。
-    /// 等主机确认开起来了才返回
+    /// Run a command (passed to /bin/sh -c; over SSH, to the login shell's -c) and return its byte stream.
+    /// Returns only after the host confirms it has started
     func openCommand(_ command: String, timeoutSeconds: Double) async throws -> ExecStream
 }
 
 public extension ExecTransport {
-    /// 跑一条命令，等它结束，收齐标准输出（最多 256 KB）。给添加主机时的检查用，不是给大输出用的
+    /// Run a command, wait for it to end and collect stdout (up to 256 KB). For the checks when adding a host, not for large output
     func run(_ command: String, timeout: Double = 20) async throws -> CommandResult {
         let s = try await openCommand(command, timeoutSeconds: 15)
         let out = OutputBox()

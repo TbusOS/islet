@@ -14,11 +14,11 @@ enum SessionStatus: Equatable {
         }
     }
 
-    /// 只有醒着的会话需要共享时钟（眨眼）
+    /// Only awake sessions need the shared clock (blinking)
     var isAwake: Bool { self == .needsYou || self == .working }
 }
 
-/// 吉祥物正在用的工具（数据以后来自 hook）
+/// The tool the islander is using (this will come from hooks later)
 enum ToolKind: Equatable {
     case read, edit, bash, thinking
 
@@ -66,28 +66,28 @@ struct Session: Identifiable, Equatable {
     var effort: String = "high"
     var unread: Bool = false
     var pr: Int? = nil
-    /// 等你回答、但不是权限请求（hc 报 blocked 没有 kind）：去终端里答
+    /// It needs an answer from you, but not to a permission request (hc reports blocked without a kind): answer in the terminal
     var question: String? = nil
-    /// 真实模式：模型、上下文这些读数是多久以前读到的；过期（断线或超过 1 分钟没读到）时标题条变暗
+    /// Real mode: when the model, context and other stats were read. Stale (disconnected, or no reading for over 1 minute) dims them in the title bar
     var statsAt: Date? = nil
     var statsStale = false
-    /// 真实模式：工作目录、hc 的名字（改名只改显示的 `name`）、进入当前状态的时刻（⌘K 排序）、程序已经退出
+    /// Real mode: working directory, hc's name (renaming only changes the displayed `name`), start of this status (for ⌘K order), program has exited
     var cwd = ""
     var hcName = ""
     var sinceMs: UInt64 = 0
     var ended = false
-    /// Claude Code 现在的权限模式（manual、acceptEdits、auto、plan、bypassPermissions）：
-    /// 先看屏幕上输入框下面那一行，没读到屏幕时用启动时的模式；都不知道是 nil，输入框右边就不显示模式（DESIGN.md 22.6）
+    /// Claude Code's current permission mode (manual, acceptEdits, auto, plan, bypassPermissions):
+    /// from the line under its input box on screen, or the launch mode until that is read; nil if neither is known (nothing shown, DESIGN.md §22.6)
     var permissionMode: String? = nil
 
-    // 由 AppModel 分配
+    // Assigned by AppModel
     var colorIndex: Int = 0
     var sprout: Sprout = .pair
 
     var tool: ToolKind { ToolKind(activity?.verb) }
     var mascotColor: Color { Theme.mascotPalette[colorIndex % Theme.mascotPalette.count] }
 
-    /// 稳定哈希（Swift 的 hashValue 每次启动都不同）
+    /// Stable hash (Swift's hashValue is different on every launch)
     var seed: Int {
         id.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) } & 0x7FFF_FFFF
     }
@@ -96,16 +96,16 @@ struct Session: Identifiable, Equatable {
 struct QuotaWindow {
     let label: String
     let used: Double          // 0...1
-    let elapsed: Double       // 窗口已过去的时间比例
+    let elapsed: Double       // fraction of the window that has passed
     let windowMinutes: Double
     let reset: String         // Formatted reset time (uppercase readout)
-    /// 真实模式：读数过期时写「N 分钟前」并变暗（DESIGN.md 11.3 第 3 条）
+    /// Real mode: a stale reading says “Nm ago” and is dimmed (DESIGN.md §11.3, item 3)
     var age: String? = nil
     var stale = false
-    /// 弹层里的完整说明（原话的重置时间、本机时间）
+    /// Full text for the popover (reset time in the original words, and in local time)
     var detail: String? = nil
 
-    /// 按当前速度会在重置前用完时，返回大约还剩多少分钟
+    /// If the quota would run out before the reset at the current rate: roughly how many minutes are left
     var minutesUntilExhausted: Double? {
         guard used >= 0.5, elapsed > 0, used < 1 else { return nil }
         let rate = used / (elapsed * windowMinutes)
@@ -115,7 +115,7 @@ struct QuotaWindow {
     }
 }
 
-/// 连接方式：用户按主机选（照 Paseo）。App 不内置 Tailscale
+/// How to connect, chosen per host (like Paseo). The app doesn't bundle Tailscale
 enum Transport {
     case ssh, tailscale
     /// Readout after the host name in the dock
@@ -188,48 +188,48 @@ enum MockData {
             summary: L("Hit the rate limit; stopped"),
             context: 0.88, contextTokens: "880K/1M"),
     ].map { s in
-        // 演示数据里都是 auto 模式（和第 5 步前的截图一样）
+        // Everything in the demo data is in auto mode (same as the screenshots from before step 5)
         var s = s
         s.permissionMode = "auto"
         return s
     }
 }
 
-/// 界面状态
+/// UI state
 final class AppModel: ObservableObject {
-    /// demo：假数据（「先看演示」、--demo、截图）；empty：还没设主机；real：连着真主机
+    /// demo: fake data (“Try the Demo First”, --demo, screenshots); empty: no host set up yet; real: connected to a real host
     enum Mode { case demo, empty, real }
 
     @Published private(set) var mode: Mode = .demo
-    /// 格的布局（UI-PLAN-split.md 规格清单第 1 条）；选中 = 焦点格里的会话。
-    /// 一变就通知后端（哪些会话要显示、谁接管尺寸、给焦点格发 FOCUS），并在定下来 1 秒后存盘
+    /// Pane layout (UI-PLAN-split.md, spec list item 1); the selection is the session in the focused pane.
+    /// Every change tells the backend (which sessions to show, who takes over the size, FOCUS for the focused pane); saved 1 second after it settles
     @Published var layout = PaneLayout(session: MockData.sessions[0].id) {
         didSet { layoutDidChange(oldValue) }
     }
-    /// 最近用过的会话（⌃Tab 按这个顺序走）
+    /// Recently used sessions (⌃Tab goes in this order)
     var recent = RecentList()
-    /// 按住 ⌃ 连按 Tab 时的候选：卡片和桥跟着它走，松开 ⌃ 才真的去（中途不换终端、不改尺寸）
+    /// Candidate while ⌃ is held and Tab is pressed repeatedly: card and bridge follow it, only releasing ⌃ goes there (no switch or resize before)
     @Published var cyclePreview: String?
 
-    /// 选中的会话 = 焦点格里的会话。赋值走「去某个会话」的统一规则
+    /// The selected session = the session in the focused pane. Setting it goes through the common “go to a session” rule
     var selection: String {
         get { layout.focusedSession ?? "" }
         set { go(to: newValue) }
     }
 
-    /// 卡片和桥认的「选中」：⌃Tab 按住时是候选，平时是焦点格里的会话
+    /// What cards and the bridge treat as selected: the candidate while ⌃Tab is held, otherwise the session in the focused pane
     var highlighted: String { cyclePreview ?? selection }
 
-    /// 还没添加主机时为 nil（第一次打开）
+    /// nil until a host has been added (first launch)
     @Published var host: HostInfo? = MockData.host
-    /// 主机连接状态的原因（断线原因、重试次数）
+    /// Reason for the host's connection state (why it disconnected, retry count)
     @Published var hostReason = ""
     @Published var filter: SessionFilter = .all
     @Published var hovered: String? = nil
     @Published var drafts: [String: String] = [:] {
         didSet { if storeEnabled, oldValue != drafts { scheduleStoreSave() } }
     }
-    /// 键盘直通按格记：这里读写的是焦点格的；换焦点就退出
+    /// Keyboard passthrough is kept per pane; this reads and writes the focused pane's. Moving the focus leaves passthrough
     var passthrough: Bool {
         get { layout.focused.passthrough }
         set {
@@ -240,79 +240,79 @@ final class AppModel: ObservableObject {
     @Published private(set) var sessions: [Session] = [] {
         didSet { updateBadge() }
     }
-    /// 真实模式：挂着的终端（按创建顺序，视图按这个顺序叠放，身份稳定）。只有分屏区里的那个在画
+    /// Real mode: attached terminals (in creation order; views stack in that order, so identity is stable). Only what is in the split area draws
     @Published var boxes: [TerminalBox] = []
-    /// 真实模式：额度读数（`claude -p /usage`），没读到时 nil
+    /// Real mode: the quota reading (`claude -p /usage`); nil until it has been read
     @Published var quota: QuotaReading?
-    /// 额度读不到的原因（没登录、超时……），坞的弹层里显示
+    /// Why the quota couldn't be read (not signed in, timed out…), shown in the dock's popover
     @Published var quotaNote: String?
-    /// 真实模式：断线的时刻和下次重试的时刻（断线胶囊用）
+    /// Real mode: when the connection dropped and when the next retry is (for the disconnect capsule)
     @Published var offlineSince: Date?
     @Published var retryAt: Date?
-    /// 发送前发现终端输入框里有半句草稿：等用户选「清掉 / 接在后面 / 取消」
+    /// Unsent text was found in the terminal's input box before sending: waiting for “Clear and Send / Append / Stash It / Cancel”
     @Published var draftPrompt: DraftPrompt?
-    /// 输入框旁边的一句提示（发送失败、被拦下的原因）
+    /// One-line note next to the composer (why a send failed or was held back)
     @Published var notes: [String: String] = [:]
 
     private var demo: DemoDriver?
     private(set) var backend: RealBackend?
 
-    // 第 5 步（HostSetup.swift、Settings.swift、DESIGN.md 第 21 节）
-    /// 主机级的问题（连不上的原因和下一步）。只在坞的主机行报一次红（UI-PLAN-v5 G）
+    // Step 5 (HostSetup.swift, Settings.swift, DESIGN.md §21)
+    /// A host-level problem (why it can't connect and what to do next). Shown in red only once, in the dock's host row (UI-PLAN-v5 G)
     @Published var hostProblem: HostProblem?
-    /// 连上后查到的主机能力：剪贴板、传文件能不能用
+    /// What the host can do, checked after connecting: whether clipboard and file transfer work
     @Published var hostCaps = HostCaps()
-    /// 设置里的主机表；现在连的是 `activeHostID`
+    /// The host list from Settings; the connected one is `activeHostID`
     @Published var hosts: [HostConfig] = []
     @Published var activeHostID: String?
-    /// 从空状态点「先看演示」进来的：顶上一条「演示：数据是假的」，能退出、能直接去添加主机
+    /// Entered with “Try the Demo First” from the empty state: a card at the bottom of the sidebar says the data is fake, with buttons to leave or to add a host
     @Published var demoTour = false
-    /// 主窗口里弹的「修复主机」检查（坞或断线页点「修复…」）
+    /// The “fix host” check shown in the main window (“Fix…” in the dock or on the disconnected page)
     @Published var fixSetup: HostSetupModel? {
         didSet { fixSetup?.onClose = { [weak self] in self?.fixSetup = nil } }
     }
-    /// 第一次截图前的录屏权限说明（Step4.swift 的 screenshot）
+    /// Explains the screen recording permission before the first screenshot (screenshot in Step4.swift)
     @Published var screenCaptureGuide: ScreenCaptureGuide?
-    /// 空状态里正在填的添加主机表单（终端岛当舞台，UI-PLAN-v5 A）
+    /// The Add Host form being filled in on the empty state (the terminal island is its stage, UI-PLAN-v5 A)
     @Published var emptySetup: HostSetupModel?
 
-    // 第 3 步（Step3.swift、DESIGN.md 第 19 节）
-    /// 新建会话的表单（占焦点格）
+    // Step 3 (Step3.swift, DESIGN.md §19)
+    /// The new session form (takes the focused pane)
     @Published var newSession: NewSessionForm?
     @Published var newSessionData = NewSessionData()
-    /// ⌘K 列表
+    /// The ⌘K list
     @Published var palette: PaletteState?
-    /// 卡片上正在改名的那个
+    /// The card being renamed
     @Published var renaming: RenameState?
-    /// 暂存托盘（按会话）
+    /// Stash tray (per session)
     @Published var tray: [String: [TrayItem]] = [:]
-    /// ↑ 翻历史时停在第几条（按会话；没在翻为 nil）
+    /// Which history entry ↑ has stopped at (per session; nil when not browsing)
     @Published var historyIndex: [String: Int] = [:]
-    /// 每个终端画面上内容到第几行、光标在第几行：分屏时输入条要不要把画面上移、移多少（第 19 节第 7 条）
+    /// Each terminal's last row with content and cursor row: in split view, whether and how far to move the screen up for the input bar (§19, item 7)
     @Published var contentRows: [String: ContentExtent] = [:]
-    /// 在干活时按了一下 Esc：标题条提示「再按一次 Esc 中断」
+    /// Esc was pressed once while it is working: the title bar says “Press Esc again to interrupt”
     @Published var escHint: [String: Date] = [:]
-    /// 空输入框打 `/` 进的一次性键盘直通
+    /// One-shot keyboard passthrough, entered by typing `/` in an empty composer
     @Published var slashOneShot = false
-    /// 重开后格里原来的会话没了：格 → 原来的地址（存着它的目录和对话号时能「接着聊」）
+    /// Sessions that were gone when the app reopened: pane → old address (if its directory and conversation ID were saved, it can “Resume”)
     @Published var goneSessions: [Int: String] = [:]
     var history: [String: [String]] = [:]
 
-    // 第 4 步（Step4.swift、DESIGN.md 第 20 节）
-    /// 所有附件（按 id）：状态、进度、缩略图。输入框上的附件条和暂存托盘都从这里读
+    // Step 4 (Step4.swift, DESIGN.md §20)
+    /// All attachments (by ID): state, progress, thumbnail. The composer's attachment strip and the stash tray both read from here
     @Published var uploads: [UUID: Attachment] = [:]
-    /// 每个输入框上挂着的附件（按会话地址；新建界面那一格是 `__new_session__`）
+    /// Attachments on each composer (by session address; the new session pane is `__new_session__`)
     @Published var attachments: [String: [UUID]] = [:]
-    /// 从主机取回的文件（新的在前）
+    /// Files fetched from the host (newest first)
     @Published var fetched: [FetchedFile] = []
-    /// 两台电脑的剪贴板自动同步（设置里的开关，默认关）
+    /// Automatic clipboard sync between the two computers (a switch in Settings, off by default)
     @Published var clipAutoSync = UserDefaults.standard.bool(forKey: AppModel.clipAutoKey)
     let step4 = Step4Center()
 
     var store = SessionStore()
     var storeEnabled = false
     var storeWork: DispatchWorkItem?
-    /// 上次存盘时因为太长没存的草稿（只在变化时写日志）
+    /// Drafts left out of the last save because they were too long (logged only when this changes)
     var storeSkipped: [String] = []
     var completeWork: DispatchWorkItem?
     var savesLayoutFlag: Bool { savesLayout }
@@ -323,8 +323,8 @@ final class AppModel: ObservableObject {
         }
         setupStep4()
         let args = CommandLine.arguments
-        // 开发用：--empty 看第一次打开（没有主机、没有会话）的样子；--demo 强制看演示数据。
-        // 截图（--snapshot）默认看演示数据，加 --real 才连真主机。
+        // For development: --empty shows the first launch (no host, no sessions); --demo forces the demo data.
+        // Screenshots (--snapshot) use the demo data by default; add --real to connect to the real host.
         if args.contains("--empty") {
             enterEmpty()
         } else if args.contains("--demo") || (ReviewMode.isOn && !args.contains("--real")) {
@@ -338,16 +338,16 @@ final class AppModel: ObservableObject {
             enterEmpty()
         }
         reloadHosts()
-        // 开发用：没连主机（空状态、演示）时也跑开发脚本（第 5 步的添加主机、设置、演示都在这时候）
+        // For development: run the dev script without a host too (empty state, demo); step 5's Add Host, Settings and demo all happen there
         if mode != .real, let path = DevArgs.value("--dev-script") { DevScript.runUI(path: path, model: self) }
         if let i = args.firstIndex(of: "--select"), i + 1 < args.count {
             go(to: args[i + 1])
         }
-        // 开发用：--draft "文字" 给选中的会话预填草稿（检查多行输入框）
+        // For development: --draft "text" prefills the selected session's draft (to check the multi-line composer)
         if let i = args.firstIndex(of: "--draft"), i + 1 < args.count {
             drafts[selection] = args[i + 1].replacingOccurrences(of: "\\n", with: "\n")
         }
-        // 开发用：--host-state connecting|offline|failed（只改演示数据）
+        // For development: --host-state connecting|offline|failed (changes the demo data only)
         if mode == .demo, let i = args.firstIndex(of: "--host-state"), i + 1 < args.count,
            let st = HostState(rawValue: args[i + 1]) {
             host?.state = st
@@ -369,23 +369,23 @@ final class AppModel: ObservableObject {
     }
 
     private func startReal(_ cfg: HostConfig, key: Data, persist: Bool) {
-        // 开发开关 --dev-ephemeral：主机表在内存里，布局、选中也不存
+        // Dev switch --dev-ephemeral: the host list is in memory only, and the layout and selection aren't saved either
         let persist = persist && !KeyStore.ephemeral
         mode = .real
         sessions = []
-        // 布局存盘：正式版一直存；开发版加 --dev-save-layout 才存（开发版的包名不同，存在自己的设置里，碰不到 Islet.app 的）
+        // Saving the layout: always in the release build; in the dev build only with --dev-save-layout (own bundle ID and settings, never Islet.app's)
         savesLayout = persist || CommandLine.arguments.contains("--dev-save-layout")
         if CommandLine.arguments.contains("--dev-reset-layout") { UserDefaults.standard.removeObject(forKey: Self.layoutKey) }
         if savesLayout, let d = UserDefaults.standard.data(forKey: Self.layoutKey),
            let saved = try? JSONDecoder().decode(SavedLayout.self, from: d) {
-            // 重开时先按存的形状摆出格（名字加「连接中」），连上后逐格挂回（UI-PLAN-split.md 第 10 节）
+            // On reopening, first lay out the panes as saved (name plus “Connecting”); once connected, reattach them one by one (UI-PLAN-split.md §10)
             restoredNames = saved.names
             needsReconcile = true
             lastSaved = d
             layout = saved.layout
             AppLog.write("按存的布局摆格：\(Self.describe(saved.layout)) 名字 \(saved.names)")
         } else {
-            // 不自动选会话：attach 会把终端改成 islet 的尺寸，只在用户点了以后才做
+            // Don't select a session automatically: attach resizes the terminal to islet's size, so only do it after the user clicks one
             let saved = persist ? UserDefaults.standard.string(forKey: HostStore.selectionKey) : nil
             layout = PaneLayout(session: (saved?.isEmpty ?? true) ? nil : saved)
         }
@@ -403,7 +403,7 @@ final class AppModel: ObservableObject {
         b.start()
     }
 
-    /// 添加主机检查过了点「连接」：私钥（直连是令牌）存钥匙串，设置存进主机表，然后连这台
+    /// “Connect” after the Add Host check: private key (direct connection: token) to the Keychain, settings to the host list, then connect
     func connect(_ cfg: HostConfig, key: Data) {
         let st = KeyStore.save(key, for: cfg)
         let what = cfg.kind == .tailscale ? "令牌" : "私钥"  // l10n-ignore: log only
@@ -418,14 +418,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 新的添加、修改、修复表单（记着 AppModel，点「连接」时用）
+    /// A new form for adding, editing or fixing a host (keeps AppModel, needed when “Connect” is clicked)
     func makeSetup(_ mode: HostSetupModel.Mode, existing: HostConfig? = nil, kind: HostConfig.Kind? = nil) -> HostSetupModel {
         let s = HostSetupModel(mode: mode, existing: existing, kind: kind ?? existing?.kind ?? .ssh)
         s.model = self
         return s
     }
 
-    /// 修改一台没连着的主机：只存设置和钥匙，不换连接
+    /// Edit a host that isn't connected: saves its settings and key, doesn't change the connection
     func saveHost(_ cfg: HostConfig, key: Data) {
         let st = KeyStore.save(key, for: cfg)
         AppLog.write("改了主机 \(cfg.name)：\(cfg.kind == .tailscale ? "令牌" : "私钥")存入\(KeyStore.ephemeral ? "内存" : "钥匙串") OSStatus \(st)，不换连接")
@@ -433,7 +433,7 @@ final class AppModel: ObservableObject {
         reloadHosts()
     }
 
-    /// 只改设置（名字、hc 路径），不换钥匙：现在连着的就是这台时重连一次
+    /// Changes only the settings (name, hc path), not the key: if this is the connected host, reconnect once
     func updateHost(_ cfg: HostConfig) {
         HostStore.save(cfg)
         reloadHosts()
@@ -448,7 +448,7 @@ final class AppModel: ObservableObject {
         if mode == .real, activeHostID == nil { activeHostID = HostStore.activeID }
     }
 
-    /// 改连另一台（一次只连一台，DESIGN.md 21 节）
+    /// Connect to another host instead (one at a time, DESIGN.md §21)
     func switchHost(_ id: String) {
         guard let cfg = hosts.first(where: { $0.id == id }) else { return }
         guard let key = KeyStore.load(for: cfg) else {
@@ -464,10 +464,10 @@ final class AppModel: ObservableObject {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { startReal(cfg, key: key, persist: true) }
     }
 
-    /// 删掉一台：设置和钥匙串里的私钥都删。删的是现在连着的那台，就断开、回到第一次打开的样子
+    /// Remove a host: its settings and its private key in the Keychain. If it is the connected one, disconnect and go back to the first-launch state
     func removeHost(_ id: String) {
         guard let cfg = hosts.first(where: { $0.id == id }) else { return }
-        // 直连的主机：顺手请那台 Mac 吊销这台电脑的令牌（连不上就算了；那边 `islet-hostd revoke` 也能删）
+        // Direct connection: also ask that Mac to revoke this computer's token (skipped if unreachable; `islet-hostd revoke` there deletes it too)
         if cfg.kind == .tailscale, let tok = KeyStore.load(for: cfg).map({ String(decoding: $0, as: UTF8.self) }) {
             let t = cfg.directTarget
             Task.detached {
@@ -490,7 +490,7 @@ final class AppModel: ObservableObject {
         reloadHosts()
     }
 
-    /// 断开现在的连接（不删设置）
+    /// Close the current connection (settings stay)
     private func disconnect() {
         backend?.stop()
         backend = nil
@@ -499,21 +499,21 @@ final class AppModel: ObservableObject {
         draftPrompt = nil
     }
 
-    /// 第 1 步留下的入口：删掉现在这台、回到第一次打开的样子（设置窗口有了以后，界面上改成「修复…」「设置…」）
+    /// Left over from step 1: remove the current host, back to the first-launch state (the UI has “Fix…” and “Settings…” since the settings window)
     func resetHost() {
         if let id = activeHostID ?? backend?.config.id { removeHost(id) } else { disconnect(); enterEmpty() }
     }
 
-    /// 真实模式：后端整理好的卡片（顺序按创建时间，不按状态重排）
+    /// Real mode: the cards as the backend prepared them (by creation time, not reordered by status)
     func setRealSessions(_ list: [Session]) {
-        // 第 4 步：连上、会话出现后，排着队的附件接着传
+        // Step 4: once connected and the sessions are there, continue uploading the queued attachments
         if step4.uploading == nil, !step4.order.isEmpty { pumpUploads() }
         let next = Self.assignIdentity(list)
         guard next != sessions else { return }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { sessions = next }
     }
 
-    /// 体色按"取第一个没人用的"分配（哈希取色 5 个会话撞色概率 91%）；芽型按哈希，且保证同屏组合不重复
+    /// Body colour: "the first one not in use" (by hash, 5 sessions clash with 91% probability). Sprout: by hash, but no repeated combination on screen
     static func assignIdentity(_ input: [Session]) -> [Session] {
         var used = Set<Int>()
         var combos = Set<String>()
@@ -533,11 +533,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // 卡片顺序固定（新会话排末尾），不按状态重排：真实使用中状态一分钟变几次，
-    // 重排会让卡片在鼠标下移走，⌘1–9 也对不上。「哪个急」交给琥珀光、屏幕外光和 ⌘K。
+    // Card order is fixed (new sessions go last), not by status: in real use the status changes several times a minute, and
+    // reordering would move cards away under the mouse and break ⌘1–9. "Which one is urgent" is up to the amber light, off-screen glow and ⌘K.
 
-    /// 「去某个会话」的统一规则（点卡片、⌘1–9、⌃Tab、点通知、菜单栏都走这里，UI-PLAN-split.md 第 4 节）：
-    /// 已在分屏区就把焦点移过去；不在就换进焦点格，原来那个会话退回侧栏继续跑（终端照挂，只停渲染）
+    /// The common rule for “go to a session” (clicking a card, ⌘1–9, ⌃Tab, clicking a notification, the menu bar; UI-PLAN-split.md §4):
+    /// in the split area: move the focus there; if not, it takes the focused pane and the old session returns to the sidebar (attached, not drawn)
     func go(to id: String) {
         guard !id.isEmpty else { return }
         cyclePreview = nil
@@ -552,7 +552,7 @@ final class AppModel: ObservableObject {
         draftPrompt = nil
     }
 
-    /// 会话在主机上没了：哪格显示它就空出来
+    /// The session is gone on the host: the pane showing it becomes empty
     func sessionGone(_ id: String) {
         if var live = liveLayout { live.sessionGone(id); liveLayout = live }
         layout.sessionGone(id)
@@ -560,48 +560,48 @@ final class AppModel: ObservableObject {
         if cyclePreview == id { cyclePreview = nil }
     }
 
-    /// 侧栏里看得见的卡（⌘1–9 数的就是这些）：当前筛选的，加上选中的那张
+    /// Cards you can see in the sidebar (⌘1–9 counts these): the ones matching the filter, plus the selected one
     var visibleCards: [Session] {
         sessions.filter { filter.matches($0) || $0.id == selection }
     }
 
-    /// ⌘1–9 / 菜单「第 N 张卡」
+    /// ⌘1–9 / the “Card N” menu items
     func goToCard(_ n: Int) {
         let cards = visibleCards
         guard n >= 1, n <= cards.count else { return }
         go(to: cards[n - 1].id)
     }
 
-    /// 菜单「最近用过的会话」（一次性，等于按一下 ⌃Tab 就松开）
+    /// The “Last Used Session” menu item (one-shot, same as pressing ⌃Tab once and letting go)
     func goToRecent() {
         if let c = recent.candidate(step: 1, alive: Set(sessions.map(\.id))) { go(to: c) }
     }
 
-    /// 键盘：⌘1–9、⌃Tab、直通时的 ⌘⇧A、分屏的键
+    /// Keyboard: ⌘1–9, ⌃Tab, ⌘⇧A during passthrough, the split view keys
     lazy var keyRouter = KeyRouter(model: self)
 
-    // MARK: 分屏（UI-PLAN-split.md、DESIGN.md 第 16、18 节）
+    // MARK: Split view (UI-PLAN-split.md, DESIGN.md §16 and §18)
 
-    /// 分隔线拖动中、⌃⌘方向键停手前、⌘D 还没选人时的布局：格的外框按它画，终端视图的大小还按 `layout` 算
-    /// （本机裁切，不改行列数、不发 RESIZE）。定下来时整个换进 `layout`
+    /// Layout while a divider is dragged, ⌃⌘arrows haven't settled or ⌘D has no session yet: frames follow it, terminal sizes still follow `layout`
+    /// (clipped locally; rows and columns don't change, no RESIZE is sent). Once settled it replaces `layout` as a whole
     @Published private(set) var liveLayout: PaneLayout?
-    /// ⌘D 新分出来、还没选会话的那一格
+    /// The pane just split off with ⌘D, still without a session
     @Published private(set) var pendingPane: Int?
-    /// 选人列表里键盘停在第几项
+    /// Which item the keyboard is on in the session picker
     @Published var pickIndex = 0
-    /// 右边整块（分屏区）的大小；单屏时含底部输入框那一行
+    /// Size of the whole right side (the split area); with a single pane this includes the composer row at the bottom
     @Published var stageSize: CGSize = .zero {
         didSet { if oldValue != stageSize { stageSizeChanged() } }
     }
-    /// 终端一格多宽多高（pt），按 libghostty 报的像素换算；没报之前用第 2 步前半实测的 133x48 推出来的 7 × 14.5
+    /// Terminal cell size (pt), from the pixels libghostty reports; until then 7 × 14.5, derived from the 133x48 measured in the first half of step 2
     @Published private(set) var cellSize = CGSize(width: 7, height: 14.5)
-    /// 标题条反馈位的一次性提示（NO ROOM…），按格
+    /// One-time messages in the title bar's feedback slot (NO ROOM…), by pane
     @Published var paneFeedback: [Int: String] = [:]
-    /// 拖分隔线时旁边的读数
+    /// Readout next to the divider while it is dragged
     @Published private(set) var dragLabel: DragLabel?
-    /// 存盘时格里会话的名字：重开后连上之前写「连接中 · 名字」
+    /// Names of the panes' sessions at save time: after reopening, shown as “Connecting · name” until connected
     @Published private(set) var restoredNames: [String: String] = [:]
-    /// 格里原来的会话在主机上找不到了（重开 App 后）
+    /// The pane's old session can't be found on the host (after reopening the app)
     @Published var paneNotes: [Int: String] = [:]
 
     struct DragLabel: Equatable {
@@ -629,20 +629,20 @@ final class AppModel: ObservableObject {
     var metrics: PaneLayout.Metrics { PaneLayout.Metrics(cell: cellSize, gap: Theme.gap) }
     var isSplit: Bool { !displayLayout.isSingle }
 
-    /// 格占的区域：单屏时去掉底部输入框那一行，分屏时那一行并进分屏区（规格清单第 3 条）
+    /// The area for panes: with a single pane, without the composer row at the bottom; in split view that row is part of it (spec list item 3)
     func area(single: Bool) -> CGRect {
         CGRect(x: 0, y: 0, width: stageSize.width,
                height: max(0, stageSize.height - (single ? Theme.composerHeight + Theme.gap : 0)))
     }
 
-    /// 窗口被动变小（退出全屏、换显示器）放不下当前布局：只显示焦点格，等窗口够大后用户还原
+    /// The window shrank (left full screen, changed display) and can't fit the layout: only the focused pane, until it's big enough again
     var autoZoom: Bool { !layout.isSingle && stageSize.width > 0 && !layout.fits(area(single: false).size, metrics) }
     var isZoomed: Bool { !layout.isSingle && (layout.zoomed || autoZoom) }
 
-    /// 显示着的会话（放大时只有焦点格的）
+    /// Sessions on screen (when zoomed, only the focused pane's)
     var shownSessions: [String] { isZoomed ? [layout.focusedSession].compactMap { $0 } : layout.visibleSessions }
 
-    /// 窗口最小尺寸 = 当前这棵树按下限算出的大小（规格清单第 4 条），不小于原来的 1040×640
+    /// Minimum window size = this tree computed with the minimum pane size (spec list item 4), not below the original 1040×640
     var minWindowSize: CGSize {
         let tree = layout.minSize(metrics)
         let single = layout.isSingle
@@ -666,7 +666,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// libghostty 报的一格大小（像素）换成点；变了才更新（下限、偏挤的判断跟着字宽走）
+    /// Converts the cell size libghostty reports (pixels) to points; updates only on a change (minimums and the narrow check follow the cell width)
     func noteCellSize(widthPx: Int, heightPx: Int, scale: CGFloat) {
         guard widthPx > 0, heightPx > 0, scale > 0 else { return }
         let c = CGSize(width: CGFloat(widthPx) / scale, height: CGFloat(heightPx) / scale)
@@ -681,33 +681,46 @@ final class AppModel: ObservableObject {
         if l != layout { layout = l }
     }
 
-    /// 标题条反馈位闪一句，2 秒后消失
-    func flash(_ pane: Int, _ text: String) {
+    /// Show a message in the title bar's feedback slot, gone after 2 seconds
+    func flash(_ pane: Int, _ text: String, seconds: Double = 2) {
         paneFeedback[pane] = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.paneFeedback[pane] == text { self?.paneFeedback[pane] = nil }
         }
     }
 
-    /// ⌘D / ⌘⇧D：焦点格分出一格（新格在右边 / 下面），新格先列出不在分屏区的会话让你选。
-    /// 选好之前被分的那一格只在本机裁切，不通知 mini（Esc 取消时零流量）
+    /// A split was refused: say what to do instead. If the other direction fits, name its shortcut; otherwise the window
+    /// has to grow or (with several panes) one has to go. `axis` nil: both directions were tried. Longer than other messages, so 4 seconds
+    private func refuseSplit(_ pane: Int, _ axis: PaneLayout.Axis?) {
+        let text: String
+        if let axis, layout.canSplit(pane, axis == .horizontal ? .vertical : .horizontal, in: area(single: false), metrics) {
+            text = axis == .horizontal ? L("TOO NARROW · ⌘⇧D SPLITS BELOW") : L("TOO SHORT · ⌘D SPLITS RIGHT")
+        } else {
+            text = layout.isSingle ? L("NO ROOM · MAKE THE WINDOW BIGGER") : L("NO ROOM · CLOSE A PANE OR ENLARGE THE WINDOW")
+        }
+        flash(pane, text, seconds: 4)
+    }
+
+    /// ⌘D / ⌘⇧D: split the focused pane (new pane on the right / below); the new pane first lists the sessions not in the split area to choose from.
+    /// Until one is picked, the pane that was split is only clipped locally and the host isn't told (no traffic at all if cancelled with Esc)
     func splitFocused(_ axis: PaneLayout.Axis) {
         guard pendingPane == nil else { return }
         let id = layout.focus
         guard layout.canSplit(id, axis, in: area(single: false), metrics) else {
-            flash(id, "NO ROOM · MIN \(metrics.minCols)×\(metrics.minRows)")
+            refuseSplit(id, axis)
             AppLog.write("分不下去：格 \(id) 对半分后低于 \(metrics.minCols)×\(metrics.minRows)")
             return
         }
         var live = layout
         guard let n = live.split(id, axis: axis, session: nil) else { return }
+        paneFeedback[id] = nil    // “too narrow” from the other direction, answered now
         liveLayout = live
         pendingPane = n
         pickIndex = 0
         AppLog.write("分屏：格 \(id) 向\(axis == .horizontal ? "右" : "下")分出格 \(n)，等选会话（还没给主机发任何东西）")
     }
 
-    /// 选人列表：不在分屏区的会话，按急缓排（等你 → 在干活 → 做完 → 停了），同一档按卡片顺序
+    /// The session picker: sessions not in the split area, most urgent first (needs you → working → done → stopped), then in card order
     var pickChoices: [Session] {
         let inSplit = Set(layout.visibleSessions)
         let rank: (SessionStatus) -> Int = { [.needsYou: 0, .working: 1, .done: 2, .stopped: 3][$0] ?? 4 }
@@ -717,13 +730,13 @@ final class AppModel: ObservableObject {
             .map(\.element)
     }
 
-    /// 键盘能操作的选人列表在哪一格：⌘D 刚分出来的，或焦点格是空的
+    /// Which pane has the session picker the keyboard controls: the one just split off with ⌘D, or the focused pane if it is empty
     var activePickerPane: Int? {
         if let p = pendingPane { return p }
         return !layout.isSingle && layout.focusedSession == nil ? layout.focus : nil
     }
 
-    /// 新格或空格里选了一个会话
+    /// A session was picked in a new or empty pane
     func pick(_ id: String, into pane: Int) {
         if pendingPane == pane, var live = liveLayout {
             live.put(id, in: pane)
@@ -743,7 +756,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Esc：⌘D 分出来还没选人的那一格不要了
+    /// Esc: drop the pane split off with ⌘D that has no session yet
     func cancelPending() {
         guard pendingPane != nil else { return }
         AppLog.write("分屏取消：格 \(pendingPane!) 没选人，收回（没给主机发任何东西）")
@@ -751,7 +764,7 @@ final class AppModel: ObservableObject {
         pendingPane = nil
     }
 
-    /// ⌘W / 标题条的 ×：收起一格，会话照常跑。只剩一格时不管（⌘W 照旧收起窗口）
+    /// ⌘W / × in the title bar: close a pane, the session keeps running. Does nothing for the last pane (⌘W then closes the window as usual)
     func closePane(_ id: Int? = nil) {
         let target = id ?? displayLayout.focus
         if target == pendingPane { return cancelPending() }
@@ -761,13 +774,13 @@ final class AppModel: ObservableObject {
         AppLog.write("收起格 \(target)，布局 \(Self.describe(layout))")
     }
 
-    /// ⌥⌘W：只留焦点格
+    /// ⌥⌘W: keep only the focused pane
     func keepOnlyFocused() {
         cancelPending()
         mutate { $0.keepOnly($0.focus) }
     }
 
-    /// ⌘⌥Z、双击标题条：放大 / 还原
+    /// ⌘⌥Z, double-click on the title bar: zoom / restore
     func toggleZoom() {
         guard !layout.isSingle else { return }
         cancelPending()
@@ -779,7 +792,7 @@ final class AppModel: ObservableObject {
         AppLog.write(layout.zoomed ? "放大格 \(layout.focus)" : "还原")
     }
 
-    /// ⌃⌘=、双击分隔线：均分
+    /// ⌃⌘=, double-click on a divider: even split
     func equalize() {
         guard !layout.isSingle else { return }
         cancelPending()
@@ -787,7 +800,7 @@ final class AppModel: ObservableObject {
         AppLog.write("均分，布局 \(Self.describe(layout))")
     }
 
-    /// ⌘⌥方向键
+    /// ⌘⌥ arrow keys
     func moveFocus(_ d: PaneLayout.Direction) {
         guard pendingPane == nil, !layout.isSingle, let n = layout.neighbor(of: layout.focus, d) else { return }
         mutate { $0.setFocus(n) }
@@ -801,7 +814,7 @@ final class AppModel: ObservableObject {
         AppLog.write("焦点轮换到格 \(layout.focus)（\(layout.focusedSession ?? "空")）")
     }
 
-    /// 点格（标题条、终端区）：焦点移过去
+    /// Click on a pane (title bar, terminal area): the focus moves there
     func focusPane(_ id: Int) {
         guard layout.focus != id, layout.panes[id] != nil else { return }
         if pendingPane != nil, id != pendingPane { cancelPending() }
@@ -809,12 +822,12 @@ final class AppModel: ObservableObject {
         AppLog.write("焦点移到格 \(id)（\(layout.focusedSession ?? "空")）")
     }
 
-    /// 在终端上按下鼠标（libghostty 自己抢了第一响应者，模型的焦点格跟上）
+    /// Mouse down on a terminal (libghostty takes first responder itself; the model's focused pane follows)
     func focusSession(_ addr: String) {
         if let p = layout.pane(showing: addr) { focusPane(p) }
     }
 
-    /// ⌃⌘方向键：每次 2 列或 1 行，停手 300 ms 后才通知 mini
+    /// ⌃⌘ arrow keys: 2 columns or 1 row at a time; the host is told only after 300 ms without a key press
     func nudge(_ d: PaneLayout.Direction) {
         guard pendingPane == nil, !layout.isSingle, !isZoomed else { return }
         var live = liveLayout ?? layout
@@ -835,7 +848,7 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
     }
 
-    // 拖分隔线的四步（UI-PLAN-split.md 第 10 节）：按下起不给 mini 发任何东西；拖动时只改外框；松手才定下来
+    // Dragging a divider in four steps (UI-PLAN-split.md §10): nothing goes to the host from mouse down; dragging changes frames; release settles it
 
     func dividerBegan(_ d: PaneLayout.Divider) {
         guard pendingPane == nil, let r = layout.ratio(at: d.path) else { return }
@@ -849,7 +862,7 @@ final class AppModel: ObservableObject {
     func dividerMoved(by delta: CGFloat) {
         guard let g = drag else { return }
         var first = g.start * g.avail + delta
-        // 轻微吸附：均分处，和每边正好 80 列处（只对直接是一格的那一边）
+        // Slight snapping: at the even split, and where a side is exactly 80 columns (only for a side that is a single pane)
         let snap: CGFloat = 6
         if abs(first - g.avail / 2) < snap { first = (g.avail / 2).rounded() }
         if g.axis == .horizontal {
@@ -875,7 +888,7 @@ final class AppModel: ObservableObject {
         AppLog.write("拖分隔线 松手：\(label)，布局 \(Self.describe(layout))")
     }
 
-    /// 双击分隔线：均分
+    /// Double-click on a divider: even split
     func dividerDoubleClicked() { equalize() }
 
     static func isLeaf(_ n: PaneLayout.Node, _ path: [Int]) -> Bool {
@@ -888,7 +901,7 @@ final class AppModel: ObservableObject {
         return false
     }
 
-    /// 分隔线旁的读数：两边挨着分隔线的格里最窄的那格有几列（上下分时几行），偏挤加「偏窄」，到下限写 MIN
+    /// Readout next to the divider: columns (top/bottom: rows) of the narrowest adjacent pane on each side, “NARROW” when tight, MIN at the minimum
     private func makeDragLabel(_ l: PaneLayout, path: [Int], clamped: Bool) -> DragLabel? {
         let a = area(single: false)
         guard let d = l.dividers(in: a, gap: Theme.gap).first(where: { $0.path == path }) else { return nil }
@@ -916,22 +929,23 @@ final class AppModel: ObservableObject {
         return DragLabel(path: path, text: text, tight: tight, atMin: clamped)
     }
 
-    /// 卡片右键「在右边打开 / 在下面打开」：焦点格分出一格放它
+    /// “Open on the Right / Open Below” in a card's context menu: splits the focused pane and puts the session there
     func openInSplit(_ id: String, axis: PaneLayout.Axis) {
         cancelPending()
         if let p = layout.pane(showing: id), !layout.isSingle { return focusPane(p) }
         let f = layout.focus
         guard layout.canSplit(f, axis, in: area(single: false), metrics) else {
-            flash(f, "NO ROOM · MIN \(metrics.minCols)×\(metrics.minRows)")
+            refuseSplit(f, axis)
             AppLog.write("卡片 \(id) 打不开：格 \(f) 往\(axis == .horizontal ? "右" : "下")对半分后低于 \(metrics.minCols)×\(metrics.minRows)")
             return
         }
         mutate { $0.split(f, axis: axis, session: id) }
+        paneFeedback[f] = nil
         recent.touch(id)
         AppLog.write("卡片 \(id) 在\(axis == .horizontal ? "右边" : "下面")打开，布局 \(Self.describe(layout))")
     }
 
-    /// ⌘ 点卡片：不在分屏区就加一格（方向由 App 选分完更宽裕的），已在分屏区就收起那一格
+    /// ⌘-click on a card: not in the split area, add a pane (the app picks the direction that leaves more room); already there, close its pane
     func toggleInSplit(_ id: String) {
         cancelPending()
         if let p = layout.pane(showing: id), !layout.isSingle {
@@ -941,16 +955,17 @@ final class AppModel: ObservableObject {
         guard layout.focusedSession != nil else { return go(to: id) }
         let f = layout.focus
         guard let axis = layout.roomierAxis(f, in: area(single: false), metrics) else {
-            flash(f, "NO ROOM · MIN \(metrics.minCols)×\(metrics.minRows)")
+            refuseSplit(f, nil)
             AppLog.write("⌘ 点卡片 \(id) 分不下去：格 \(f) 两个方向对半分都低于 \(metrics.minCols)×\(metrics.minRows)")
             return
         }
         mutate { $0.split(f, axis: axis, session: id) }
+        paneFeedback[f] = nil
         recent.touch(id)
         AppLog.write("⌘ 点卡片 \(id)：格 \(f) 向\(axis == .horizontal ? "右" : "下")分，布局 \(Self.describe(layout))")
     }
 
-    /// 卡片上的位置图：它在分屏区里时，整张布局缩成 16×11，自己那格填实
+    /// Position map on a card in the split area: the whole layout scaled down to 16×11, the card's own pane filled
     func splitMap(for id: String) -> SplitMap? {
         guard !layout.isSingle, let p = layout.pane(showing: id) else { return nil }
         let f = layout.frames(in: CGRect(x: 0, y: 0, width: 16, height: 11), gap: 1, zoom: false)
@@ -958,11 +973,11 @@ final class AppModel: ObservableObject {
         return SplitMap(rects: order.compactMap { f[$0] }, mine: order.firstIndex(of: p) ?? 0)
     }
 
-    /// 重开 App：第一次连上时把格里的会话对上。地址还在就不动；地址没了按存的名字找；都找不到那一格空出来，写一句
+    /// First connect after reopening: match up the panes' sessions. Address still there: keep; gone: try the saved name; neither: empty, with a note
     func reconcileRestoredLayout(live: [(String, String)], finished: Set<String> = []) {
         guard needsReconcile else { return }
         needsReconcile = false
-        // 结束了但还在 hc 列表里的（没归档）也算在：那一格显示「接着聊 / 归档」
+        // Ended but still in hc's list (not archived) counts as there: that pane shows “Resume / Archive”
         let addrs = Set(live.map(\.0)).union(finished)
         var l = layout
         var notes: [Int: String] = [:]
@@ -995,7 +1010,7 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
     }
 
-    /// 存：分法和比例、每格的会话、焦点格、是否放大（规格：每次布局定下来后 1 秒存）
+    /// Saves the splits and ratios, each pane's session, the focused pane and the zoom (spec: 1 second after each layout change settles)
     func saveLayoutNow() {
         guard savesLayout, mode == .real else { return }
         var names: [String: String] = [:]
@@ -1012,7 +1027,7 @@ final class AppModel: ObservableObject {
         AppLog.write("布局存盘：\(Self.describe(layout))")
     }
 
-    /// 日志用：`[1:t13 | 2:t14] 焦点 2`
+    /// For the log: `[1:t13 |0.50 2:t14] 焦点 2` (`焦点` = focus)
     // l10n-ignore-begin: layout description; log only
     static func describe(_ l: PaneLayout) -> String {
         func node(_ n: PaneLayout.Node) -> String {
@@ -1029,7 +1044,7 @@ final class AppModel: ObservableObject {
     /// Dev script `quota-demo`: demo-mode usage rows for one of the dock's states (normal, ahead, critical, used up, stale)
     @Published var demoQuota: [QuotaWindow]? = nil
 
-    /// 额度坞的两行。演示模式是假数据；真实模式来自主机上的 `claude -p /usage`
+    /// The two rows in the quota dock. Fake data in demo mode; in real mode from `claude -p /usage` on the host
     var quotaWindows: [QuotaWindow] {
         guard mode == .real else { return demoQuota ?? [MockData.fiveHour, MockData.weekly] }
         guard let q = quota else { return [] }
@@ -1054,7 +1069,7 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    /// 坞弹层里的一句：读数多久以前、读不到的原因
+    /// One line in the dock's popover: how old the reading is, why it couldn't be read
     var quotaStatusLine: String {
         if let q = quota {
             let m = Int(Date().timeIntervalSince(q.fetchedAt) / 60)
@@ -1067,7 +1082,7 @@ final class AppModel: ObservableObject {
         return quotaNote.map { L("Can't read usage: %@", $0) } ?? L("Usage not read yet (read after connecting, every 5 minutes)")
     }
 
-    /// 7 天窗口的重置时间：本机时区的「SUN 09:00」
+    /// Reset time of the 7-day window: “SUN 09:00” in the local time zone
     static func weekdayTime(_ d: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -1075,7 +1090,7 @@ final class AppModel: ObservableObject {
         return f.string(from: d).uppercased()
     }
 
-    /// Dock 角标只数「等你」的会话（UI-PLAN-v5 D）
+    /// The Dock badge counts only the sessions that need you (UI-PLAN-v5 D)
     private func updateBadge() {
         guard !ReviewMode.isSnapshot else { return }
         let n = needsYouCount
@@ -1083,15 +1098,15 @@ final class AppModel: ObservableObject {
         if NSApp?.dockTile.badgeLabel != label { NSApp?.dockTile.badgeLabel = label }
     }
 
-    /// 没有会话时为 nil（第一次打开），界面走空状态。
-    /// 真实模式只认用户点过的那个，不退回第一个（退回会 attach 别人的会话、改它的尺寸）
+    /// nil when there are no sessions (first launch); the UI then shows the empty state.
+    /// Real mode only accepts the one the user clicked, never falls back to the first (that would attach someone else's session and resize it)
     var selected: Session? {
         if mode == .real { return sessions.first { $0.id == selection } }
         return sessions.first { $0.id == selection } ?? sessions.first
     }
 
-    /// 空状态里的「先看演示」：装入演示会话（给还没主机的人和审核员看，UI-PLAN-v5 H1）。
-    /// 不连任何主机：多会话、分屏、批准条、额度都是假数据，状态每 7 秒变一次；顶上一条说明能随时退出、去添加主机
+    /// “Try the Demo First” in the empty state: loads the demo sessions (for people without a host yet and for App Review, UI-PLAN-v5 H1).
+    /// Connects to no host: sessions, split view, approval bar and quota are fake, one status changes every 7 s; a card in the sidebar can exit or add a host
     func loadDemo() {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
             mode = .demo
@@ -1104,7 +1119,7 @@ final class AppModel: ObservableObject {
         AppLog.write("演示模式：从空状态进入")
     }
 
-    /// 退出演示，回到第一次打开的样子（有存着的主机就连它）
+    /// Leave the demo and go back to the first-launch state (or connect to the saved host, if there is one)
     func exitDemo() {
         demo = nil
         drafts = [:]
@@ -1117,7 +1132,7 @@ final class AppModel: ObservableObject {
         AppLog.write("演示模式：退出")
     }
 
-    /// 演示里点「添加主机」：退出演示，直接打开 SSH 表单
+    /// “Add Host” in the demo: leave the demo and open the SSH form right away
     func exitDemoToAddHost() {
         exitDemo()
         if mode == .empty { emptySetup = makeSetup(.add) }
@@ -1135,7 +1150,7 @@ final class AppModel: ObservableObject {
             })
     }
 
-    /// 批准。真实模式按屏幕上的选项按键；演示模式：批准后它接着干活，执行的就是刚批准的那条命令
+    /// Approve. Real mode presses the key for the option on screen; in demo mode it goes back to work and runs the command just approved
     func allow(_ id: String) {
         if mode == .real {
             backend?.allow(id)
@@ -1149,7 +1164,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 拒绝。真实模式按 Esc；演示模式：拒绝后 Claude 换个办法，先想一想
+    /// Deny. Real mode presses Esc; in demo mode Claude tries another way and thinks first
     func deny(_ id: String) {
         if mode == .real {
             backend?.keys(id, ["esc"])
@@ -1162,14 +1177,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 中断（发送钮在工作中变成停止）
+    /// Interrupt (the send button turns into stop while it is working)
     func interrupt(_ id: String) {
         if mode == .real { backend?.keys(id, ["esc"]) }
     }
 
-    /// 发出草稿。真实模式走 terminal.send（先查状态和草稿）；演示模式：DONE / STOPPED 的会话被叫醒
+    /// Send the draft. Real mode uses terminal.send (checks status and unsent text first); in demo mode a DONE / STOPPED session wakes up
     func send(_ id: String) {
-        // 第 4 步：带附件的走另一条路（都传好了把路径接在正文后面发，没传完进暂存）
+        // Step 4: attachments take another path (all uploaded: send with their paths after the text; not finished: into the stash)
         if mode == .real, !(attachments[id] ?? []).isEmpty {
             sendWithAttachments(id)
             return
@@ -1198,7 +1213,7 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// 原型演示：每隔几秒改变一个会话的状态，用来看翻牌、底光、吉祥物动作。--no-demo 关闭。
+/// Prototype demo: changes one session's status every few seconds, to look at the flip-board text, glow and islander moves. --no-demo turns it off.
 final class DemoDriver {
     private weak var model: AppModel?
     private var timer: Timer?
@@ -1211,7 +1226,7 @@ final class DemoDriver {
         }
     }
 
-    /// 退出演示时 demo 置空：计时器跟着停（不然它还在改空了的会话表）
+    /// Leaving the demo sets demo to nil: stop the timer with it (or it would keep changing the emptied session list)
     deinit { timer?.invalidate() }
 
     private func advance() {
@@ -1231,7 +1246,7 @@ final class DemoDriver {
                 $0.status = .needsYou
                 $0.permission = PermissionRequest(
                     tool: "Bash", title: L("Bash wants to run a command"),
-                    // 故意用长命令：卡片上看不全，按钮会变成「查看」
+                    // A long command on purpose: the card can't show all of it, so the button becomes “View”
                     command: "git push --force-with-lease origin feat/dashboard-date-range-filter",
                     detail: L("Push the branch to the remote"))
             }
@@ -1265,7 +1280,7 @@ final class Ticker: ObservableObject {
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { [weak self] note in
-            // 只看主窗口（带标题栏的），弹层、提示窗不算
+            // Only the main window (the one with a title bar), not popovers or tooltips
             guard let self, let w = note.object as? NSWindow, w.styleMask.contains(.titled) else { return }
             self.windowVisible = w.occlusionState.contains(.visible)
             self.reconcile()
@@ -1278,7 +1293,7 @@ final class Ticker: ObservableObject {
     }
 
     private func reconcile() {
-        let shouldRun = wantsRunning && windowVisible
+        let shouldRun = wantsRunning && (windowVisible || Self.assumeVisible)
         if shouldRun, timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 self?.tick()
@@ -1289,13 +1304,16 @@ final class Ticker: ObservableObject {
         }
     }
 
-    /// 每只醒着的吉祥物隔 6–9 秒眨一次眼，闭眼 120ms（挂在共享时钟上，不另开定时器）
+    /// Each awake islander blinks every 6–9 seconds, eyes closed for 120 ms (on the shared clock, no timer of its own)
     func register(awake ids: [(String, Int)]) {
         let now = Date()
         for (id, seed) in ids where nextBlink[id] == nil {
             nextBlink[id] = now.addingTimeInterval(Double(6 + seed % 4))
         }
     }
+
+    /// Dev `--dev-assume-visible`: run the clock even while macOS says the window is covered (test runs behind a locked screen)
+    private static let assumeVisible = CommandLine.arguments.contains("--dev-assume-visible")
 
     /// Blinks so far (dev script `blink-dump`: shows Reduce Motion stops them)
     static var blinkCount = 0
@@ -1315,7 +1333,7 @@ final class Ticker: ObservableObject {
     }
 }
 
-/// 卡片上的位置图：整张布局缩成 16×11 的小格子，自己那格填实（UI-PLAN-split.md 第 4 节）
+/// Position map on a card: the whole layout scaled down to small 16×11 cells, the card's own pane filled (UI-PLAN-split.md §4)
 struct SplitMap: Equatable {
     let rects: [CGRect]
     let mine: Int

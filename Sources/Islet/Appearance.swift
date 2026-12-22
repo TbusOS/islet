@@ -165,6 +165,8 @@ struct NativeBackdrop: View {
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             Color(nsColor: .windowBackgroundColor)
         }
+        // Under the translucent separator line: without it, snapshots have a see-through line there
+        .background(alignment: .trailing) { if ReviewMode.isOn { Color(nsColor: .windowBackgroundColor) } }
     }
 }
 

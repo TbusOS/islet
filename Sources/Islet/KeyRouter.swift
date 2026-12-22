@@ -3,16 +3,16 @@ import CryptoKit
 import IsletKit
 import Quartz
 
-/// islet 自己的键：⌘1–9 去第 N 张卡；⌃Tab 去最近用过的会话（按住 ⌃ 连按 Tab 往下走，松开 ⌃ 才去，Esc 取消）。
+/// islet's own keys: ⌘1–9 go to the Nth card; ⌃Tab goes to recently used sessions (hold ⌃ and press Tab to step, release ⌃ to go, Esc cancels).
 ///
-/// 为什么用本机事件监视器（`addLocalMonitorForEvents`）而不是菜单快捷键：键盘直通时 libghostty 的终端视图拿着焦点，
-/// Ghostty 的默认键位里 ⌘1–8 是 goto_tab、⌘9 是 last_tab、⌃Tab 是 next_tab（vendor/ghostty `Config.zig`），
-/// 视图的 performKeyEquivalent 会先把它们当终端的键吃掉。监视器在 NSApplication.sendEvent 里最先拿到按键，
-/// 不管焦点在哪。⌘⇧A（键盘直通开关）在直通时也从这里切回来，见 DESIGN.md 第 17 节的实测。
+/// Why a local event monitor (`addLocalMonitorForEvents`) and not menu shortcuts: in passthrough the libghostty terminal view has focus,
+/// and Ghostty's default bindings use ⌘1–8 for goto_tab, ⌘9 for last_tab and ⌃Tab for next_tab (vendor/ghostty `Config.zig`),
+/// so the view's performKeyEquivalent would consume them as terminal keys first. The monitor gets keys first, inside NSApplication.sendEvent,
+/// wherever the focus is. ⌘⇧A (the passthrough toggle) also switches back from here during passthrough; tested in DESIGN.md §17.
 final class KeyRouter {
     weak var model: AppModel?
     private var monitor: Any?
-    /// ⌃Tab 按住期间走到第几步
+    /// How many steps ⌃Tab has moved while ⌃ is held
     private var cycleStep = 0
     private var cycling = false
     static let disabled = CommandLine.arguments.contains("--dev-keyrouter-off")
@@ -29,18 +29,18 @@ final class KeyRouter {
         }
     }
 
-    /// 返回 true 表示吃掉这个键
+    /// Returns true when the key is consumed
     func handle(_ e: NSEvent) -> Bool {
         guard let model else { return false }
         let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         if e.type == .flagsChanged {
-            // 松开 ⌃：真的去候选那个会话
+            // ⌃ released: actually go to the candidate session
             if cycling, !mods.contains(.control) { commitCycle() }
             return false
         }
         guard e.type == .keyDown else { return false }
 
-        if cycling, e.keyCode == 53 { // Esc：取消，回到原来的
+        if cycling, e.keyCode == 53 { // Esc: cancel, stay on the original session
             cycling = false
             cycleStep = 0
             model.cyclePreview = nil
@@ -67,7 +67,7 @@ final class KeyRouter {
             return true
         }
 
-        // ⌘1–9：侧栏里看得见的第 N 张卡
+        // ⌘1–9: the Nth card visible in the sidebar
         if mods == [.command], let ch = e.charactersIgnoringModifiers, let n = Int(ch), (1 ... 9).contains(n) {
             let cards = model.visibleCards
             guard n <= cards.count else { return true }
@@ -76,7 +76,7 @@ final class KeyRouter {
             return true
         }
 
-        // ⌘⇧A：键盘直通时终端视图拿着焦点，这里切回输入框；不在直通时交给输入框上的按钮（.keyboardShortcut）
+        // ⌘⇧A: in passthrough the terminal view has focus, so go back to the composer here; otherwise the composer button gets it (.keyboardShortcut)
         if mods == [.command, .shift], e.charactersIgnoringModifiers?.lowercased() == "a", model.passthrough {
             AppLog.write("⌘⇧A：退出键盘直通")
             model.passthrough = false
@@ -85,14 +85,14 @@ final class KeyRouter {
         return handleSplit(e, mods, model)
     }
 
-    /// 分屏的键（照 Ghostty 的键位，UI-PLAN-split.md 第 2 节）。按 keyCode 认，不受输入法和键盘布局影响。
-    /// 这些键在 Ghostty 里都有默认用途（⌘D new_split、⌘[ goto_split、⌃⌘= equalize_splits……），
-    /// 终端视图拿着焦点时它的 performKeyEquivalent 会先吃掉，所以和 ⌘1–9 一样在这里最先接住
+    /// Split view keys (same bindings as Ghostty, UI-PLAN-split.md §2). Matched by keyCode, so input methods and keyboard layouts don't matter.
+    /// All of these have default uses in Ghostty (⌘D new_split, ⌘[ goto_split, ⌃⌘= equalize_splits…),
+    /// and its performKeyEquivalent would consume them while the terminal view has focus, so like ⌘1–9 they are caught here first
     private func handleSplit(_ e: NSEvent, _ mods: NSEvent.ModifierFlags, _ model: AppModel) -> Bool {
         let code = e.keyCode
         let arrows: [UInt16: PaneLayout.Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
 
-        // 选人列表（⌘D 新分出来的格、空格）：↑↓ 选，↩ 放进来，Esc 不分了
+        // Session picker (a pane just split off with ⌘D, or an empty pane): ↑↓ select, ↩ puts the session in, Esc cancels the split
         if mods.isEmpty, let pane = model.activePickerPane {
             let choices = model.pickChoices
             switch code {
@@ -134,14 +134,14 @@ final class KeyRouter {
         case ([.control, .command], 24): // ⌃⌘=
             model.equalize()
             return true
-        case ([.command], 13): // ⌘W：分屏时收起焦点格；单屏照旧交给系统（收起窗口）
+        case ([.command], 13): // ⌘W: in split view, close the focused pane; with a single pane leave it to the system (closes the window)
             if model.isSplit || model.pendingPane != nil {
                 AppLog.write("⌘W：收起焦点格")
                 model.closePane()
                 return true
             }
             return false
-        case ([.command, .option], 13): // ⌥⌘W：只留焦点格
+        case ([.command, .option], 13): // ⌥⌘W: keep only the focused pane
             if model.isSplit {
                 AppLog.write("⌥⌘W：只留焦点格")
                 model.keepOnlyFocused()
@@ -151,18 +151,18 @@ final class KeyRouter {
         default: break
         }
         if let d = arrows[code] {
-            if mods == [.command, .option] { // ⌘⌥方向键：移焦点
+            if mods == [.command, .option] { // ⌘⌥ arrows: move focus
                 model.moveFocus(d)
                 return true
             }
-            if mods == [.control, .command] { // ⌃⌘方向键：调大小
+            if mods == [.control, .command] { // ⌃⌘ arrows: resize
                 model.nudge(d)
                 return true
             }
         }
 
-        // ⌘↩ / ⌘.：焦点格在等批准、不在直通时，在这里接（终端视图拿着焦点时，Ghostty 的 ⌘↩ 是全屏，会先被它吃掉）。
-        // 输入框在问「终端里还有半句」时，⌘↩ 是「清掉再发」，交给输入框
+        // ⌘↩ / ⌘.: caught here when the focused pane waits for approval outside passthrough (a focused terminal takes ⌘↩, fullscreen in Ghostty).
+        // While the composer is asking about unsent text in the terminal, ⌘↩ means “Clear and Send”, so leave it to the composer
         if (code == 36 || code == 47), mods == [.command], !model.passthrough, model.draftPrompt == nil, model.pendingPane == nil,
            let s = model.selected, s.permission != nil {
             if code == 36 {
@@ -174,7 +174,7 @@ final class KeyRouter {
             }
             return true
         }
-        // Esc：先关列表（handleStep3 里）；中断 Claude 要连按两次，第一次只在标题条提示（UI-PLAN-v5 E 第 13 条）
+        // Esc: closes lists first (handleStep3); interrupting Claude takes two presses, the first only hints in the title strip (UI-PLAN-v5 E item 13)
         if code == 53, mods.isEmpty, !model.passthrough, model.draftPrompt == nil, model.pendingPane == nil, model.renaming == nil,
            model.escInterrupt() {
             return true
@@ -182,10 +182,10 @@ final class KeyRouter {
         return false
     }
 
-    /// 第 3 步的键（DESIGN.md 第 19 节）：⌘N、⌘K、列表和新建表单里的 ↑↓↩ Tab Esc、/ 直通结束、改名时的 Esc
+    /// Step 3 keys (DESIGN.md §19): ⌘N, ⌘K, ↑↓↩ Tab Esc in lists and the new-session form, end of / passthrough, Esc while renaming
     private func handleStep3(_ e: NSEvent, _ mods: NSEvent.ModifierFlags, _ model: AppModel) -> Bool {
         let code = e.keyCode
-        // 空输入框打 / 进的一次性键盘直通：回车、Esc 照常发给终端，然后回到输入框
+        // One-shot passthrough entered by typing / in an empty composer: Return and Esc still go to the terminal, then focus returns to the composer
         if model.slashOneShot, model.passthrough {
             if mods.isEmpty, code == 36 || code == 76 || code == 53 {
                 let why = code == 53 ? "按了 Esc" : "按了回车"  // l10n-ignore: log only (why the / passthrough ended)
@@ -237,8 +237,8 @@ final class KeyRouter {
         return false
     }
 
-    /// 第 4 步的键：⌘⇧C 推到 mini、⌘⇧V 从 mini 拉回、⌥⌘C 复制最后一条回复。按键码认（8 = C，9 = V）。
-    /// 放在这里接：终端拿着焦点时 libghostty 的 performKeyEquivalent 会先把 ⌘ 组合键当它自己的键
+    /// Step 4 keys: ⌘⇧C pushes to the host Mac, ⌘⇧V pulls from it, ⌥⌘C copies the last reply. Matched by key code (8 = C, 9 = V).
+    /// Caught here because with the terminal focused, libghostty's performKeyEquivalent would take ⌘ combinations as its own keys first
     private func handleStep4(_ e: NSEvent, _ mods: NSEvent.ModifierFlags, _ model: AppModel) -> Bool {
         guard model.mode == .real else { return false }
         switch (mods, e.keyCode) {
@@ -272,57 +272,57 @@ final class KeyRouter {
     }
 }
 
-/// 开发用：`--dev-script 文件`，每行「秒数 动作 参数」，从 attach 好开始计时。不用键盘和鼠标把整条路径走一遍。
-///   go 名字             去某个会话（和点卡片同一条路）
-///   key ⌘1 / ⌃tab / ⌃up / ⌘⇧a / esc   合成按键，经 NSApp.sendEvent（和真按键同一条分发路径）
-///   kpe ⌘⇧a            只调主窗口的 performKeyEquivalent（不经过事件监视器）
-///   focus-terminal      让终端视图成为第一响应者
-///   passthrough on|off  键盘直通
+/// Dev: `--dev-script FILE`, one “SECONDS ACTION ARGS” per line, timed from the first attach. Walks a whole path without keyboard or mouse.
+///   go NAME             go to a session (same path as clicking its card)
+///   key ⌘1 / ⌃tab / ⌃up / ⌘⇧a / esc   synthesize a key through NSApp.sendEvent (same dispatch path as a real key)
+///   kpe ⌘⇧a             only call the main window's performKeyEquivalent (skips the event monitor)
+///   focus-terminal      make the terminal view first responder
+///   passthrough on|off  keyboard passthrough
 ///   presence viewing|foreground|background|auto
-///   snapshot 路径       整窗截图
-///   drop                模拟断线
-///   click-notification  把通知中心里第一条当成被点了
-///   activate            把窗口叫到前台（和点通知同一条路，不去会话）
-///   click-terminal      在终端正中合成一次鼠标点击
-///   send 名字 文字      从输入框发
-///   allow / deny / interrupt   和按钮同一条路径
-///   以下是分屏（第 2 步后半）加的：
-///   key ⌘d / ⌘⇧d / ⌘⌥← / ⌃⌘→ / ⌃⌘= / ⌘⌥z / ⌘w / ⌘[ / ⌘] / ⌘↩ / ↑ / ↓ / return   分屏的键（同样经 NSApp.sendEvent）
-///   pick 名字           选人列表里选这个会话（和点那一项同一条路径）
-///   click-terminal 名字  在这个会话的终端正中合成一次鼠标点击（不写名字 = 焦点格的）
-///   divider-down N / divider-move N dx dy / divider-up N   在第 N 条分隔线上合成按下、拖动（相对按下点）、松开
-///   click-allow 名字 / click-deny 名字   在这个会话那一格的批准条按钮上合成一次鼠标点击
-///   layout              日志里写布局、每格外框、每个终端的行列数和发过几次 RESIZE
-///   window 宽x高         把窗口内容区设成这么大
-///   cmd-click 名字 / open-right 名字 / open-below 名字   ⌘ 点卡片、卡片右键「在右边打开 / 在下面打开」
-///   以下是第 3 步加的（DESIGN.md 第 19 节）：
-///   key ⌘n / ⌘k / / / ↑ / ↓ / tab / esc   同样经 NSApp.sendEvent
-///   focus-composer      焦点格的输入框拿焦点
-///   type 文字           当成在第一响应者里打字（insertText，和输入法上屏同一条路）
-///   new-dir 路径 / new-opt model|effort|mode|worktree|trust|resume 值 / new-confirm / new-submit   新建会话表单
-///   palette-dump        日志里写 ⌘K 列表现在的顺序
-///   draft 名字 文字      只改草稿不发（测草稿存盘）
-///   begin-rename 名字 / rename 名字 新名 / end 名字 / archive 名字 / continue 名字   会话管理（不弹确认框）
-///   tray-send 名字 / tray-dump   暂存托盘
-///   click-marker id     在 DevMarker 标着的按钮上合成一次鼠标点击
-///   以下是第 4 步加的（DESIGN.md 第 20 节；本机剪贴板要配 --dev-pasteboard 名字，不碰系统剪贴板）：
-///   key ⌘v / ⌘c / ⌘⇧c / ⌘⇧v / ⌥⌘c   同样经 NSApp.sendEvent
-///   pb-text 文字 / pb-image 路径 / pb-file 路径… / pb-concealed 文字 / pb-dump   往测试剪贴板里放东西、看里面有什么
-///   paste               和菜单「粘贴」同一条路（发给第一响应者）
-///   drop-files 名字|new 路径…  合成一次拖放：名字 = 那个会话的终端，new = 新建界面的输入框；composer:名字 = 那一格的输入框
-///   cmd-click-text 名字 文字   在终端画面上找到这段字，按着 ⌘ 合成移动、按下、松开（libghostty 自己认链接）
-///   open-link 名字 路径  直接走 ⌘ 点到路径之后的那一步
-///   fetch 路径 / fetched-dump / preview-fetched [N] / ql-close / save-fetched [N]   取回、预览、存到本机（N 从 1 数，1 是最新的）
-///   push-clip / pull-clip / copy-last [名字] / clip-auto on|off   两台电脑的剪贴板、复制最后一条回复
-///   select-all 名字      终端里全选（之后 key ⌘c 复制）
-///   attach-dump / attach-remove N / attach-retry N   焦点格输入框上的附件
-///   screenshot-region x,y,w,h   不交互截一块屏幕当附件（要录屏权限）
+///   snapshot PATH       snapshot of the whole window
+///   drop                simulate a lost connection
+///   click-notification  treat the first item in Notification Center as clicked
+///   activate            bring the window to the front (same path as clicking a notification, without going to a session)
+///   click-terminal      synthesize a mouse click in the center of the terminal
+///   send NAME TEXT      send from the composer
+///   allow / deny / interrupt   same path as the buttons
+///   Added with split view (second half of step 2):
+///   key ⌘d / ⌘⇧d / ⌘⌥← / ⌃⌘→ / ⌃⌘= / ⌘⌥z / ⌘w / ⌘[ / ⌘] / ⌘↩ / ↑ / ↓ / return   split view keys (also through NSApp.sendEvent)
+///   pick NAME           choose this session in the session picker (same path as clicking the item)
+///   click-terminal NAME  synthesize a mouse click in the center of this session's terminal (no name = the focused pane's)
+///   divider-down N / divider-move N dx dy / divider-up N   synthesize press, drag (relative to the press point) and release on the Nth divider
+///   click-allow NAME / click-deny NAME   synthesize a mouse click on the approval bar button in this session's pane
+///   layout              log the layout, each pane's frame, each terminal's columns and rows, and how many RESIZEs were sent
+///   window WxH          set the window's content area to this size
+///   cmd-click NAME / open-right NAME / open-below NAME   ⌘-click a card; “Open on the Right” / “Open Below” in the card's context menu
+///   Added in step 3 (DESIGN.md §19):
+///   key ⌘n / ⌘k / / / ↑ / ↓ / tab / esc   also through NSApp.sendEvent
+///   focus-composer      focus the focused pane's composer
+///   type TEXT           type into the first responder (insertText, the same path as text committed by an input method)
+///   new-dir PATH / new-opt model|effort|mode|worktree|trust|resume VALUE / new-confirm / new-submit   new-session form
+///   palette-dump        log the current order of the ⌘K list
+///   draft NAME TEXT     only change the draft, don't send (tests saving drafts to disk)
+///   begin-rename NAME / rename NAME NEW-NAME / end NAME / archive NAME / continue NAME   session management (no confirmation dialogs)
+///   tray-send NAME / tray-dump   stash tray
+///   click-marker ID     synthesize a mouse click on the button marked with DevMarker
+///   Added in step 4 (DESIGN.md §20; for the local clipboard use --dev-pasteboard NAME, so the system clipboard isn't touched):
+///   key ⌘v / ⌘c / ⌘⇧c / ⌘⇧v / ⌥⌘c   also through NSApp.sendEvent
+///   pb-text TEXT / pb-image PATH / pb-file PATH… / pb-concealed TEXT / pb-dump   put things on the test pasteboard, show what is on it
+///   paste               same path as the Paste menu item (sent to the first responder)
+///   drop-files NAME|new PATH…  synthesize a drop: NAME = that session's terminal, new = the new-session composer, composer:NAME = that composer
+///   cmd-click-text NAME TEXT   find this text on the terminal screen, synthesize move, press, release with ⌘ held (same path as a real ⌘-click)
+///   open-link NAME PATH  go straight to the step after a path is ⌘-clicked
+///   fetch PATH / fetched-dump / preview-fetched [N] / ql-close / save-fetched [N]   fetch, preview, save locally (N counts from 1, 1 is the newest)
+///   push-clip / pull-clip / copy-last [NAME] / clip-auto on|off   the two Macs' clipboards, copy the last reply
+///   select-all NAME     select all in the terminal (then key ⌘c copies)
+///   attach-dump / attach-remove N / attach-retry N   attachments on the focused pane's composer
+///   screenshot-region x,y,w,h   capture part of the screen as an attachment without interaction (needs Screen Recording permission)
 ///   quit
 // l10n-ignore-begin: dev script; messages go to the log only
 enum DevScript {
     static func run(path: String, model: AppModel?, backend: RealBackend) {
-        // 和空状态同一个调度（Step5Dev.swift 的 runUI）：空状态时已经开始跑了就不重跑，换主机重连也不重跑；
-        // 每一行到点时取当时的 model.backend，中途换了后端（修复页「保存并重连」、改连）后面的行照样跑
+        // Same scheduler as the empty state (runUI in Step5Dev.swift): not restarted if it already began there, or when reconnecting to another host.
+        // Each line reads model.backend when it is due, so later lines still run after the backend changes (“Save and Reconnect”, another connection)
         guard let model else { return }
         runUI(path: path, model: model)
     }
@@ -355,10 +355,10 @@ enum DevScript {
         case "click-notification":
             backend.notifier.devClickFirst()
         case "click-terminal":
-            // 在终端视图正中合成一次左键按下、松开（经 NSApp.sendEvent，和真点击同一条分发路径）
+            // Synthesize a left mouse down and up in the center of the terminal view (through NSApp.sendEvent, same dispatch path as a real click)
             let box = arg.isEmpty ? backend.focusedBox : backend.address(named: arg).flatMap { backend.boxes[$0] }
             guard let v = box?.termView, let w = v.window else { return AppLog.write("开发脚本：找不到 \(arg) 的终端") }
-            // 终端视图比外框大（上移、裁切）时，点它露出来的那部分的正中
+            // When the terminal view is larger than its frame (shifted up, clipped), click the center of the visible part
             let visible = v.visibleRect
             let p = v.convert(NSPoint(x: visible.midX, y: visible.midY), to: nil)
             click(at: p, in: w)
@@ -382,7 +382,7 @@ enum DevScript {
             } else {
                 at = dragStart ?? v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
                 if action == "divider-move", p.count >= 3, let dx = Double(p[1]), let dy = Double(p[2]) {
-                    // dy 按屏幕方向（往下为正），窗口坐标往下是减
+                    // dy follows the screen (down is positive); in window coordinates down is minus
                     at = NSPoint(x: at.x + dx, y: at.y - dy)
                     dragLast = at
                 } else if let last = dragLast {
@@ -420,11 +420,11 @@ enum DevScript {
             }
             AppLog.write("开发脚本：布局 \(AppModel.describe(model.layout))\(model.liveLayout.map { "（临时：\(AppModel.describe($0))）" } ?? "") 窗口内容 \(Snapshot.mainWindow.map { "\(Int($0.contentLayoutRect.width))x\(Int($0.contentLayoutRect.height))" } ?? "?") 最小 \(Snapshot.mainWindow.map { "\(Int($0.contentMinSize.width))x\(Int($0.contentMinSize.height))" } ?? "?") 分屏区 \(Int(model.stageSize.width))x\(Int(model.stageSize.height)) 一格字 \(model.cellSize.width)x\(model.cellSize.height) \(frames) 终端 \(backend.sizesLine()) RESIZE \(backend.resizeCounts()) 上移 \(shiftLine) 直通的格 \(model.layout.order.filter { model.layout.panes[$0]?.passthrough == true }) 选人格 \(model.pendingPane.map(String.init) ?? "无") 放大 \(model.isZoomed)")
         case "cmd-click":
-            // ⌘ 点卡片（Sidebar.swift 的 onTapGesture 里按着 ⌘ 走的就是这一句）
+            // ⌘-click on a card (the same call onTapGesture in Sidebar.swift makes when ⌘ is held)
             guard let a = backend.address(named: arg) else { return AppLog.write("开发脚本：没有叫 \(arg) 的会话") }
             model.toggleInSplit(a)
         case "open-right", "open-below":
-            // 卡片右键菜单「在右边打开 / 在下面打开」
+            // “Open on the Right” / “Open Below” in the card's context menu
             guard let a = backend.address(named: arg) else { return AppLog.write("开发脚本：没有叫 \(arg) 的会话") }
             model.openInSplit(a, axis: action == "open-right" ? .horizontal : .vertical)
         case "window":
@@ -433,7 +433,7 @@ enum DevScript {
         case "activate":
             backend.notifier.open(address: nil, via: "开发脚本：把窗口叫到前台")
         case "send":
-            // send 名字 文字：从输入框发（和回车同一条路径）
+            // send NAME TEXT: send from the composer (same path as Return)
             let p = arg.split(separator: " ", maxSplits: 1).map(String.init)
             guard p.count == 2, let a = backend.address(named: p[0]) else { return }
             model.drafts[a] = p[1]
@@ -452,7 +452,7 @@ enum DevScript {
             tv.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             AppLog.write("开发脚本：在 \(responderName(tv)) 里打了 \(arg.count) 个字")
         case "focus-composer":
-            // 让焦点格的输入框拿焦点（审查模式下输入框不自己抢焦点）
+            // Focus the focused pane's composer (in review mode the composer doesn't take focus by itself)
             MainActor.assumeIsolated {
                 if let tv = ComposerField.focusedField(), let w = tv.window { w.makeFirstResponder(tv) }
             }
@@ -485,7 +485,7 @@ enum DevScript {
             }
             AppLog.write("开发脚本：⌘K 列表 \(names)")
         case "draft":
-            // 只写名字 = 清掉草稿
+            // Name only = clear the draft
             let p = arg.split(separator: " ", maxSplits: 1).map(String.init)
             guard let n = p.first, let a = backend.address(named: n, finished: true) else { return }
             model.drafts[a] = p.count == 2 ? p[1] : ""
@@ -523,14 +523,14 @@ enum DevScript {
         case "quit":
             NSApp.terminate(nil)
         default:
-            // 一启动就连主机时（--real）脚本从这里跑，第 5 步的动作（主机表单、设置、问题块）也要认
+            // When the app connects at launch (--real) the script runs from here, so step 5 actions (host form, settings, problem block) work too
             if !performStep4(action, arg, model: model, backend: backend), !performUI(action, arg, model: model) {
                 AppLog.write("开发脚本：认不得动作 \(action)")
             }
         }
     }
 
-    /// 第 4 步的开发动作。返回 false 表示不认得
+    /// Step 4 dev actions. Returns false for an unknown action
     static func performStep4(_ action: String, _ arg: String, model: AppModel, backend: RealBackend) -> Bool {
         let pb = LocalClip.board
         switch action {
@@ -566,8 +566,8 @@ enum DevScript {
             }
             AppLog.write("开发脚本：\(LocalClip.label) 计数 \(pb.changeCount) 类型 \(types) 内容 \(what)")
         case "paste", "menu-key":
-            // 开发版不在前台、没有 key 窗口，菜单发给 nil 会落空：照菜单项的 action 直接发给主窗口的第一响应者。
-            // menu-key ⌘v：先在主菜单里找这个快捷键对应的菜单项（证明真按 ⌘V 走的是哪个 action）
+            // A dev build in the background has no key window, so menu actions sent to nil are lost: send it to the main window's first responder.
+            // menu-key ⌘v: first find the menu item for this shortcut in the main menu (proves which action a real ⌘V triggers)
             let r = Snapshot.mainWindow?.firstResponder
             var sel = #selector(NSText.paste(_:))
             var title = "（没找菜单）"
@@ -616,7 +616,7 @@ enum DevScript {
                 guard let v = box.termView, let w = v.window else { return }
                 let cell = box.cellPixels
                 let scale = w.backingScaleFactor
-                // libghostty 内存后端报的一格像素可能是 0：退回 AppModel 量好的一格（点）
+                // libghostty's in-memory backend may report a cell size of 0 pixels: fall back to the cell AppModel measured (in points)
                 let cw = cell.w > 0 ? CGFloat(cell.w) / scale : model.cellSize.width
                 let ch = cell.h > 0 ? CGFloat(cell.h) / scale : model.cellSize.height
                 let x = 16 + (CGFloat(loc.col) + 1.5) * cw
@@ -666,7 +666,7 @@ enum DevScript {
             guard n <= ids.count else { AppLog.write("开发脚本：没有第 \(n) 个附件"); return true }
             if action == "attach-remove" { model.removeAttachment(ids[n - 1]) } else { model.retryAttachment(ids[n - 1]) }
         case "screenshot-region":
-            // 没有录屏权限时不跑（会弹系统授权框，打扰正用这台电脑的人）
+            // Don't run without Screen Recording permission (the system prompt would disturb whoever is using this Mac)
             guard CGPreflightScreenCaptureAccess() else {
                 AppLog.write("开发脚本：录屏权限预检 false，不截图")
                 return true
@@ -696,7 +696,7 @@ enum DevScript {
         return r.map { String(describing: type(of: $0)) } ?? "无"
     }
 
-    /// 「⌘1」「⌃tab」「⌃⇧tab」「⌘⇧a」「esc」「⌃up」（松开 ⌃：flagsChanged）
+    /// `⌘1`, `⌃tab`, `⌃⇧tab`, `⌘⇧a`, `esc`, `⌃up` (⌃ released: flagsChanged)
     static func keyEvent(_ spec: String, up: Bool = false) -> NSEvent? {
         let w = Snapshot.mainWindow
         let t = ProcessInfo.processInfo.systemUptime
@@ -730,7 +730,7 @@ enum DevScript {
             "↓": (125, fk(NSDownArrowFunctionKey)), "↑": (126, fk(NSUpArrowFunctionKey)),
         ]
         guard let (code, ch) = table[key] else { return nil }
-        // 方向键的真事件带 numericPad 和 function 两个标志
+        // Real arrow key events carry both the numericPad and function flags
         if (123 ... 126).contains(code) { mods.formUnion([.numericPad, .function]) }
         return NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: mods, timestamp: t,
                                 windowNumber: w?.windowNumber ?? 0, context: nil,
@@ -740,7 +740,7 @@ enum DevScript {
 }
 // l10n-ignore-end
 
-/// 开发用：合成一次拖放的「拖着的东西」（不用真拖），只给 drop 动作用
+/// Dev: a stand-in for the dragged content of a drop (no real drag needed), used only by the drop action
 final class DevDrag: NSObject, NSDraggingInfo {
     let pb: NSPasteboard
     init(_ pb: NSPasteboard) { self.pb = pb }

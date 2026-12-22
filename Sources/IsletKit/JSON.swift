@@ -1,6 +1,6 @@
 import Foundation
 
-/// 一个够用的 JSON 值类型：hc 的 JSON-RPC 消息全用它收发（Sendable，不用 `Any`）。
+/// A JSON value type that is just enough: all of hc's JSON-RPC messages are sent and received with it (Sendable, no `Any`).
 public enum JSONValue: Sendable, Equatable {
     case null
     case bool(Bool)
@@ -9,7 +9,7 @@ public enum JSONValue: Sendable, Equatable {
     case array([JSONValue])
     case object([String: JSONValue])
 
-    // MARK: 取值
+    // MARK: Reading values
 
     public subscript(key: String) -> JSONValue {
         if case .object(let o) = self { return o[key] ?? .null }
@@ -30,7 +30,7 @@ public enum JSONValue: Sendable, Equatable {
     public var object: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
     public var isNull: Bool { self == .null }
 
-    // MARK: 编解码
+    // MARK: Encoding and decoding
 
     public static func parse(_ data: Data) throws -> JSONValue {
         let any = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
@@ -41,7 +41,7 @@ public enum JSONValue: Sendable, Equatable {
         switch any {
         case is NSNull: self = .null
         case let n as NSNumber:
-            // NSNumber 里的布尔要单独认出来，否则 true 会变成 1
+            // Booleans in NSNumber have to be recognised separately, otherwise true becomes 1
             if CFGetTypeID(n) == CFBooleanGetTypeID() { self = .bool(n.boolValue) } else { self = .number(n.doubleValue) }
         case let s as String: self = .string(s)
         case let a as [Any]: self = .array(a.map(JSONValue.init(any:)))
