@@ -58,6 +58,13 @@ final class PieceModel {
         return try? model.prediction(from: input)
     }
 
+    /// The piece that was read last: size × size, blue green red alpha
+    func pixels<T>(_ use: (UnsafePointer<UInt8>, _ row: Int) -> T) -> T? {
+        CVPixelBufferLockBaseAddress(crop, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(crop, .readOnly) }
+        return CVPixelBufferGetBaseAddress(crop).map { use(UnsafePointer($0.assumingMemoryBound(to: UInt8.self)), CVPixelBufferGetBytesPerRow(crop)) }
+    }
+
     /// The turned square. Beyond the picture's edge its last pixels go on
     private func cut(_ image: CVPixelBuffer, _ box: TurnedBox) -> Bool {
         CVPixelBufferLockBaseAddress(image, .readOnly)

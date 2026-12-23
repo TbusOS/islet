@@ -68,6 +68,24 @@ func selfTestPlay() {
     log("— play: the islander copies a person —")
     let spot = CGPoint(x: 0.8, y: -0.2)
 
+    // One eye closed while the other is squeezed along with it (as many people do), and both closed but not quite alike
+    do {
+        func eyes(_ l: CGFloat, _ r: CGFloat) -> (CGFloat, CGFloat) {
+            var m = MirrorReader(), left: CGFloat = 0, right: CGFloat = 0, n: CGFloat = 0
+            for i in 0 ..< 150 {
+                let t = Double(i) / 30, on = t > 2, noise: CGFloat = i % 2 == 0 ? 0.03 : -0.03
+                var f = person(t)
+                (f.face!.blinkLeft, f.face!.blinkRight) = on ? (l + noise, r - noise) : (0.12, 0.10)
+                let s = m.read(f)
+                if t > 2.6 { left += s.eyeLeft; right += s.eyeRight; n += 1 }
+            }
+            return (left / n, right / n)
+        }
+        let a = eyes(0.36, 0.59), b = eyes(0.60, 0.36), c = eyes(0.48, 0.60)
+        check("play-half-wink", a.0 > 0.7 && a.1 < 0.1 && b.0 < 0.1 && b.1 > 0.7 && c.0 < 0.1 && c.1 < 0.1,
+              "right eye closed: \(String(format: "%.1f/%.1f", Double(a.0), Double(a.1))), left: \(String(format: "%.1f/%.1f", Double(b.0), Double(b.1))), both: \(String(format: "%.1f/%.1f", Double(c.0), Double(c.1)))")
+    }
+
     // Every gesture, either hand
     let gestures: [(String, Set<Int>, CGFloat, Bool)] = [
         ("open", [0, 1, 2, 3, 4], 0, false), ("fist", [], 0, false), ("one", [1], 0, false), ("two", [1, 2], 0, false), ("three", [1, 2, 3], 0, false),
@@ -154,6 +172,24 @@ func selfTestPlay() {
         r.run(1, { person($0, mouth: 0.7) }) { _, p in open = max(open, p.pose.mouthOpen) }
         r.run(1, { person($0) })
         check("play-mouth", open > 0.9 && r.puppet.pose.mouthOpen < 0.1, "open \(String(format: "%.2f", open)), closed again \(String(format: "%.2f", r.puppet.pose.mouthOpen))")
+        // The tongue: out and in again; one picture alone, or a hand at the mouth, is none
+        do {
+            func tongue(_ t: Double, _ v: CGFloat, _ x: CGFloat = 0) -> BodyFrame { var f = person(t, mouth: 0.6); (f.face!.tongue, f.face!.tongueX) = (v, x); return f }
+            var q = Rehearsal(), out: Double?, once: CGFloat = 0, covered: CGFloat = 0
+            q.run(1, { person($0) })
+            q.run(1, { tongue($0, 0.8, 0.4) }) { t, p in if out == nil, p.pose.tongue > 0.4 { out = t - 1 } }
+            let far = q.puppet.pose
+            q.run(1, { person($0) })
+            let gone = q.puppet.pose.tongue
+            q.run(1, { tongue($0, $0 >= 3.5 && $0 < 3.53 ? 0.8 : 0) }) { _, p in once = max(once, p.pose.tongue) }
+            q.run(1, { t in
+                var f = person(t, mouth: 0.6, right: (CGPoint(x: 0, y: -0.28), .make([], side: .right)))
+                f.face!.tongue = 0.8
+                return f
+            }) { _, p in covered = max(covered, p.pose.tongue) }
+            check("play-tongue", (out ?? 9) < 0.3 && far.tongue > 0.7 && far.tongueX > 0.5 && gone < 0.05 && once < 0.05 && covered < 0.05,
+                  "out \(Int((out ?? 9) * 1000)) ms after the person's, \(String(format: "%.2f", far.tongue)) far, to their side \(String(format: "%.2f", far.tongueX)), in again \(String(format: "%.2f", gone)); one picture \(String(format: "%.2f", once)), behind a hand \(String(format: "%.2f", covered))")
+        }
         var wink = Rehearsal(), l: CGFloat = 1, rr: CGFloat = 0
         wink.run(3, { person($0) })
         // The other eye is always squeezed a little as well
@@ -490,8 +526,8 @@ private func selfTestGames() {
             ("one stroke", { throwing($0, 1, [], strokes: 1) }),
             ("two strokes", { throwing($0, 1, [], strokes: 2) }),
             ("two, then rock", { throwing($0, 1, [], strokes: 2) }),
-            ("small strokes", { throwing($0, 1, [], strokes: 6, deep: 0.05) }),
-            ("slow strokes", { throwing($0, 1, [], beat: 1.4, strokes: 4) }),
+            ("a fist for a second and a half", { t in (1 ..< 2.5).contains(t) ? hand(t, .right, CGPoint(x: 0.8, y: 0), .make([])) : person(t) }),
+            ("a fist, then something else", { t in hand(t, .right, CGPoint(x: 0.8, y: 0), .make((1 ..< 3.6).contains(t) ? [] : [0, 1, 2, 3, 4])) }),
             ("beside the face", { throwing($0, 1, [], strokes: 4, at: near) }),
             ("an open hand", { throwing($0, 1, [0, 1, 2, 3, 4], strokes: 5, first: [0, 1, 2, 3, 4]) }),
             ("a pointing hand", { throwing($0, 1, [1], strokes: 5, first: [1]) }),
@@ -515,6 +551,71 @@ private func selfTestGames() {
         r.run(8, { throwing($0, 25, [0, 1, 2, 3, 4], strokes: 4) }) { _, p in three = three || p.match != nil }
         check("play-rps-quiet", first && over && !again && three,
               "two clear strokes begin: \(first); left at one round, two more do nothing: \(!again), four do: \(three)")
+    }
+
+    // It counts: a fist held up, or the button, and whatever the person does with the fist meanwhile
+    do {
+        var bad: [String] = [], firsts: [Double] = [], its = Set<Throw>()
+        /// How the hand moves until it is shown: not at all, up and down, sideways, too small, too slow
+        let ways: [(String, (Double) -> CGPoint)] = [
+            ("still", { _ in .zero }), ("up and down", { CGPoint(x: 0, y: 0.13 * sin($0 * 9)) }), ("sideways", { CGPoint(x: 0.12 * sin($0 * 7), y: 0) }),
+            ("a little", { CGPoint(x: 0, y: 0.03 * sin($0 * 8)) }), ("slowly", { CGPoint(x: 0.1 * sin($0 * 3), y: 0.1 * cos($0 * 3)) }),
+        ]
+        for (way, move) in ways {
+            for (sign, out) in signs {
+                for side in ScreenSide.allCases {
+                    var r = Rehearsal(delay: 0.09), third: Double?, words: [Int] = []
+                    // Opens a fifth of a second after it has read the third word
+                    r.run(9, { t in
+                        if t < 1 { return person(t) }
+                        let shown = third.map { t > $0 + 0.2 } ?? false, d = shown ? .zero : move(t)
+                        if let third, t > third + 2 { return person(t) }
+                        return hand(t, side, CGPoint(x: 0.85 + d.x, y: 0.1 + d.y), .make(shown ? out : [], side: side))
+                    }) { t, p in
+                        if case let .count(n) = p.says, words.last != n { words.append(n) }
+                        if third == nil, p.says == .count(2) { third = t }
+                    }
+                    guard r.lastMatch?.you == sign, words == [0, 1, 2], let third else {
+                        bad.append("\(way) \(side) \(sign)→\(r.lastMatch?.you.map { "\($0)" } ?? "nothing") \(words)")
+                        continue
+                    }
+                    firsts.append(third - 1)
+                    if let it = r.lastMatch?.it { its.insert(it) }
+                }
+            }
+        }
+        check("play-rps-counts", bad.isEmpty, bad.isEmpty ? "30 rounds, the fist still, shaken any way or not at all: all read right; the third word \(String(format: "%.1f to %.1f", firsts.min()!, firsts.max()!)) s after the fist came up" : bad.joined(separator: ", "))
+        // Held out at the camera, and late: the fist rests until up to 0.8 s after the word, then it is thrust forward. The
+        // scissors' two fingers are seen end-on, so many pictures show one of them or none (as in the owner's film)
+        var off: [String] = []
+        let ends: [(Throw, [Set<Int>])] = [(.rock, [[]]), (.scissors, [[1], [1, 2, 3], [], [1, 2], [1], [], [1, 2], [1, 2]]), (.paper, [[0, 1, 2, 3, 4], [1, 2, 3, 4], [0, 1, 2, 3, 4]])]
+        for (sign, seen) in ends {
+            for late in [0.2, 0.5, 0.8] {
+                for side in ScreenSide.allCases {
+                    var r = Rehearsal(delay: 0.09), third: Double?
+                    r.run(9, { t in
+                        if t < 1 { return person(t) }
+                        guard let third, t > third + late else { return hand(t, side, CGPoint(x: 0.85, y: -0.4), .make([], side: side)) }
+                        if t > third + 2.6 { return person(t) }
+                        let shape = seen[Int((t - third - late) * 15) % seen.count]
+                        return hand(t, side, CGPoint(x: 0.6, y: -0.4 + min(0.45, (t - third - late) * 3)), .make(shape, side: side))
+                    }) { t, p in if third == nil, p.says == .count(2) { third = t } }
+                    if r.lastMatch?.you != sign { off.append("\(sign) \(late) \(side)→\(r.lastMatch?.you.map { "\($0)" } ?? "nothing")") }
+                }
+            }
+        }
+        check("play-rps-late", off.isEmpty, off.isEmpty ? "18 rounds, shown 0.2 to 0.8 s late, pointed at the camera: all read right" : off.joined(separator: ", "))
+        // The button: any hand will do. Nobody there: it asks once more and gives up
+        var b = Rehearsal(delay: 0.09), third: Double?
+        b.run(1, { person($0) })
+        b.puppet.offer()
+        b.run(6, { t in hand(t, .left, CGPoint(x: 0.85, y: 0), .make(third.map { t > $0 + 0.15 } ?? false ? [1, 2] : [0, 1, 2, 3, 4], side: .left)) }) { t, p in if third == nil, p.says == .count(2) { third = t } }
+        var e = Rehearsal(delay: 0.09)
+        e.run(1, { person($0) })
+        e.puppet.offer()
+        let asks = e.puppet.says == .offer
+        e.run(9, { person($0) })
+        check("play-rps-button", b.lastMatch?.you == .scissors && asks && e.puppet.says == nil && e.lastMatch == nil, "with an open hand up it counts and reads \(b.lastMatch?.you.map { "\($0)" } ?? "nothing"); without a hand it asks and stops")
     }
 
     // How it ends, and that a second round needs no more than another beat

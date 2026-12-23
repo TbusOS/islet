@@ -51,7 +51,7 @@ public struct HandShape: Equatable, Sendable {
         // From index to little finger: which way round it is seen (the back of a hand looks like the other hand's palm), and how narrow
         let across = (joint(4, 0) - joint(1, 0)).rotated(-turn).x
         let seen: ScreenSide = abs(across) < 0.2 ? side : across > 0 ? .right : .left
-        let book = Self.make(out, side: seen, pinch: sign.pinch)
+        let book = sign.own.map { Self.own($0, side: seen) } ?? Self.make(out, side: seen, pinch: sign.pinch)
         let lean = book.turn, narrow = clamp(abs(across) / 0.73, 0.62, 1)
         return mixed(HandShape(points: book.points.map {
             let p = $0.rotated(-lean)
@@ -80,7 +80,9 @@ public struct HandShape: Equatable, Sendable {
             } else if out.contains(i + 1) {
                 p += [b, b + dir * (l * 0.46), b + dir * (l * 0.76), b + dir * l]
             } else {
-                p += [b, b + dir * (l * 0.34), b + dir * (l * 0.18), b - dir * (l * 0.10)]
+                // Back beside itself, not exactly the way it came: a line that turns on the spot is drawn with a square end
+                let aside = dir.rotated(90) * 0.035
+                p += [b, b + dir * (l * 0.34), b + dir * (l * 0.18) + aside, b - dir * (l * 0.10) + aside]
             }
         }
         let shape = HandShape(points: p.map { $0.rotated(turned) })
@@ -88,6 +90,22 @@ public struct HandShape: Equatable, Sendable {
     }
 
     public static func open(_ side: ScreenSide) -> HandShape { make([0, 1, 2, 3, 4], side: side) }
+
+    /// Seven: thumb, index and middle finger meet at their tips. Nine: the index finger is a hook
+    static func own(_ o: HandSign.Own, side: ScreenSide) -> HandShape {
+        var p = make([], side: .right).points
+        switch o {
+        case .seven:
+            // A beak: the three run together to one point
+            p[1...12] = [CGPoint(x: -0.32, y: -0.26), CGPoint(x: -0.70, y: -0.56), CGPoint(x: -1.00, y: -0.92), CGPoint(x: -1.20, y: -1.26),
+                         CGPoint(x: -0.33, y: -0.97), CGPoint(x: -0.70, y: -1.26), CGPoint(x: -0.98, y: -1.38), CGPoint(x: -1.22, y: -1.42),
+                         CGPoint(x: -0.08, y: -1.00), CGPoint(x: -0.42, y: -1.50), CGPoint(x: -0.82, y: -1.62), CGPoint(x: -1.20, y: -1.58)]
+        case .nine:
+            p[5...8] = [CGPoint(x: -0.33, y: -0.97), CGPoint(x: -0.46, y: -1.42), CGPoint(x: -0.76, y: -1.58), CGPoint(x: -0.94, y: -1.32)]
+        }
+        let shape = HandShape(points: p)
+        return side == .right ? shape : shape.mirrored
+    }
 
     static func thrown(_ t: Throw, _ side: ScreenSide) -> HandShape {
         make(t == .rock ? [] : t == .scissors ? [1, 2] : [0, 1, 2, 3, 4], side: side)
@@ -106,6 +124,7 @@ public struct HandShape: Equatable, Sendable {
 
     /// A gesture it has learned (`HandSign.lesson`), made from memory
     public static func remembered(_ lesson: Int, side: ScreenSide) -> HandShape {
+        if let own = HandSign.Own(rawValue: lesson - HandSign.ownLesson) { return Self.own(own, side: side) }
         let out = Set((0 ..< 5).filter { lesson & (1 << $0) != 0 }), way = lesson >> 6
         // Upright, a thumb alone points up and inwards, an index finger alone straight up
         let turned: CGFloat = switch (out, way) {
@@ -157,6 +176,15 @@ public struct FingerReading: Equatable, Sendable {
         }
     }
 
+    /// As a hand that makes `sign` for sure
+    mutating func settle(_ sign: HandSign) {
+        guard sign.own == nil else { return }
+        for i in 0 ..< 5 { out[i] = sign.fingers & (1 << UInt8(i)) != 0 ? 0.94 : 0.06 }
+        ring = sign.pinch ? 1 : 0
+        // A ring counts with the other three fingers out; its own two are neither here nor there
+        if sign.pinch { (out[0], out[1]) = (0.5, 0.5) }
+    }
+
     func mixed(_ b: FingerReading, _ k: CGFloat) -> FingerReading {
         var r = self
         for i in 0 ..< 5 { r.out[i] += (b.out[i] - r.out[i]) * k }
@@ -172,10 +200,12 @@ public struct HandSign: Equatable, Hashable, Sendable {
     public var pinch: Bool
     /// 0 up, 1 screen right, 2 down, 3 screen left; only for one finger or the thumb alone
     public var way: Int?
+    /// A gesture that is more than which fingers are out; only known from what this person showed (`HandMemory`)
+    public var own: Own?
 
     public static let open = HandSign(fingers: 0b11111, pinch: false, way: nil)
 
-    init(fingers: UInt8, pinch: Bool, way: Int?) { self.fingers = fingers; self.pinch = pinch; self.way = way }
+    init(fingers: UInt8, pinch: Bool, way: Int?, own: Own? = nil) { (self.fingers, self.pinch, self.way, self.own) = (fingers, pinch, way, own) }
 
     public init(_ h: HandShape) { self.init(FingerReading(h), h) }
 
@@ -200,10 +230,17 @@ public struct HandSign: Equatable, Hashable, Sendable {
     }
 
     /// The same gesture whichever hand makes it: what the islander remembers having learned
-    public var lesson: Int { Int(fingers) | (pinch ? 32 : 0) | (way.map { $0 % 2 == 1 ? 1 : $0 }.map { ($0 + 1) << 6 } ?? 0) }
+    public var lesson: Int {
+        if let own { return Self.ownLesson + own.rawValue }
+        return Int(fingers) | (pinch ? 32 : 0) | (way.map { $0 % 2 == 1 ? 1 : $0 }.map { ($0 + 1) << 6 } ?? 0)
+    }
+
+    /// Lessons from here on are `Own` ones
+    static let ownLesson = 512
 
     /// For the log and the tests; copying doesn't need it
     public var name: String {
+        if let own { return "\(own)" }
         if pinch { return "ok" }
         switch fingers {
         case 0: return "fist"

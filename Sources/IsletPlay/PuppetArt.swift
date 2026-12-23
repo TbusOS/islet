@@ -12,6 +12,8 @@ public struct PuppetColors {
     public var rim: Color = .clear
     public var blush: Color
     public var tongue: Color
+    /// The tongue when it is out, in the light
+    public var lick = Color(red: 0.93, green: 0.56, blue: 0.53)
     /// The island: fill, then the light on its top edge
     public var island: Color
     public var edge: Color
@@ -301,6 +303,29 @@ public enum PuppetArt {
         let sad = pose.mood == .sad || pose.mood == .dizzy
         let o = pose.mood == .surprised ? max(0.35, pose.mouthOpen) : pose.mouthOpen
         let s = pose.smile, w = (3.2 + 3.0 * s + 2.2 * o) * q * (1 - 0.45 * pose.pucker)
+        if pose.tongue > 0.06 {
+            // Out over the lower lip: a soft rounded shape with a line down its middle, below a small open mouth
+            let t = pose.tongue, w = (5.4 + 1.6 * s + 1.2 * o) * q, h = 2.6 + 7 * o, top = m.y - 2.2
+            var p = Path()
+            p.move(to: CGPoint(x: m.x - w, y: top))
+            p.addQuadCurve(to: CGPoint(x: m.x + w, y: top), control: CGPoint(x: m.x, y: top - 1.2))
+            p.addCurve(to: CGPoint(x: m.x - w, y: top), control1: CGPoint(x: m.x + w * 0.95, y: top + h * 1.5), control2: CGPoint(x: m.x - w * 0.95, y: top + h * 1.5))
+            p.closeSubpath()
+            c.fill(p, with: .color(colors.ink))
+            let half = w * 0.66, long = h * 0.45 + 3.5 + 9 * t, lean = pose.tongueX * 5 * t * q, y0 = top + 1.1
+            var g = Path()
+            g.move(to: CGPoint(x: m.x - half, y: y0 + 0.6))
+            g.addQuadCurve(to: CGPoint(x: m.x + half, y: y0 + 0.6), control: CGPoint(x: m.x, y: y0 - 0.5))
+            g.addCurve(to: CGPoint(x: m.x + lean, y: y0 + long), control1: CGPoint(x: m.x + half * 1.12 + lean * 0.3, y: y0 + long * 0.55), control2: CGPoint(x: m.x + half * 0.92 + lean, y: y0 + long))
+            g.addCurve(to: CGPoint(x: m.x - half, y: y0 + 0.6), control1: CGPoint(x: m.x - half * 0.92 + lean, y: y0 + long), control2: CGPoint(x: m.x - half * 1.12 + lean * 0.3, y: y0 + long * 0.55))
+            g.closeSubpath()
+            c.fill(g, with: .color(colors.lick))
+            var line = Path()
+            line.move(to: CGPoint(x: m.x + lean * 0.15, y: y0 + 1.8))
+            line.addQuadCurve(to: CGPoint(x: m.x + lean * 0.75, y: y0 + long * 0.68), control: CGPoint(x: m.x + lean * 0.3, y: y0 + long * 0.4))
+            c.stroke(line, with: .color(colors.tongue.opacity(0.75)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            return
+        }
         if o < 0.35, pose.pucker > 0.3 {
             // A small round mouth
             let r = 1.7 + 0.9 * pose.pucker + 4 * o

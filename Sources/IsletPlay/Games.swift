@@ -4,7 +4,7 @@ import Foundation
 // MARK: - Rock paper scissors, high five, handshake: what the person's hands are up to (DESIGN.md §30)
 //
 // There is no game mode. A mistake must cost nothing: until the third stroke the islander only bobs along, and whatever
-// isn't clear is nothing.
+// isn't clear is nothing. Whoever doesn't shake a fist three times holds one up, and the islander counts (§32).
 
 public enum Throw: Int, CaseIterable, Codable, Sendable {
     case rock, scissors, paper
@@ -45,6 +45,8 @@ public struct HandGames: Sendable {
     public var warm = false
     /// The last game was one nobody wanted: only the full beat of three starts another
     public var wary = false
+    /// Off during a game: there the islander counts
+    public var beating = true { didSet { if !beating { (beats, busy) = ([:], nil) } } }
     /// What was counted and what wasn't, for the log
     public private(set) var notes: [String] = []
     public mutating func takeNotes() -> [String] { defer { notes = [] }; return notes }
@@ -60,7 +62,7 @@ public struct HandGames: Sendable {
         var out: [Event] = []
         if s.hasFace { faceSeen = s.time }
         for side in ScreenSide.allCases {
-            if busy == nil || busy == side { readBeat(side, sample(side, s), s, &out) }
+            if beating, busy == nil || busy == side { readBeat(side, sample(side, s), s, &out) }
             readReach(side, s.hand(side), s, &out)
         }
         return out
@@ -255,6 +257,13 @@ public struct HandGames: Sendable {
         var lost = 0.0
         /// Held out without moving since then
         var still: Double?
+        /// Close to the camera and pointing at it, and open, picture by picture
+        var points: [(t: Double, here: Bool, open: Bool)] = []
+        var pointsHere: Bool {
+            guard let a = points.first, let b = points.last, b.t - a.t > 0.45, points.count >= 8, b.here else { return false }
+            let n = Double(points.count)
+            return Double(points.filter(\.here).count) > n * 0.75 && Double(points.filter(\.open).count) > n * 0.35
+        }
     }
 
     /// What a hand would be, if it came closer. In between is nothing
@@ -273,7 +282,7 @@ public struct HandGames: Sendable {
         defer { reaches[side] = r }
         let t = s.time
         guard let h, h.seen == t, h.size > 0.05 else {
-            if r.kind != nil, t - r.lost > 0.35 { r = Reach(); out.append(.letGo) }
+            if r.kind != nil, t - r.lost > (r.kind == .shake && r.met ? 0.7 : 0.35) { r = Reach(); out.append(.letGo) }
             return
         }
         r.lost = t
@@ -282,14 +291,30 @@ public struct HandGames: Sendable {
         guard let head = s.head else { return }
         let near = h.size / max(0.05, head.height)
         r.sizes.removeAll { t - $0.t > 0.9 }
+        // A hand held straight out at the camera: single fingers, how long it is and where the thumb points change from picture
+        // to picture then. That it points here with its edge down doesn't, so that is what counts, over half a second
+        r.points.removeAll { t - $0.t > 0.6 }
+        r.points.append((t, h.aim > 0.8 && abs(h.facing) < 0.55 && near > 0.7, h.fingers.count == 5 && h.fingers[1...].filter { $0 > 0.5 }.count >= 3))
         let kind = Self.offer(h)
         // Only a hand that is open already can come closer: one that opens looks bigger as well. Fingers held out to shake hands
         // point at the camera and can't be told so well
         if kind != .shake, h.fingers.count == 5, h.fingers[1...].min()! < 0.5 { r.sizes = [] } else { r.sizes.append((t, near, h.at)) }
         let small = r.sizes.map(\.v).min() ?? near, grown = near / max(0.01, small)
         if r.kind == nil {
-            guard let kind, s.hasFace, beats[side]?.hits.isEmpty != false, grown > 1.12, near > (kind == .five ? 0.55 : 0.42) else { return }
-            (r.kind, r.since, r.from) = (kind, t, small)
+            if r.pointsHere, s.hasFace {
+                (r.kind, r.since, r.from) = (.shake, t, min(small, near / Self.closer))
+                beats[side] = nil
+                if busy == side { busy = nil }
+                out.append(.reach(.shake, side, 1))
+            } else {
+                guard let kind, s.hasFace, beats[side]?.hits.isEmpty != false, grown > 1.12, near > (kind == .five ? 0.55 : 0.42) else { return }
+                (r.kind, r.since, r.from) = (kind, t, small)
+            }
+        }
+        if !r.met, s.hasFace, r.pointsHere {
+            (r.met, r.since) = (true, t)
+            out.append(.touch(.shake, side))
+            return
         }
         let progress = clamp((near / max(0.01, r.from) - 1) / (Self.closer - 1), 0, 1)
         if !r.met {
@@ -309,10 +334,110 @@ public struct HandGames: Sendable {
                 r = Reach()
                 out.append(.letGo)
             }
-        } else if near < r.from * 1.12 || t - r.since > 4 {
+        } else if r.kind == .shake ? !r.points.contains { $0.here && t - $0.t < 0.45 } && near < r.from * 1.3 : near < r.from * 1.12 || t - r.since > 4 {
             r = Reach()
             out.append(.letGo)
         }
+    }
+}
+
+extension HandGames {
+    /// A fist held up towards the camera, not one the chin rests on, by someone who looks here
+    public static func fist(_ s: MirrorState, _ side: ScreenSide) -> Bool {
+        guard let h = s.hand(side), h.seen == s.time, h.fingers.count == 5, h.fingers[1...].max()! < 0.4,
+              let head = s.head, s.hasFace, abs(s.yaw.value) < 35 else { return false }
+        return (h.at - head.at).length > head.height * 0.75 && h.size > head.height * 0.3
+    }
+}
+
+/// The islander counts for both, and the person only has to show a hand in time. People shake their fist up and down, sideways,
+/// hardly at all, or not (§32), and that can't be told from other movements; a hand that is there on the third word can
+public struct HandCall: Sendable {
+    /// From one word to the next, seconds. Quicker, and people who hear it for the first time come late
+    public static let beat = 0.56
+    /// Its hand opens at the bottom of the third stroke
+    public static let shows = beat * 2.5
+    public enum Answer: Equatable, Sendable {
+        case thrown(Throw, ScreenSide)
+        /// `seen` = there was a hand, but no clear sign
+        case nothing(seen: Bool)
+    }
+
+    public let from: Double
+    /// The hand that began it
+    public let side: ScreenSide
+    private struct Look: Sendable { var t: Double; var v: [CGFloat]; var y: CGFloat; var palm: CGFloat; var aim: CGFloat }
+    /// Everything seen since the count began
+    private var hands: [ScreenSide: [Look]] = [:]
+
+    public init(from: Double, side: ScreenSide) { (self.from, self.side) = (from, side) }
+
+    /// What one picture speaks for, 0...1 each. A hand held out at the camera shows its fingers end-on: often only one of the
+    /// scissors' two is seen, or a folded one looks half out
+    private static func votes(_ v: [CGFloat]) -> [CGFloat] {
+        let two = max(v[0], v[1]), rest = max(v[2], v[3]), out = v.filter { $0 > 0.5 }.count
+        if out == 4 { return [0, 0, 1] }
+        if out == 3 { return [0, 0.5, 0.5] }
+        if rest < 0.5 { return two > 0.5 ? [0, 1, 0] : [1, 0, 0] }
+        return [0, 0, 0]
+    }
+
+    public mutating func read(_ s: MirrorState) -> Answer? {
+        let t = s.time - from, word = Self.beat * 2
+        for q in ScreenSide.allCases {
+            if let h = s.hand(q), h.seen == s.time, h.fingers.count == 5 {
+                hands[q, default: []].append(Look(t: t, v: Array(h.fingers[1...]), y: h.at.y, palm: h.palm, aim: h.aim))
+            }
+        }
+        guard t >= word + 0.10 else { return nil }
+        for q in [side, side == .left ? .right : .left] {
+            if let all = hands[q], let last = all.last, last.t == t, let sign = Self.shown(all, t, late: false) { return .thrown(sign, q) }
+        }
+        guard t > Self.shows + 1.5 else { return nil }
+        // Time is up: what most of the pictures say
+        for q in [side, side == .left ? .right : .left] {
+            if let all = hands[q], let sign = Self.shown(all, t, late: true) { return .thrown(sign, q) }
+        }
+        return .nothing(seen: hands.values.contains { $0.filter { $0.t > word }.count >= 3 })
+    }
+
+    /// What this hand shows, once that is certain enough
+    private static func shown(_ all: [Look], _ t: Double, late: Bool) -> Throw? {
+        let word = beat * 2, near = all.filter { t - $0.t < 0.15 }, before = all.filter { $0.t < word }
+        // The same for a moment, not on the way from one to another
+        let calm: Throw? = {
+            guard near.count >= 3, (0 ..< 4).allSatisfy({ i in near.map { $0.v[i] }.max()! - near.map { $0.v[i] }.min()! < 0.4 }),
+                  let (sign, clear) = HandGames.reading(near.map(\.v)), clear else { return nil }
+            return sign
+        }()
+        // What was held up before the third word already may still change
+        let early = HandGames.reading(before.suffix(4).map(\.v)).flatMap { $0.clear ? $0.0 : nil }
+        if let calm, calm != .rock, !late, t >= (calm == early ? shows + 0.25 : word + 0.10) { return calm }
+
+        // A fist is what everyone holds until they show theirs, and some are late. So: since when has it been something else?
+        // Fingers came out, or the still fist was thrust forward
+        func middle(_ v: [CGFloat]) -> CGFloat { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
+        let rest = before.suffix(12), y = middle(rest.map(\.y)), palm = middle(rest.map(\.palm)), aim = middle(rest.map(\.aim))
+        let still = rest.count >= 5 && rest.map(\.y).max()! - rest.map(\.y).min()! < 0.2
+        let after = all.filter { $0.t >= word - 0.05 }
+        let open = after.first { votes($0.v)[0] < 0.5 }?.t
+        let thrust = still ? after.first { abs($0.y - y) > 0.25 || $0.palm > palm * 1.3 || abs($0.aim - aim) > 0.45 }?.t : word
+        guard let since = [open, thrust].compactMap({ $0 }).min() else {
+            // Not moved at all: it stays a fist, but not before the slowest have shown theirs
+            return calm == .rock && t >= shows + 1.1 ? .rock : nil
+        }
+        let seen = after.filter { $0.t >= since + 0.05 }, n = CGFloat(seen.count)
+        guard seen.count >= 5 else { return nil }
+        let sum = seen.reduce([0, 0, 0]) { a, b in zip(a, votes(b.v)).map { $0 + $1 } }.map { $0 / n }
+        // A fist thrust at the camera never shows a finger; scissors held like that look like a fist now and then
+        if open == nil { return calm == .rock && t >= max(shows + 0.42, since + 0.40) ? .rock : nil }
+        guard t >= since + 0.45, late || near.count >= 2 else { return nil }
+        if sum[1] > 0.45, sum[1] > sum[2] + 0.15 { return .scissors }
+        if sum[2] > 0.5, sum[2] > sum[1] + 0.15 { return .paper }
+        // Shaken quickly a fist is blurred, and a finger may seem to be out for a picture or two
+        if sum[0] > 0.75, calm == .rock, t >= shows + 0.42 { return .rock }
+        guard late else { return nil }
+        return sum[1] > 0.3 && sum[1] > sum[2] ? .scissors : sum[2] > 0.3 && sum[2] > sum[1] ? .paper : nil
     }
 }
 

@@ -30,7 +30,7 @@ public enum Take {
     public static func line(_ f: BodyFrame) -> Data {
         var o = Line(t: (f.time * 10_000).rounded() / 10_000, a: (Double(f.aspect) * 10_000).rounded() / 10_000)
         o.f = f.face.map { [n($0.center.x), n($0.center.y), n($0.height), n($0.roll, 100), n($0.yaw, 100), n($0.pitch, 100)] + xy($0.gaze)
-            + [n($0.blinkLeft), n($0.blinkRight), n($0.wide), n($0.smiling), n($0.pucker), n($0.mouthOpen)] }
+            + [n($0.blinkLeft), n($0.blinkRight), n($0.wide), n($0.smiling), n($0.pucker), n($0.mouthOpen), n($0.tongue), n($0.tongueX)] }
         (o.l, o.r) = (arm(f.left), arm(f.right))
         if f.hip != nil || f.knee != nil { o.b = xy(f.hip) + xy(f.knee) }
         if !f.hands.isEmpty {
@@ -56,10 +56,11 @@ public enum Take {
                 return .init(shoulder: pt(a, 0), elbow: pt(a, 2), wrist: pt(a, 4), sure: v(a[6]))
             }
             var f = BodyFrame(time: o.t, aspect: CGFloat(o.a), left: arm(o.l), right: arm(o.r))
-            if let a = o.f, a.count == 14 {
+            if let a = o.f, a.count >= 14 {
                 var face = BodyFrame.Face(center: CGPoint(x: v(a[0]), y: v(a[1])), height: v(a[2]), roll: v(a[3], 100), yaw: v(a[4], 100),
                                           pitch: v(a[5], 100), gaze: pt(a, 6), blinkLeft: v(a[8]), blinkRight: v(a[9]), smiling: v(a[11]), mouthOpen: v(a[13]))
                 (face.wide, face.pucker) = (v(a[10]), v(a[12]))
+                if a.count >= 16 { (face.tongue, face.tongueX) = (v(a[14]), v(a[15])) }
                 f.face = face
             }
             if let b = o.b, b.count == 4 { (f.hip, f.knee) = (pt(b, 0), pt(b, 2)) }

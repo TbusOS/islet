@@ -35,6 +35,9 @@ public struct BodyFrame: Sendable {
         public var pucker: CGFloat = 0
         /// Mouth opening ÷ mouth width
         public var mouthOpen: CGFloat
+        /// How far the tongue is out, 0...1, and to which side, -1...1 (x right on the screen)
+        public var tongue: CGFloat = 0
+        public var tongueX: CGFloat = 0
 
         public init(center: CGPoint, height: CGFloat, roll: CGFloat = 0, yaw: CGFloat = 0, pitch: CGFloat = 0, gaze: CGPoint? = nil,
                     blinkLeft: CGFloat = 0.1, blinkRight: CGFloat = 0.1, smiling: CGFloat = 0, mouthOpen: CGFloat = 0) {
@@ -111,6 +114,9 @@ public struct MirrorState: Sendable {
     public var eyeRight: CGFloat = 1
     /// 0 closed ... 1 wide open
     public var mouthOpen: CGFloat = 0
+    /// The tongue: 0 inside ... 1 far out, and to which side of the screen, -1...1
+    public var tongue: CGFloat = 0
+    public var tongueX: CGFloat = 0
     /// 0 usual ... 1 broad smile
     public var smile: CGFloat = 0
     /// 0 usual ... 1 lips pushed forward
@@ -145,6 +151,9 @@ public struct MirrorState: Sendable {
         public var palm: CGFloat = 0
         /// How far out each finger is in this very picture, 0...1, thumb first; empty = not known
         public var fingers: [CGFloat] = []
+        /// For learning: what was measured of the hand in this very picture, and what the trained reader alone made of it
+        public var measures: [Float] = []
+        public var plain: HandSign?
         /// When it was really in the picture. For a moment after that the last values stay, and look like a hand that keeps still
         public var seen: Double = -1
         /// 1 the palm faces the camera, 0 seen from its edge, -1 the back of the hand
@@ -174,11 +183,15 @@ public struct MirrorReader: Sendable {
     // What is usual for this person: the last few seconds
     private var eyes: [(t: Double, v: CGFloat)] = []
     private var mouths: [(t: Double, v: CGFloat)] = []
+    /// In how many of the last pictures the tongue was out
+    private var licks: CGFloat = 0
     private var pitches: [(t: Double, v: CGFloat)] = []
     private var gazes: [(t: Double, v: CGFloat)] = []
     private var closed = false
     /// For how many frames one eye has been closed and the other open
     private var winking = 0
+    /// How much more the left eye is closed than the right one, over the last quarter of a second
+    private var uneven: (t: Double, v: CGFloat) = (0, 0)
     private var roll = OneEuro(steady: 1.6, quick: 0.12)
     private var yaw = OneEuro(steady: 1.2, quick: 0.10)
     private var pitch = OneEuro(steady: 1.2, quick: 0.10)
@@ -211,13 +224,18 @@ public struct MirrorReader: Sendable {
         var sign: HandSign?
         var guess: HandSign?
         var guessSince: Double = 0
+        /// How sure it is that this is one of the gestures only this person's memory knows
+        var own: (sign: HandSign, sure: CGFloat)?
         // Waving
         var swingAt: CGFloat = 0
         var swingWay: CGFloat = 0
         var turns: [Double] = []
     }
 
-    public init() {}
+    /// What this person's hand looks like in each gesture, if they have shown it
+    public var memory: HandMemory
+
+    public init(memory: HandMemory = HandMemory()) { self.memory = memory }
 
     public mutating func read(_ f: BodyFrame) -> MirrorState {
         state.time = f.time
@@ -267,8 +285,9 @@ public struct MirrorReader: Sendable {
             // One lost frame changes nothing; after half a second the face goes back to neutral
             state.hasFace = false
             if let t = lastFace, f.time - t > 0.5 {
-                (state.eyeLeft, state.eyeRight, closed) = (1, 1, false)
+                (state.eyeLeft, state.eyeRight, closed, uneven) = (1, 1, false, (0, 0))
                 (state.mouthOpen, state.smile, state.pucker, state.gaze) = (0, 0, 0, .zero)
+                (state.tongue, state.tongueX, licks) = (0, 0, 0)
                 (state.roll, state.yaw, state.pitch) = (Track(), Track(), Track())
                 roll.reset(); yaw.reset(); pitch.reset()
             }
@@ -287,8 +306,9 @@ public struct MirrorReader: Sendable {
 
         // Eyelids: how much more closed than this person's usual (some eyes read 0.05 when open, narrow ones 0.3)
         let mean = (face.blinkLeft + face.blinkRight) / 2
-        Self.remember(&eyes, mean, f.time, 3)
-        let open = eyes.count > 5 ? min(0.35, Self.percentile(eyes, 0.3)) : min(0.2, mean)
+        // Eyes that stay closed don't become the usual: what is remembered are the open ones
+        if !closed, winking == 0 { Self.remember(&eyes, mean, f.time, 12) }
+        let open = eyes.count > 5 ? min(0.30, Self.percentile(eyes, 0.3)) : min(0.2, mean)
         // Too far away the eyes are only a few pixels; turned far to the side one of them is hidden
         if face.height > 0.07, abs(face.yaw) < 45 {
             func lid(_ v: CGFloat) -> CGFloat { 1 - clamp((v - open - 0.12) / 0.26, 0, 1) }
@@ -296,7 +316,10 @@ public struct MirrorReader: Sendable {
             let apart = face.blinkLeft - face.blinkRight, other = min(face.blinkLeft, face.blinkRight)
             // In a blink one lid can run ahead for a frame; a wink lasts
             winking = abs(apart) > 0.17 && max(face.blinkLeft, face.blinkRight) > 0.28 && (other < 0.3 || abs(apart) > 0.25) ? winking + 1 : 0
-            if winking > 1 {
+            // Many people can't close one eye without half closing the other. Then the difference is small, but it stays
+            uneven = (f.time, uneven.v + (apart - uneven.v) * CGFloat(1 - exp(-min(0.2, max(0, f.time - uneven.t)) / 0.25)))
+            let half = abs(uneven.v) > ((state.eyeLeft == 0) != (state.eyeRight == 0) ? 0.13 : 0.17) && apart * uneven.v > 0 && max(face.blinkLeft, face.blinkRight) > 0.45 && other < 0.44
+            if winking > 1 || half {
                 // One eye closed. The other one is always squeezed a little as well: that isn't what is meant
                 if apart > 0 { (l, r) = (0, max(r, 0.8)) } else { (l, r) = (max(l, 0.8), 0) }
                 closed = false
@@ -330,6 +353,21 @@ public struct MirrorReader: Sendable {
         let usual = mouths.count > 15 ? min(0.4, Self.percentile(mouths, 0.3)) : 0
         state.smile += (clamp((face.smiling - usual - 0.12) / 0.45, 0, 1) - state.smile) * 0.4
         state.pucker += (clamp((face.pucker - 0.35) / 0.45, 0, 1) - state.pucker) * 0.5
+
+        // The tongue: seen in most of the last pictures. A hand at the mouth is as bright and as red
+        let covered = f.hands.contains { h in
+            h.points.contains { abs($0.x - face.center.x) * f.aspect < face.height * 0.22 && abs($0.y - face.center.y - face.height * 0.27) < face.height * 0.2 }
+        }
+        let far = covered || face.pucker > 0.8 || abs(face.yaw) > 40 ? 0 : face.tongue
+        licks += ((far > 0 ? 1 : 0) - licks) * 0.28
+        if licks > (state.tongue > 0 ? 0.22 : 0.5) {
+            if far > 0 {
+                state.tongue = state.tongue == 0 ? far : state.tongue + (far - state.tongue) * 0.4
+                state.tongueX += (clamp(face.tongueX * 2.5, -1, 1) - state.tongueX) * 0.25
+            }
+        } else {
+            (state.tongue, state.tongueX) = (0, 0)
+        }
     }
 
     // MARK: Hands
@@ -396,7 +434,7 @@ public struct MirrorReader: Sendable {
         guard let wrist = hand?.points[0] ?? bareWrist(side, other, f, width) else { return dropHand(side, f.time) }
         var h = hands[side] ?? HandTrack()
         // Another hand than a moment ago: nothing of the old one's movement or fingers is left
-        if let hand, h.id != hand.id { (h.shape, h.fingers, h.sign, h.guess) = (nil, nil, nil, nil) }
+        if let hand, h.id != hand.id { (h.shape, h.fingers, h.sign, h.guess, h.own) = (nil, nil, nil, nil, nil) }
         (h.id, h.at) = (hand?.id ?? h.id, wrist)
         let rel = CGPoint(x: (wrist.x - middle.x) * f.aspect / width, y: (wrist.y - middle.y) / width)
         // Raised: anywhere above the belly. Down again only when clearly lower, so a hand at that height doesn't flicker.
@@ -427,18 +465,30 @@ public struct MirrorReader: Sendable {
             }
             h.shapeSeen = f.time
             // Each finger is judged on its own and evened out over a few frames: one bad frame changes nothing
-            let read = FingerReading(raw, world: hand.world, side: hand.side ?? side)
+            var read = FingerReading(raw, world: hand.world, side: hand.side ?? side)
+            if hand.world.count == HandShape.count {
+                // Only the part that stays the same when the hand is turned
+                out.measures = Array(FingerNet.measures(raw.points, hand.world, hand.side ?? side).prefix(HandMemory.size))
+                out.plain = HandSign(read, raw)
+            }
+            // This person's own way of doing it goes before what hands look like in general
+            let known = memory.match(out.measures)
+            if let known { read.settle(known) }
+            let own = known?.own == nil ? nil : known
+            if let own, h.own?.sign != own { h.own = (own, 0) }
+            h.own = h.own.map { ($0.sign, $0.sure + ((own == nil ? 0 : 1) - $0.sure) * 0.4) }
             h.fingers = h.fingers?.mixed(read, 0.4) ?? read
             out.fingers = read.out
             // A gesture counts once the same fingers have been out for a moment. Until then it is still the one before: a picture that
             // is misread now and then must not take it away. The thumb is the hardest to see, so on its own it needs longer
-            let now = HandSign(h.fingers!, h.shape!, before: h.sign)
+            var now = HandSign(h.fingers!, h.shape!, before: h.sign)
+            if let o = h.own, o.sure > (h.sign == o.sign ? 0.35 : 0.55) { now = o.sign }
             if now != h.guess { (h.guess, h.guessSince) = (now, f.time) }
             let thumbOnly = h.sign.map { $0.fingers ^ now.fingers == 1 && $0.pinch == now.pinch } ?? false
             if f.time - h.guessSince >= (thumbOnly ? 0.2 : 0.10) { h.sign = now }
             out.sign = h.sign
         } else if f.time - h.shapeSeen > 0.5 {
-            (h.shape, h.sign, h.guess, h.fingers) = (nil, nil, nil, nil)
+            (h.shape, h.sign, h.guess, h.fingers, h.own) = (nil, nil, nil, nil, nil)
         }
         out.shape = h.shape
 

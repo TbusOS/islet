@@ -68,6 +68,7 @@ private func seen(_ h: (fingers: UInt8, side: ScreenSide, picture: [CGPoint], sp
 
 func selfTestHands() {
     testReading()
+    testClass()
     testPlaying()
 }
 
@@ -138,6 +139,64 @@ private func testReading() {
         ]
         let bad = cases.filter { $0.1 != $0.2 }.map(\.0)
         check("play-whose-hand", bad.isEmpty, bad.isEmpty ? "\(cases.count) cases" : "wrong: " + bad.joined(separator: ", "))
+    }
+}
+
+/// It shows its gestures, a made-up person does each one a second late, and it learns that person's hand
+private func testClass() {
+    /// The hand this person has for a gesture. For nine it is one that the trained reader takes for something else
+    func hand(_ s: HandSign) -> (fingers: UInt8, side: ScreenSide, picture: [CGPoint], space: [SIMD3<Float>]) {
+        MadeUp.all[s.own == .nine ? 0b01010 : s.pinch ? 0b11101 : Int(s.fingers)]
+    }
+    func picture(_ t: Double, _ s: HandSign?) -> BodyFrame {
+        frame(t, s.map { let h = hand($0); return [seen(h, CGPoint(x: 0.5 + h.side.sign * 0.2, y: 0.72), 0.2, aspect, id: 1 + Int(h.fingers))] } ?? [])
+    }
+    func attend(_ seconds: Double, _ person: (_ at: Int, _ t: Double) -> HandSign?) -> (puppet: Puppet, time: Double) {
+        var p = Puppet(), r = MirrorReader(), t = 0.0, at = 0
+        p.step(0)
+        for _ in 0 ..< 30 { t += 1.0 / 30; p.mirror = r.read(picture(t, nil)); p.step(t) }
+        p.teach()
+        var since = t
+        while let l = p.lesson, t < seconds {
+            if l.at != at { (at, since) = (l.at, t) }
+            t += 1.0 / 30
+            p.mirror = r.read(picture(t, person(l.at, t - since)))
+            p.step(t)
+        }
+        return (p, t)
+    }
+    let list = HandClass.list
+    do {
+        let c = attend(120) { at, t in t > 1 ? list[at] : at > 0 ? list[at - 1] : nil }
+        let m = c.puppet.memory
+        var r = MirrorReader(memory: m), wrong: [String] = [], t = 0.0
+        for s in list where !s.pinch {
+            var got: HandSign?
+            for _ in 0 ..< 30 { t += 1.0 / 30; got = r.read(picture(t, s)).hand(hand(s).side)?.sign }
+            // Seven is a hand the reader knows already here (thumb, index and middle finger): that one may stay as it is
+            let right = s.own == .nine ? got?.own == .nine : got.map { $0.fingers >> 1 == s.fingers >> 1 } ?? false
+            if !right { wrong.append("\(s.name)→\(got?.name ?? "none")") }
+        }
+        check("play-class", m.count >= 12 && m.after > m.before && m.helps(HandSign(own: .nine)) && wrong.isEmpty && c.time < 60,
+              "\(m.count) gestures in \(Int(c.time)) s, \(m.before)% → \(m.after)% right; afterwards wrong: \(wrong.isEmpty ? "none" : wrong.joined(separator: ", "))")
+        // It is kept, and it goes when it is told to forget
+        let store = UserDefaults(suiteName: "islet-selftest-hand")!
+        defer { store.removePersistentDomain(forName: "islet-selftest-hand") }
+        var k = Keepsake()
+        k.hand = m
+        k.save(to: store)
+        let back = Keepsake(from: store).hand, size = store.data(forKey: "play.hand")?.count ?? 0
+        k.hand.forget()
+        k.save(to: store)
+        check("play-class-kept", back == m && size < 150_000 && Keepsake(from: store).hand.isEmpty && store.data(forKey: "play.hand") == nil,
+              "\(size / 1000) KB, the same after loading, gone after forgetting")
+    }
+    // A raised open hand that does nothing is not a fist, a one or a two; and when nobody answers it gives up
+    do {
+        let lazy = attend(120) { _, _ in .open }, none = attend(120) { _, _ in nil }
+        let wrong = list.filter { $0.own == nil && $0.fingers.nonzeroBitCount < 3 && lazy.puppet.memory.knows($0) }.map(\.name)
+        check("play-class-idle", wrong.isEmpty && none.puppet.memory.isEmpty && none.time < 45,
+              "an open hand taken for: \(wrong.isEmpty ? "nothing" : wrong.joined(separator: ", ")); with nobody answering it stops after \(Int(none.time)) s")
     }
 }
 

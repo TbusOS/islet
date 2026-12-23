@@ -43,11 +43,17 @@ final class PlayBrain: NSObject, ObservableObject {
     @Published private(set) var note: String?
 
     /// `ask` = the field for its name
-    enum Bubble: Equatable { case ask, thanks, game }
+    enum Bubble: Equatable { case ask, thanks }
     /// Rock paper scissors: the score while a game goes on
     @Published private(set) var match: Puppet.Match?
-    /// It asks for a game
-    @Published private(set) var offering = false
+    /// What it says above its head about the game: the question, the words it counts with
+    @Published private(set) var says: Puppet.Say?
+    /// It is learning its person's hand: the gesture it shows and waits for
+    @Published private(set) var lesson: Puppet.Lesson?
+    /// How the last class went, shown for a few seconds
+    @Published private(set) var report: String?
+    /// It has been taught before
+    @Published private(set) var knowsHand = false
     /// Without the camera: three signs to click instead of the words
     @Published var choosing = false
     private let reach = ReachWindow()
@@ -83,7 +89,9 @@ final class PlayBrain: NSObject, ObservableObject {
             keep = Keepsake(from: .standard)
             puppet.shuffle(UInt64.random(in: 1 ... UInt64.max))
         }
-        (puppet.learned, puppet.rival, name) = (keep.learned, keep.rival, keep.name)
+        (puppet.learned, puppet.rival, puppet.memory, name) = (keep.learned, keep.rival, keep.hand, keep.name)
+        knowsHand = !puppet.memory.isEmpty
+        source.use(puppet.memory)
         learned = puppet.learned.count - 1
         // The first time it asks for a name, once
         if wantsName { bubble = .ask }
@@ -175,19 +183,28 @@ final class PlayBrain: NSObject, ObservableObject {
             match = puppet.match
             save()
         }
-        if offering != puppet.offers {
-            offering = puppet.offers
-            if offering, bubble == nil { bubble = .game } else if !offering, bubble == .game { bubble = nil }
+        if says != puppet.says { says = puppet.says }
+        if lesson != puppet.lesson {
+            let over = lesson != nil && puppet.lesson == nil
+            lesson = puppet.lesson
+            if over { schoolIsOut() }
         }
         for line in puppet.takeDiary() { AppLog.write("和它玩：\(line)") } // l10n-ignore: log only
         if puppet.learned.count - 1 != learned {
             learned = puppet.learned.count - 1
             save()
         }
+        // In class it changes with every gesture; the camera gets it once, at the end
+        if puppet.lesson == nil, puppet.memory != keep.hand {
+            source.use(puppet.memory)
+            save()
+        }
     }
 
     private func save() {
         (keep.learned, keep.rival, keep.name) = (puppet.learned, puppet.rival, name)
+        if puppet.lesson == nil { keep.hand = puppet.memory }
+        knowsHand = !keep.hand.isEmpty
         if !KeyStore.ephemeral { keep.save(to: .standard) }
     }
 
@@ -268,7 +285,7 @@ final class PlayBrain: NSObject, ObservableObject {
 
     // MARK: Rock paper scissors
 
-    /// From the menu: with the camera it shakes its fist and waits, without it there are three signs to click
+    /// From the menu or the button: with the camera it counts as soon as a hand is up, without it there are three signs to click
     func offerGame() {
         AppLog.write("和它玩：菜单里点了石头剪刀布（摄像头\(playing ? "开" : "关")）") // l10n-ignore: log only
         if playing { puppet.offer() } else { choosing = true }
@@ -279,6 +296,29 @@ final class PlayBrain: NSObject, ObservableObject {
     func endGame() {
         puppet.endGame("点了结束") // l10n-ignore: log only
         choosing = false
+    }
+
+    // MARK: Teaching it one's own hand
+
+    func teach() {
+        AppLog.write("和它玩：点了教它认手（\(knowsHand ? "教过" : "第一次")）") // l10n-ignore: log only
+        report = nil
+        puppet.teach()
+    }
+
+    func skipSign() { puppet.skipSign() }
+
+    func endClass() { puppet.endSchool() }
+
+    private func schoolIsOut() {
+        guard puppet.memory != keep.hand else { return }
+        let m = puppet.memory
+        let text = m.inUse ? L("Learned. It used to read %@ of your gestures right, now %@", "\(m.before)%", "\(m.after)%")
+            : L("Done. It already read your hand right (%@), so nothing changes", "\(m.before)%")
+        report = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+            if self?.report == text { self?.report = nil }
+        }
     }
 
     // MARK: Camera
@@ -304,7 +344,7 @@ final class PlayBrain: NSObject, ObservableObject {
     func askForget() {
         let a = NSAlert()
         a.messageText = learned == 1 ? L("Forget the gesture it learned?") : L("Forget the %@ gestures it learned?", learned)
-        a.informativeText = L("It will have to work them out again, and it forgets how you play rock paper scissors. Its name stays.")
+        a.informativeText = L("It will have to work them out again, and it forgets what your hand looks like and how you play rock paper scissors. Its name stays.")
         a.addButton(withTitle: L("Forget"))
         a.addButton(withTitle: L("Cancel"))
         a.buttons[0].hasDestructiveAction = true
@@ -315,6 +355,8 @@ final class PlayBrain: NSObject, ObservableObject {
         AppLog.write("和它玩：点了忘掉学过的手势（\(learned) 个）") // l10n-ignore: log only
         puppet.learned = [HandSign.open.lesson]
         puppet.rival = Rival()
+        puppet.memory.forget()
+        source.use(puppet.memory)
         learned = 0
         save()
     }
@@ -449,6 +491,9 @@ final class PlayBrain: NSObject, ObservableObject {
         choice = nil
         seesYou = false
         if puppet.match != nil { puppet.endGame("关摄像头") } // l10n-ignore: log only
+        puppet.endSchool()
+        lesson = nil
+        report = nil
         puppet.mirror = nil
         note = why
         if wantsName, bubble == nil { bubble = .ask }
@@ -517,8 +562,11 @@ struct PuppetView: View {
         .contextMenu {
             Button(brain.name == nil ? L("Give It a Name…") : L("Change Its Name…")) { brain.askName() }
             Button(L("Rock Paper Scissors")) { brain.offerGame() }
+            if brain.camera == .on {
+                Button(brain.knowsHand ? L("Teach It Your Hand Again") : L("Teach It Your Hand")) { brain.teach() }.disabled(!brain.seesYou || brain.lesson != nil)
+            }
             Divider()
-            Button(L("Forget What It Learned")) { brain.askForget() }.disabled(brain.learned == 0)
+            Button(L("Forget What It Learned")) { brain.askForget() }.disabled(brain.learned == 0 && !brain.knowsHand)
         }
         .onContinuousHover(coordinateSpace: .named("play")) { phase in
             switch phase {
@@ -593,10 +641,6 @@ struct NameBubble: View {
                     text = brain.name ?? ""
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { typing = true }
                 }
-            case .game:
-                Text(L("Rock paper scissors?"))
-                    .font(Theme.ui(14, .semibold))
-                    .foregroundStyle(Theme.t1)
             case .thanks:
                 Text(L("I'm %@. Nice to meet you!", brain.name ?? ""))
                     .font(Theme.ui(14, .semibold))
@@ -649,14 +693,7 @@ struct PlayBar: View {
                     .foregroundStyle(Theme.t1)
                     .contentTransition(.opacity)
                     .animation(.easeInOut(duration: 0.25), value: hint)
-                HStack(spacing: 10) {
-                    menu
-                    Button(L("Stop Playing")) { brain.quit() }
-                        .buttonStyle(SecondaryButtonStyle())
-                        // Esc ends the game first, and the play after it
-                        .keyboardShortcut(brain.match == nil ? .cancelAction : nil)
-                        .background(DevMarker(id: "play-done"))
-                }
+                if brain.lesson != nil { classButtons } else { buttons }
                 Text(L("Recognised on this Mac only. No picture is saved or sent."))
                     .font(Theme.ui(11.5))
                     .foregroundStyle(Theme.t3)
@@ -666,11 +703,51 @@ struct PlayBar: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            menu
+            if !brain.knowsHand {
+                Button(L("Teach It Your Hand")) { brain.teach() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(brain.camera != .on || !brain.seesYou || brain.says != nil || brain.match != nil)
+                    .help(L("It shows 13 gestures and you copy them, about 40 seconds. It keeps numbers about your finger joints, no pictures"))
+                    .background(DevMarker(id: "play-teach"))
+            }
+            Button(L("Rock Paper Scissors")) { brain.offerGame() }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(brain.camera != .on || brain.says != nil || brain.match != nil)
+                .background(DevMarker(id: "play-rps"))
+            Button(L("Stop Playing")) { brain.quit() }
+                .buttonStyle(SecondaryButtonStyle())
+                // Esc ends the game first, and the play after it
+                .keyboardShortcut(brain.match == nil ? .cancelAction : nil)
+                .background(DevMarker(id: "play-done"))
+        }
+    }
+
+    private var classButtons: some View {
+        HStack(spacing: 10) {
+            Button(L("Skip This One")) { brain.skipSign() }
+                .buttonStyle(SecondaryButtonStyle())
+            Button(L("End the Lesson")) { brain.endClass() }
+                .buttonStyle(SecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .background(DevMarker(id: "play-class-end"))
+        }
+    }
+
     private var hint: String {
         if brain.camera == .asking { return L("Turning the camera on…") }
         if !brain.seesYou { return L("Where are you? Sit in front of the camera") }
-        if brain.match != nil { return L("Shake your fist again for another round. Wave to stop") }
-        if brain.offering { return L("Shake your fist twice with it, then show your hand") }
+        if brain.lesson != nil { return L("Do what it does and hold still until the line is full") }
+        if let report = brain.report { return report }
+        switch brain.says {
+        case .offer: return L("Hold up a fist and it starts counting")
+        case .again: return L("Hold your hand a bit further from your face, all of it in the picture")
+        case .count: return L("Show your hand on the third word")
+        case nil: break
+        }
+        if brain.match != nil { return L("Make a fist for the next round. Wave to stop") }
         if brain.asking { return L("Can you do this one?") }
         if brain.learned == 0 { return L("Tilt your head, wave, show it a gesture, or stand up and walk") }
         if let name = brain.name {
@@ -690,7 +767,7 @@ struct PlayBar: View {
 
     @ViewBuilder
     private var menu: some View {
-        if brain.choices.count > 1 || brain.learned > 0 {
+        if brain.choices.count > 1 || brain.learned > 0 || brain.knowsHand {
             Menu {
                 if brain.choices.count > 1 {
                     let now = brain.choice ?? brain.defaultCamera?.id
@@ -699,9 +776,12 @@ struct PlayBar: View {
                     }
                     Divider()
                 }
-                Button(L("Forget What It Learned")) { brain.askForget() }.disabled(brain.learned == 0)
+                if brain.knowsHand {
+                    Button(L("Teach It Your Hand Again")) { brain.teach() }.disabled(brain.camera != .on || !brain.seesYou || brain.match != nil)
+                }
+                Button(L("Forget What It Learned")) { brain.askForget() }.disabled(brain.learned == 0 && !brain.knowsHand)
             } label: {
-                Text(L("Camera"))
+                Text(brain.choices.count > 1 ? L("Camera") : L("More"))
             }
             .menuStyle(.button)
             .buttonStyle(SecondaryButtonStyle())
@@ -729,6 +809,76 @@ struct ThrowIcon: View {
         case .rock: L("Rock")
         case .scissors: L("Scissors")
         case .paper: L("Paper")
+        }
+    }
+}
+
+/// Above its head: the question, and the three words it counts with
+struct GameWords: View {
+    let says: Puppet.Say
+
+    var body: some View {
+        switch says {
+        case .offer: line(L("Rock paper scissors?"))
+        case .again: line(L("I didn't see that. Once more!"))
+        case let .count(n):
+            Text(Self.word(n))
+                .font(.system(size: Theme.s(n == 2 ? 58 : 44), weight: .heavy, design: .rounded))
+                .foregroundStyle(Theme.t1)
+                .id(n)
+                .transition(Motion.reduced ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+        }
+    }
+
+    private func line(_ s: String) -> some View {
+        Text(s).font(Theme.ui(20, .semibold)).foregroundStyle(Theme.t1).transition(.opacity)
+    }
+
+    /// In the order people say them, which differs by language
+    static func word(_ n: Int) -> String {
+        [L("Rock…"), L("paper…"), L("scissors!")][max(0, min(2, n))]
+    }
+}
+
+/// Above its head in class: what the gesture is called, how many there are, and a line that fills while the hand is held still
+struct LessonWords: View {
+    let lesson: Puppet.Lesson
+
+    var body: some View {
+        VStack(spacing: Theme.s(9)) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(Self.name(lesson.sign)).font(Theme.ui(22, .semibold)).foregroundStyle(Theme.t1)
+                Text(verbatim: "\(lesson.at + 1) / \(lesson.count)").font(Theme.ui(13)).monospacedDigit().foregroundStyle(Theme.t3)
+            }
+            .id(lesson.at)
+            .transition(.opacity)
+            Capsule().fill(Theme.ink(0.12))
+                .frame(width: Theme.s(150), height: 5)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.t1).frame(width: max(5, Theme.s(150) * lesson.progress), height: 5).opacity(lesson.progress > 0 ? 1 : 0)
+                }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    static func name(_ s: HandSign) -> String {
+        switch s.own {
+        case .seven: return L("Three fingertips together")
+        case .nine: return L("Hooked finger")
+        case nil: break
+        }
+        if s.pinch { return L("OK sign") }
+        switch s.fingers {
+        case 0: return L("Fist")
+        case 0b00001: return L("Thumb up")
+        case 0b00010: return L("One")
+        case 0b00110: return L("Two")
+        case 0b01110: return L("Three")
+        case 0b11110: return L("Four")
+        case 0b11111: return L("Five")
+        case 0b10001: return L("Thumb and little finger")
+        case 0b00011: return L("Thumb and index finger")
+        default: return L("Horns")
         }
     }
 }

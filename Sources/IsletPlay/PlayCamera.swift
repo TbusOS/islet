@@ -36,6 +36,9 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var lastFrame = 0.0
     private var film: Task<Void, Never>?
 
+    /// What it knows about this person's hand
+    public func use(_ memory: HandMemory) { work.async { self.mirror.memory = memory } }
+
     /// Cameras to choose from, the computer's own first. Looking at the list switches nothing on, not even an iPhone
     public static func choices() -> [Choice] {
         #if os(macOS)
@@ -101,7 +104,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     guard self.wake() else { throw Failure.models }
                     try self.open(device)
                     self.report = report
-                    self.mirror = MirrorReader()
+                    self.mirror = MirrorReader(memory: self.mirror.memory)
                     self.session.startRunning()
                     done.resume()
                 } catch {
@@ -217,7 +220,7 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     /// Tests: a film instead of the camera, at its own speed, through the same path. The camera stays off
     public func play(film url: URL, loop: Bool = false, failed: @escaping @Sendable () -> Void = {},
                      report: @escaping @Sendable (MirrorState, Timing) -> Void) {
-        work.async { self.report = report; self.mirror = MirrorReader() }
+        work.async { self.report = report; self.mirror = MirrorReader(memory: self.mirror.memory) }
         film = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self, self.work.sync(execute: { self.wake() }) else { return failed() }
             // Kept here: a track only points at its asset weakly

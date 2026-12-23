@@ -50,6 +50,23 @@ struct EmptyStage: View {
                         .offset(x: at.x, y: at.y - 40)
                         .transition(Motion.reduced ? .opacity : .scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
                 }
+                if let says = brain.says {
+                    // Between the score and the top of its head
+                    let seat = PlayBrain.seat(geo.size, 1)
+                    GameWords(says: says)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Theme.s(70))
+                        .offset(y: max(geo.size.height * 0.035 + Theme.s(46), seat.ground.y - 106 * seat.unit - Theme.s(70)))
+                        .allowsHitTesting(false)
+                }
+                if let lesson = brain.lesson {
+                    let seat = PlayBrain.seat(geo.size, 1)
+                    LessonWords(lesson: lesson)
+                        .frame(maxWidth: .infinity)
+                        .offset(y: max(geo.size.height * 0.05, seat.ground.y - 112 * seat.unit - Theme.s(60)))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
                 if let match = brain.match {
                     ScorePill(brain: brain, match: match)
                         .frame(maxWidth: .infinity)
@@ -75,6 +92,8 @@ struct EmptyStage: View {
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.3), value: brain.camera == .off)
             .animation(Motion.reduced ? nil : .spring(duration: 0.35), value: brain.bubble)
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.25), value: brain.match)
+            .animation(Motion.reduced ? nil : .spring(duration: 0.18), value: brain.says)
+            .animation(Motion.reduced ? nil : .easeOut(duration: 0.15), value: brain.lesson)
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.25), value: brain.choosing)
         }
         .onDisappear { brain.leave() }

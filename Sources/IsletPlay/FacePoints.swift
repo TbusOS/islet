@@ -17,6 +17,8 @@ final class FaceTracker {
     private var last: TurnedBox?
     /// Where it was lost, and for how many frames. The general search doesn't find faces tipped far to the side
     private var lost: (box: TurnedBox, frames: Int)?
+    /// Above 0: the tongue was out within the last pictures
+    private var licking = 0
 
     init?() {
         let how = MLModelConfiguration()
@@ -59,14 +61,64 @@ final class FaceTracker {
         }
         lost = nil
         // A head that moved far since the last frame was cut out crooked: once more, straight
-        var next = Self.box(p)
+        var next = Self.box(p), whole = true
         for _ in 0 ..< 2 where abs(next.turn - box.turn) > 0.12 || (next.center - box.center).length > box.side * 0.08 || abs(next.side / box.side - 1) > 0.15 {
-            guard let again = locate(image, next) else { break }
+            guard let again = locate(image, next) else { whole = false; break }
             (box, p) = (next, again)
             next = Self.box(p)
         }
         last = next
-        return face(p, size)
+        guard var f = face(p, size) else { return nil }
+        // The piece that was read last is still there: the one these points were found in
+        if whole {
+            if let out = tongue(p, box) { (f.tongue, f.tongueX) = (out.far, out.x) }
+            licking = f.tongue > 0 ? 8 : max(0, licking - 1)
+        }
+        return f
+    }
+
+    /// None of the models knows tongues. But between the lips an open mouth is dark, teeth are paler than the skin, and a
+    /// tongue is neither: as bright as this person's own skin, and redder. Limits in DESIGN.md §33
+    private func tongue(_ p: [SIMD3<Double>], _ box: TurnedBox) -> (far: CGFloat, x: CGFloat)? {
+        func at(_ i: Int) -> CGPoint {
+            let q = CGPoint(x: p[i].x - box.center.x, y: p[i].y - box.center.y), c = cos(-box.turn), s = sin(-box.turn)
+            return CGPoint(x: ((q.x * c - q.y * s) / box.side + 0.5) * 256, y: ((q.x * s + q.y * c) / box.side + 0.5) * 256)
+        }
+        let a = at(61), b = at(291), wide = abs(b.x - a.x), middle = (a.x + b.x) / 2, top = at(13).y, low = at(14).y
+        let open = (low - top) / max(1, abs(at(308).x - at(78).x))
+        guard open > 0.2, wide > 8, low - top > 3 else { return nil }
+        return points.pixels { px, row in
+            func colour(_ x: CGFloat, _ y: CGFloat) -> (r: CGFloat, g: CGFloat, all: CGFloat) {
+                let q = px + min(255, max(0, Int(y.rounded()))) * row + min(255, max(0, Int(x.rounded()))) * 4
+                return (CGFloat(q[2]), CGFloat(q[1]), (CGFloat(q[0]) + CGFloat(q[1]) + CGFloat(q[2])) / 3)
+            }
+            func median(_ v: [CGFloat]) -> CGFloat { v.sorted()[v.count / 2] }
+            // Cheeks and chin
+            let skin = [205, 425, 50, 280, 199].flatMap { i in [-3, 0, 3].map { colour(at(i).x + $0, at(i).y) } }
+            let light = max(8, median(skin.map(\.all))), usual = log((median(skin.map(\.r)) + 8) / (median(skin.map(\.g)) + 8))
+            var bright: [CGFloat] = [], red: [CGFloat] = [], weight: CGFloat = 0, side: CGFloat = 0
+            for i in 0 ..< 10 {
+                let y = top + (low - top) * (0.08 + 0.84 * CGFloat(i) / 9)
+                for k in -5 ... 5 {
+                    let c = colour(middle + wide * 0.08 * CGFloat(k), y), l = c.all / light
+                    // Which side the bright part is on, across the whole mouth; the rest only from its middle
+                    weight += max(0, l - 0.4)
+                    side += max(0, l - 0.4) * CGFloat(k) / 5
+                    if abs(k) < 3 {
+                        bright.append(l)
+                        red.append(log((c.r + 8) / (c.g + 8)) - usual)
+                    }
+                }
+            }
+            let n = CGFloat(bright.count), l = median(bright), r = median(red)
+            let dark = CGFloat(bright.filter { $0 < 0.5 }.count) / n, pale = CGFloat(red.filter { $0 < -0.02 }.count) / n
+            // Only its tip, between lips that are hardly open: the shadow around it counts for a lot. It has to be seen clearly
+            // once, and may stay after that
+            let tip = licking > 0 && open < 0.45
+            guard l > (tip ? 0.42 : 0.52), dark < (tip ? 0.65 : 0.48), l > bright.sorted()[Int(n * 0.9)] * (tip ? 0.5 : 0.6), r > 0.02, pale < (open > 0.75 ? 0.22 : 0.10) else { return (0, 0) }
+            // Mirror coordinates: the picture's left is the mirror's right
+            return (clamp(open / 0.7, 0.35, 1), -side / max(0.1, weight))
+        }
     }
 
     private func locate(_ image: CVPixelBuffer, _ box: TurnedBox) -> [SIMD3<Double>]? {

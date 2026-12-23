@@ -7,7 +7,7 @@ another Mac. The sessions keep running on that Mac (the "host"); islet shows
 their live terminal screens, lets you type into them, and tells you when one
 needs you. Close the laptop, open it again, and the sessions are still there.
 
-It is an early version (0.5). Download it from the
+It is an early version (0.6). Download it from the
 [Releases](https://github.com/TbusOS/islet/releases) page (Apple silicon Mac,
 macOS 26). Look around with made-up sessions first, or connect your own Mac. You
 can also [build it from source](#build-from-source).
@@ -49,18 +49,26 @@ it around, throw it; click it and it does a trick. You can give it a name.
 ![The home page: the islander in the middle of an empty window](screenshots/en-home.png)
 
 **Play with It** turns the Mac's camera on, and it copies you: tilting and
-turning your head, blinking, where you look, opening your mouth, waving, and
-hand signs with all five fingers. The first time it sees a sign it has to
-think; after that it knows it. Play as long as you like. The camera is off
-until you click that button. Pictures are analyzed on your Mac, by Apple's
+turning your head, blinking, where you look, opening your mouth, sticking out
+your tongue, waving, and hand signs with all five fingers. The first time it
+sees a sign it has to think; after that it knows it. Play as long as you like.
+The camera is off until you click that button. Pictures are analyzed on your Mac, by Apple's
 Vision framework and three small models that come with the app, and are never
 saved or sent anywhere. The camera turns itself off after a minute with nobody in front of it, or when you leave the page
 or lock the screen.
 
-**Rock paper scissors:** shake your fist twice and show your hand on the third
-stroke. The islander has made up its mind before it sees yours, so it never
-cheats, but it does remember your habits and gets harder to beat. It is also in
-the menu when you right-click the islander, and works without the camera. Hold
+**Teach It Your Hand:** it shows 13 signs, you copy each one, and in about 40
+seconds it has learned how your hand looks. It then checks itself: what it
+learned is only used for signs it could not read before. It keeps numbers
+about your finger joints, on your Mac, no pictures. *Forget What It Learned*
+deletes them.
+
+**Rock paper scissors:** click the button, or hold up a fist until the islander
+asks, and keep holding it. It counts "rock, paper, scissors", and you show your
+hand on the third word. The islander has made up its mind before it sees yours,
+so it never cheats, but it does remember your habits and gets harder to beat.
+Make a fist for the next round, wave to stop. It also works without the camera:
+right-click the islander. Hold
 your palm up to the camera for a **high five**, or hold your hand out to
 **shake hands**: its hand comes out of the window towards you.
 

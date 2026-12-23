@@ -2,13 +2,14 @@ import Foundation
 
 /// What makes this islander somebody's own: its name, the gestures it worked out, how its person plays. Kept on the device;
 /// the same bundle can move with it to another device of the same person (docs/IOS.md §2).
-/// Finger combinations and counts only: no pictures, nothing about how anyone looks
+/// Finger combinations and counts; once somebody has taught it their hand, how its joints lie in each gesture too. No pictures
 public struct Keepsake: Codable, Equatable, Sendable {
     public var name: String?
     /// The name was asked for once, and declined
     public var asked = false
     public var learned: Set<Int> = [HandSign.open.lesson]
     public var rival = Rival()
+    public var hand = HandMemory()
 
     public static let nameLength = 12
 
@@ -21,13 +22,14 @@ public struct Keepsake: Codable, Equatable, Sendable {
     }
 
     // The keys the Mac app has used since 0.3
-    private enum Key { static let learned = "play.learnedGestures.2", name = "play.name", asked = "play.nameAsked", rival = "play.rival" }
+    private enum Key { static let learned = "play.learnedGestures.2", name = "play.name", asked = "play.nameAsked", rival = "play.rival", hand = "play.hand" }
 
     public init(from store: UserDefaults) {
         name = store.string(forKey: Key.name)
         asked = store.bool(forKey: Key.asked)
         if let saved = store.array(forKey: Key.learned) as? [Int] { learned.formUnion(saved) }
         if let saved = store.data(forKey: Key.rival), let r = try? JSONDecoder().decode(Rival.self, from: saved) { rival = r }
+        if let saved = store.data(forKey: Key.hand), let h = try? PropertyListDecoder().decode(HandMemory.self, from: saved) { hand = h }
     }
 
     public func save(to store: UserDefaults) {
@@ -35,6 +37,15 @@ public struct Keepsake: Codable, Equatable, Sendable {
         store.set(asked, forKey: Key.asked)
         store.set(learned.sorted(), forKey: Key.learned)
         if let d = try? JSONEncoder().encode(rival) { store.set(d, forKey: Key.rival) }
+        saveHand(to: store)
+    }
+
+    /// Up to about 100 KB, so it is only written when it has changed
+    private func saveHand(to store: UserDefaults) {
+        guard !hand.isEmpty else { return store.removeObject(forKey: Key.hand) }
+        let e = PropertyListEncoder()
+        e.outputFormat = .binary
+        if let d = try? e.encode(hand), d != store.data(forKey: Key.hand) { store.set(d, forKey: Key.hand) }
     }
 }
 
