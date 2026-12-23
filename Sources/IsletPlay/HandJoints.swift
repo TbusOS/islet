@@ -80,6 +80,8 @@ final class HandTracker {
     struct Candidate {
         var box: TurnedBox
         var wrist: CGPoint
+        /// Its size; nil for a guess from the arm
+        var palm: CGFloat?
         /// Vision's word on the side; nil for a guess from the arm
         var side: ScreenSide?
     }
@@ -92,13 +94,25 @@ final class HandTracker {
         var vote: Double = 0
         var age = 0
         var before: CGPoint
+        /// 0...1: how often the general search sees a hand here too. Folds in a shirt look like a hand to the model now and then,
+        /// but the search confirms those in 10 to 17% of the pictures and real hands in 50 to 100%
+        var trust: Double
+        /// `presence`, evened out: 0.93 and more for real hands, 0.55 to 0.86 for folds
+        var sure: Float
+        /// Pictures since it was last seen
+        var lost = 0
     }
 
     private let model: HandJoints
     private var trails: [Trail] = []
+    /// Hands that have just slipped away, by blur or behind something. Found again nearby they are the same hand: whoever watches
+    /// their fingers doesn't have to start over
+    private var gone: [Trail] = []
     private var next = 1
     /// How sure the model has to be that a crop shows a hand
     private let least: Float = 0.55
+    /// Less is enough for one that has been followed for a while
+    private let still: Float = 0.35
 
     init?() {
         guard let m = HandJoints() else { return nil }
@@ -109,17 +123,29 @@ final class HandTracker {
 
     /// Looks where the hands of the last frame were
     func follow(_ image: CVPixelBuffer) {
-        trails = trails.compactMap { t in
-            guard let r = model.read(image, t.box), r.presence > least, let box = TurnedBox(around: r.points) else { return nil }
-            var t = t
-            // A box that jumps in size has slipped off the hand
-            guard box.side < t.box.side * 1.9, box.side > t.box.side * 0.5 else { return nil }
+        gone = gone.compactMap { var t = $0; t.lost += 1; return t.lost > 12 ? nil : t }
+        trails = trails.compactMap { old in
+            var t = old
+            func look(_ at: TurnedBox) -> (HandReading, TurnedBox)? {
+                guard let r = model.read(image, at), r.presence > (old.age > 5 && old.trust > 0.45 ? still : least), let box = TurnedBox(around: r.points),
+                      // A box that jumps in size has slipped off the hand
+                      box.side < old.box.side * 1.9, box.side > old.box.side * 0.5 else { return nil }
+                return (r, box)
+            }
+            // Not where it was heading: once more around where it was, and wider
+            var wider = TurnedBox(around: old.reading.points) ?? old.box
+            wider.side *= 1.35
+            guard let (r, box) = look(old.box) ?? look(wider) else {
+                gone.append(old)
+                return nil
+            }
             t.age += 1
             t.vote = max(-6, min(6, t.vote * 0.97 + Double(r.right - 0.5)))
             // A fast hand: look a bit further on
             let moved = r.points[9] - t.before
             t.before = r.points[9]
             t.reading = r
+            t.sure += (r.presence - t.sure) * 0.15
             t.box = box
             let ahead = moved * 0.6
             if ahead.length < box.side * 0.35 { t.box.center = t.box.center + ahead }
@@ -132,20 +158,39 @@ final class HandTracker {
     }
 
     /// New hands, and the general search's word on the known ones
-    func add(_ found: [Candidate], _ image: CVPixelBuffer) {
+    func add(_ found: [Candidate], _ image: CVPixelBuffer, searched: Bool = true) {
+        var confirmed: Set<Int> = []
+        defer {
+            if searched { for i in trails.indices { trails[i].trust += ((confirmed.contains(trails[i].id) ? 1 : 0) - trails[i].trust) * 0.12 } }
+            trails.removeAll { $0.trust < 0.25 && $0.sure < 0.9 }
+        }
         for c in found {
             if let i = trails.firstIndex(where: { (c.box.center - $0.box.center).length < min(c.box.side, $0.box.side) * 0.28 }) {
+                if c.palm != nil { confirmed.insert(trails[i].id) }
                 if let s = c.side { trails[i].vote = max(-6, min(6, trails[i].vote + Double(s.sign))) }
                 continue
             }
-            guard trails.count < 2, let first = model.read(image, c.box), first.presence > least, var box = TurnedBox(around: first.points) else { continue }
+            guard trails.count < 2, let first = model.read(image, c.box), first.presence > (c.palm == nil ? 0.8 : least), var box = TurnedBox(around: first.points) else { continue }
             var r = first
             // The first box is rough: once more with a good one
             if let again = model.read(image, box), again.presence > least, let b = TurnedBox(around: again.points) { (r, box) = (again, b) }
             guard !trails.contains(where: { Self.same($0.reading.points, r.points) }) else { continue }
             let vote = (c.side.map { Double($0.sign) * 1.5 } ?? 0) + Double(r.right - 0.5)
-            trails.append(Trail(id: next, box: box, reading: r, vote: vote, before: r.points[9]))
-            next += 1
+            // One that slipped away a moment ago, unless it is clearly the other hand
+            let near = gone.indices.filter { i in
+                let g = gone[i]
+                return (g.reading.points[9] - r.points[9]).length < g.box.side * (0.5 + 0.12 * CGFloat(g.lost))
+                    && box.side < g.box.side * 1.8 && box.side > g.box.side * 0.55 && !(vote * g.vote < 0 && abs(vote) > 1 && abs(g.vote) > 2)
+            }.min { (gone[$0].reading.points[9] - r.points[9]).length < (gone[$1].reading.points[9] - r.points[9]).length }
+            if let near {
+                let g = gone.remove(at: near)
+                trails.append(Trail(id: g.id, box: box, reading: r, vote: max(-6, min(6, g.vote + vote)), age: g.age, before: r.points[9], trust: g.trust, sure: g.sure))
+                if c.palm != nil { confirmed.insert(g.id) }
+            } else {
+                trails.append(Trail(id: next, box: box, reading: r, vote: vote, before: r.points[9], trust: c.palm == nil ? 0.4 : 0.6, sure: r.presence))
+                if c.palm != nil { confirmed.insert(next) }
+                next += 1
+            }
         }
     }
 
@@ -156,7 +201,8 @@ final class HandTracker {
 
     /// In mirror coordinates
     func hands(_ size: CGSize) -> [BodyFrame.Hand] {
-        trails.map { t in
+        // One that has only just turned up has to be clear, or seen again
+        trails.filter { $0.sure > 0.9 || $0.age > 2 && $0.trust > 0.5 || $0.age > 12 }.map { t in
             var h = BodyFrame.Hand(points: t.reading.points.map { CGPoint(x: 1 - $0.x / size.width, y: $0.y / size.height) },
                                    side: abs(t.vote) < 0.2 ? nil : t.vote > 0 ? .right : .left, id: t.id, sure: CGFloat(min(1, abs(t.vote) / 2)))
             h.world = t.reading.world.map { SIMD3(-$0.x, $0.y, $0.z) }
@@ -165,5 +211,5 @@ final class HandTracker {
     }
 
     /// Someone else's hands are let go
-    func keep(_ mine: (CGPoint) -> Bool) { trails.removeAll { !mine($0.reading.points[0]) } }
+    func keep(_ mine: (CGPoint, CGFloat) -> Bool) { trails.removeAll { !mine($0.reading.points[0], HandShape.palm($0.reading.points)) } }
 }

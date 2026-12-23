@@ -30,7 +30,7 @@ enum PlayModels {
         return places.lazy.compactMap { $0.flatMap { Bundle(url: $0.appendingPathComponent(name)) } }.first
     }()
 
-    static func url(_ model: String) -> URL? { bundle?.url(forResource: model, withExtension: "mlmodelc") }
+    static func url(_ name: String, _ kind: String = "mlmodelc") -> URL? { bundle?.url(forResource: name, withExtension: kind) }
 }
 
 /// One of the models in `Resources`, with a buffer for the piece of the picture it reads. Use it from one queue

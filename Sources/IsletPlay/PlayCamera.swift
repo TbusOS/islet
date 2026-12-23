@@ -43,7 +43,12 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         #else
         let kinds: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
         #endif
-        return AVCaptureDevice.DiscoverySession(deviceTypes: kinds, mediaType: .video, position: .unspecified).devices.map { d in
+        #if os(macOS)
+        let side = AVCaptureDevice.Position.unspecified
+        #else
+        let side = AVCaptureDevice.Position.front
+        #endif
+        return AVCaptureDevice.DiscoverySession(deviceTypes: kinds, mediaType: .video, position: side).devices.map { d in
             #if os(macOS)
             let phone = d.deviceType == .continuityCamera
             #else
@@ -64,6 +69,14 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     public static func best(_ list: [Shape]) -> Int? {
         list.indices.filter { list[$0].width > list[$0].height && (960...1920).contains(list[$0].width) }
             .max { (min(60, list[$0].rate), -list[$0].width, -list[$0].height) < (min(60, list[$1].rate), -list[$1].width, -list[$1].height) }
+    }
+
+    /// The same for a phone held upright. Its picture is turned by 90°, so a wide format would be a narrow one: the squarest
+    /// one shows most of the raised hands. At least 30 pictures a second, better 60
+    public static func bestUpright(_ list: [Shape]) -> Int? {
+        func rank(_ s: Shape) -> (Double, Double, Int) { (min(60, s.rate), -Double(s.width) / Double(max(1, s.height)), -s.width) }
+        return list.indices.filter { list[$0].width > list[$0].height && (960...1920).contains(list[$0].width) && list[$0].rate >= 30 }
+            .max { rank(list[$0]) < rank(list[$1]) }
     }
 
     /// Asks for permission if it was never asked. True = allowed
@@ -144,7 +157,12 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         let shapes = device.formats.map { f in
             Shape(Int(size(f).width), Int(size(f).height), f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0)
         }
-        if let best = Self.best(shapes).map({ device.formats[$0] }) {
+        #if os(macOS)
+        let choice = Self.best(shapes)
+        #else
+        let choice = Self.bestUpright(shapes)
+        #endif
+        if let best = choice.map({ device.formats[$0] }) {
             try device.lockForConfiguration()
             device.activeFormat = best
             if let r = best.videoSupportedFrameRateRanges.max(by: { $0.maxFrameRate < $1.maxFrameRate }) {
@@ -163,6 +181,16 @@ public final class PlayCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
         #endif
         output.videoSettings = settings
+        #if !os(macOS)
+        // Upright like the phone, and not mirrored: left and right are sorted out later, as on a Mac
+        if let way = output.connection(with: .video) {
+            if way.isVideoRotationAngleSupported(90) { way.videoRotationAngle = 90 }
+            if way.isVideoMirroringSupported {
+                way.automaticallyAdjustsVideoMirroring = false
+                way.isVideoMirrored = false
+            }
+        }
+        #endif
     }
 
     public func captureOutput(_: AVCaptureOutput, didOutput sample: CMSampleBuffer, from _: AVCaptureConnection) {

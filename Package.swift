@@ -15,6 +15,8 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [.macOS("26.0"), .iOS("26.0")],
     products: [
+        // The iPhone app (ios/) takes these two
+        .library(name: "IsletPlay", targets: ["IsletPlay"]),
         .library(name: "IsletKit", targets: ["IsletKit"]),
         .executable(name: "islet-hostd", targets: ["islet-hostd"]),
     ],
@@ -59,7 +61,7 @@ let package = Package(
             name: "IsletPlay",
             path: "Sources/IsletPlay",
             // The hand and face models, already compiled for Core ML
-            resources: [.copy("Resources/HandJoints.mlmodelc"), .copy("Resources/FacePoints.mlmodelc"), .copy("Resources/FaceLooks.mlmodelc")],
+            resources: [.copy("Resources/HandJoints.mlmodelc"), .copy("Resources/FacePoints.mlmodelc"), .copy("Resources/FaceLooks.mlmodelc"), .copy("Resources/Fingers.bin")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(

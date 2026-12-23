@@ -68,6 +68,8 @@ public struct PuppetPose: Equatable, Sendable {
     public var clock: Double = 0
     /// How far the island is widened for walking, 0...1
     public var island: CGFloat = 0
+    /// Degrees it has rolled over as a whole, like an egg on a slope (`tilt` only bends its upper half)
+    public var roll: CGFloat = 0
 
     public init() { left.shape = .open(.left) }
     public func arm(_ s: ScreenSide) -> Arm { s == .left ? left : right }
@@ -90,7 +92,21 @@ public struct Puppet: Sendable {
     /// The caller keeps them between launches; they are only finger combinations
     public var learned: Set<Int> = [HandSign.open.lesson]
 
-    private enum Body: Equatable { case seated, pressed, held, falling, walkingHome }
+    /// How much the ground leans, for a phone in the hand: the sideways part of gravity, -1...1, positive = the right side
+    /// is lower. Always 0 on a Mac
+    public var slope: CGFloat = 0
+    /// How far to either side there is room, from the middle; the hands stay inside, and it bumps into the edge when it slides
+    public var room: CGFloat = 200
+
+    /// Something it can be felt by in the hand
+    public enum Bump: Equatable, Sendable { case land(CGFloat), edge(CGFloat), clap, shown, dizzy }
+    private var bumps: [Bump] = []
+    public mutating func takeBumps() -> [Bump] {
+        defer { bumps = [] }
+        return bumps
+    }
+
+    private enum Body: Equatable { case seated, pressed, held, falling, walkingHome, sliding }
     private var body = Body.seated
     private var clock: Double = 0
     private var started = false
@@ -99,6 +115,12 @@ public struct Puppet: Sendable {
     private var x = Spring(), lift = Spring(), stretch = Spring(1), tilt = Spring(), sprout = Spring()
     private var legs: CGFloat = 0
     private var rise = Spring()
+    private var roll = Spring()
+    /// Rolling, not just sliding; and since when the ground has been level again
+    private var rolling = false
+    private var rolled: CGFloat = 0
+    private var levelSince: Double?
+    private var jolts: [Double] = []
     // Mouse
     private var pressedAt = 0.0
     private var pressPoint = CGPoint.zero
@@ -241,6 +263,7 @@ public struct Puppet: Sendable {
         if clicks.count >= 5 {
             clicks = []
             feel(.dizzy, 2.4)
+            bumps.append(.dizzy)
             return
         }
         switch Int(random() * 4) {
@@ -254,6 +277,29 @@ public struct Puppet: Sendable {
         // Every other click it shows something it has learned, otherwise it waves
         tricksShown += 1
         if tricksShown % 2 == 1, let g = nextTrick() { trick = (g, side, clock) } else { hello = (side, clock) }
+    }
+
+    /// The phone was shaken: one jolt, `side` -1...1 where it threw the islander, `force` about 1 for a firm one.
+    /// Several in a row make it dizzy
+    public mutating func shake(_ side: CGFloat, _ force: CGFloat) {
+        guard body != .held, body != .pressed else { return }
+        asleep = false
+        jolts.removeAll { clock - $0 > 1.6 }
+        jolts.append(clock)
+        if !calm, body != .sliding {
+            let f = clamp(force, 0.4, 1.6)
+            lift.v = max(lift.v, 0) + 70 * f
+            x.v += clamp(side, -1, 1) * 130 * f
+            stretch.v += 2.5 * f
+            body = .falling
+        }
+        if jolts.count >= 5 {
+            jolts = []
+            feel(.dizzy, 2.8)
+            bumps.append(.dizzy)
+        } else if mood != .dizzy {
+            feel(.surprised, 0.5)
+        }
     }
 
     /// The gestures it knows, one after the other; an open hand is no trick
@@ -335,6 +381,9 @@ public struct Puppet: Sendable {
             // Hanging by its middle it swings behind the movement and gets longer when pulled fast
             tiltGoal = clamp(-x.v * 0.09, -42, 42)
             stretchGoal = 1 + clamp(abs(lift.v) * 0.0009 + hypot(x.v, lift.v) * 0.0002, 0, 0.30)
+        case .sliding:
+            lift.step(to: 0, hz: 5, damping: 1, dt)
+            slide(dt, &legsGoal, &tiltGoal)
         case .falling:
             lift.v -= 900 * CGFloat(dt)
             lift.x += lift.v * CGFloat(dt)
@@ -348,13 +397,20 @@ public struct Puppet: Sendable {
                 x.v = 0
                 if !calm { stretch.v -= clamp(hit * 0.022, 0.5, 9) }
                 if hit > 330 { feel(.squeezed, 0.45) }
+                if hit > 90 { bumps.append(.land(clamp(hit / 420, 0.2, 1))) }
                 body = abs(x.x) > 3 ? .walkingHome : .seated
             }
         case .seated, .walkingHome:
             lift.step(to: 0, hz: 5, damping: 1, dt)
         }
 
-        if follows {
+        // The ground leans too much to stay
+        if follows, seen == nil, !calm, duel == nil, abs(slope) > Self.slips {
+            body = .sliding
+            (rolling, rolled, levelSince) = (false, 0, nil)
+            (hello, trick, asleep) = (nil, nil, false)
+            feel(.surprised, 0.6)
+        } else if follows {
             // Where to be: following a standing person, waiting where they left, or home
             var goal: CGFloat = 0, speed: CGFloat = 60
             if let s = seen, s.standing {
@@ -408,6 +464,13 @@ public struct Puppet: Sendable {
         // Leaning over an edge lifts the middle a little, or the face would sink into the island
         pose.lift = lift.x + rise.x * 13 + bob
         pose.stretch = clamp(stretch.x, 0.55, 1.45)
+        if body != .sliding, roll.x != 0 {
+            // Picked up in the middle of a roll: upright again the short way
+            roll.x = roll.x.remainder(dividingBy: 360)
+            roll.step(to: 0, hz: 3, damping: 0.8, dt)
+            if roll.isStill(at: 0, 0.1) { roll = Spring() }
+        }
+        pose.roll = roll.x
         pose.legs = legs
         pose.lift += pose.leanLift
         ease(&pose.island, to: (seen?.standing == true || peekSide != nil || abs(x.x) > 30) ? 1 : 0, 0.25, dt)
@@ -416,6 +479,62 @@ public struct Puppet: Sendable {
         let shove = -(x.v * 0.10) - tilt.v * 0.03 - pose.tilt * 0.25
         sprout.step(to: calm ? 0 : clamp(shove, -45, 45), hz: 2.3, damping: 0.25, dt)
         pose.sprout = sprout.x
+    }
+
+    /// About 12°: from here on it slips; about 30°: it falls over and rolls
+    static let slips: CGFloat = 0.21, falls: CGFloat = 0.50
+    /// Half its width: it rolls on that
+    static let girth: CGFloat = 35
+
+    private mutating func slide(_ dt: Double, _ legsGoal: inout CGFloat, _ tiltGoal: inout CGFloat) {
+        let edge = max(10, room - Self.girth - 1)
+        if abs(slope) > Self.falls { rolling = true }
+        // Feet hold a little, a rolling egg hardly at all
+        let grip = rolling ? 0.04 : 0.13
+        let push = abs(slope) > grip ? slope - (slope > 0 ? grip : -grip) : 0
+        x.v += push * 620 * CGFloat(dt)
+        x.v *= CGFloat(exp(-dt * (push == 0 ? (rolling ? 2.6 : 9) : 0.9)))
+        let before = x.x
+        x.x += x.v * CGFloat(dt)
+        if abs(x.x) > edge {
+            let hit = abs(x.v)
+            x.x = x.x > 0 ? edge : -edge
+            x.v = hit > 60 ? -x.v * 0.34 : 0
+            if hit > 60 {
+                stretch.v += clamp(hit * 0.012, 0.5, 5)
+                bumps.append(.edge(clamp(hit / 420, 0.15, 1)))
+                if hit > 200, mood != .dizzy { feel(.squeezed, 0.4) }
+            }
+        }
+        if rolling {
+            let turn = (x.x - before) / Self.girth * 180 / .pi
+            roll.x += turn
+            rolled += abs(turn)
+        } else {
+            legsGoal = 1
+            // It leans against the slope and trips along
+            tiltGoal = clamp(-slope * 70, -26, 26)
+        }
+
+        // Level again: it gets up, and walks home
+        guard abs(slope) < Self.slips * 0.8 else { levelSince = nil; return }
+        let since = levelSince ?? clock
+        levelSince = since
+        guard rolling else {
+            if clock - since > 0.12 { body = .walkingHome }
+            return
+        }
+        guard abs(x.v) < 45, clock - since > 0.35 else { return }
+        let turned = rolled
+        (rolling, rolled) = (false, 0)
+        body = abs(x.x) > 3 ? .walkingHome : .seated
+        lift.v += 60
+        if turned > 200 {
+            feel(.dizzy, 1.8)
+            bumps.append(.dizzy)
+        } else {
+            feel(.happy, 1)
+        }
     }
 
     /// Share of the way to a camera value covered in this step: only evens out the steps between two camera frames
@@ -470,7 +589,7 @@ public struct Puppet: Sendable {
                     // Shaking: up and down together
                     let shake = m.kind == .shake && m.met != nil ? clamp((h.at.y - m.height) * 60, -16, 16) : 0
                     // Close things shift the other way when the person moves their head
-                    let front = CGPoint(x: 50 + s * (m.kind == .five ? 82 : 50) - (seen?.x.value ?? 0) * 22, y: (m.kind == .five ? 106 : 80) + shake)
+                    let front = CGPoint(x: 50 + s * min(m.kind == .five ? 82 : 50, room - 43) - (seen?.x.value ?? 0) * 22, y: (m.kind == .five ? 106 : 80) + shake)
                     goal = goal + (front - goal) * near
                 } else {
                     shape = watch(h, side, &a, dt)
@@ -509,6 +628,11 @@ public struct Puppet: Sendable {
                 } else if body == .falling, lift.x > 14 {
                     out = 1
                     goal = CGPoint(x: 50 + s * 44, y: 34)
+                } else if body == .sliding, !rolling {
+                    // Arms out for balance, paddling
+                    out = 1
+                    let flap = sin(clock * 13 + (side == .left ? 0 : .pi)) * 9
+                    goal = CGPoint(x: 50 + s * 50, y: 58 + flap - s * slope * 26)
                 } else if let g = trick, g.side == side {
                     if clock - g.from < 2.2 {
                         out = 1
@@ -603,6 +727,7 @@ public struct Puppet: Sendable {
         a.target = clean
         showing[side] = sign
         copied += 1
+        diary.append("手势 \(side == .left ? "左" : "右") \(String(sign.fingers, radix: 2))\(sign.pinch ? "捏" : "") \(known ? "会" : "新")") // l10n-ignore: log only
         if sign.lesson == asks {
             // The person did the one it asked for
             asks = nil
@@ -624,7 +749,7 @@ public struct Puppet: Sendable {
 
     /// One stroke of its own beat, seconds
     static let pace = 0.42
-    private static let verdict = 1.7, pause = 5.0
+    private static let verdict = 1.7
 
     /// The order in which it plays differs from launch to launch
     public mutating func shuffle(_ seed: UInt64) { dice = seed | 1 }
@@ -660,7 +785,13 @@ public struct Puppet: Sendable {
         handsDownSince = clock
     }
 
+    /// A game that came out of nowhere and stayed at one round was no game: for a minute it takes more to start one
+    private var waryUntil = -1.0
+    private var invited = false
+
     public mutating func endGame(_ why: String) {
+        if let m = match, !invited, m.yours + m.its + m.draws < 2 { waryUntil = clock + 60 }
+        invited = false
         if let m = match { diary.append("猜拳结束（\(why)）你 \(m.yours) 它 \(m.its) 平 \(m.draws)") } // l10n-ignore: log only
         (match, duel, offers) = (nil, nil, false)
         rival.rest()
@@ -680,19 +811,48 @@ public struct Puppet: Sendable {
                     wavesSaw = m.waves
                     if match != nil { endGame("挥手") } // l10n-ignore: log only
                 }
-                games.playing = match != nil || offers
+                games.warm = match != nil || offers
+                games.wary = clock < waryUntil
                 for e in games.read(m) { hear(e, m) }
+                diary += games.takeNotes()
+                tally(m)
             }
         }
         if offers, let at = offeredAt, clock - at > 6, duel == nil { offers = false }
         if let r = duel {
             if let theirs = r.picked, r.over == nil {
-                if clock - r.from > Self.pace * 2.5 { duel!.shown = true }
+                if clock - r.from > Self.pace * 2.5 { duel!.shown = true; bumps.append(.shown) }
                 if clock - r.from > Self.pace * 2.8 { settle(theirs) }
             }
             if let over = r.over, clock - over > Self.verdict { duel = nil }
         }
-        if match != nil, duel == nil, clock - lastRound > Self.pause { endGame("没有再晃") } // l10n-ignore: log only
+        // Whoever has played a few rounds may talk or laugh in between
+        let pause = (match.map { $0.yours + $0.its + $0.draws } ?? 0) > 1 ? 8.0 : 5.0
+        if match != nil, duel == nil, clock - lastRound > pause { endGame("没有再晃") } // l10n-ignore: log only
+    }
+
+    private struct Tally { var from = 0.0, frames = 0, faces = 0, hands = 0, undecided = 0, changes = 0; var last: [ScreenSide: HandSign] = [:] }
+    private var tallied = Tally()
+
+    /// Once a minute a line on how well it sees: numbers only, for finding out why something isn't recognised
+    private mutating func tally(_ m: MirrorState) {
+        if tallied.frames == 0 { tallied.from = clock }
+        // Nobody may be reading the diary
+        if diary.count > 300 { diary.removeFirst(150) }
+        tallied.frames += 1
+        if m.present { tallied.faces += 1 }
+        let hands = ScreenSide.allCases.filter { m.hand($0)?.shape != nil && m.hand($0)?.seen == m.time }
+        if !hands.isEmpty { tallied.hands += 1 }
+        for s in hands {
+            guard let sign = m.hand(s)?.sign else { tallied.undecided += 1; continue }
+            if let last = tallied.last[s], last != sign { tallied.changes += 1 }
+            tallied.last[s] = sign
+        }
+        guard clock - tallied.from > 60 else { return }
+        let n = Double(tallied.frames), t = clock - tallied.from
+        func share(_ v: Int) -> Int { Int((100 * Double(v) / n).rounded()) }
+        diary.append("看得怎样：\(Int(n / t)) 帧/秒，有人 \(share(tallied.faces))%，有手 \(share(tallied.hands))%，手势没定 \(share(tallied.undecided))%，换手势 \(tallied.changes) 次，会的手势 \(learned.count)") // l10n-ignore: log only
+        tallied = Tally()
     }
 
     private mutating func hear(_ e: HandGames.Event, _ m: MirrorState) {
@@ -705,8 +865,10 @@ public struct Puppet: Sendable {
             duel?.strokes = n
         case .last:
             duel?.shown = true
+            bumps.append(.shown)
             lastRound = clock
         case let .thrown(theirs, _):
+            if offers { invited = true }
             offers = false
             settle(theirs)
         case .off:
@@ -719,6 +881,7 @@ public struct Puppet: Sendable {
             meeting?.met = clock
             meeting?.height = m.hand(side)?.at.y ?? 0
             arms[side]!.clapAt = clock
+            bumps.append(.clap)
             feel(.happy, 1.3)
             if !calm {
                 arms[side]!.pop.v += 7

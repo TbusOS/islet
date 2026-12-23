@@ -139,6 +139,12 @@ public struct MirrorState: Sendable {
         /// Not smoothed: the wrist (as `x` and `y`) and the palm's length in shoulder widths. 0 = the fingers can't be seen
         public var at = CGPoint.zero
         public var size: CGFloat = 0
+        /// The same in the picture's own units (heights of the picture): the wrist and the palm's length. They don't jump when
+        /// the shoulders come into view or go
+        public var spot = CGPoint.zero
+        public var palm: CGFloat = 0
+        /// How far out each finger is in this very picture, 0...1, thumb first; empty = not known
+        public var fingers: [CGFloat] = []
         /// When it was really in the picture. For a moment after that the last values stay, and look like a hand that keeps still
         public var seen: Double = -1
         /// 1 the palm faces the camera, 0 seen from its edge, -1 the back of the hand
@@ -188,6 +194,8 @@ public struct MirrorReader: Sendable {
     private var lastFaceTop: CGFloat = 1
     private var lastFace: Double?
     private var hands: [ScreenSide: HandTrack] = [:]
+    /// The shoulders' width and how far they are below the face, in heights of the face
+    private var build: (wide: CGFloat, below: CGFloat) = (1.5, 1.1)
 
     /// Memory of one hand
     private struct HandTrack {
@@ -332,9 +340,14 @@ public struct MirrorReader: Sendable {
         if let a = f.left.shoulder, let b = f.right.shoulder {
             width = max(0.12, abs(a.x - b.x) * f.aspect)
             middle = (a + b) * 0.5
+            if let face = f.face, abs(face.yaw) < 25 {
+                let now = (wide: width / face.height, below: (middle.y - face.center.y) / face.height)
+                build = (build.wide + (now.wide - build.wide) * 0.1, build.below + (now.below - build.below) * 0.1)
+            }
         } else if let face = f.face {
-            width = max(0.12, face.height * 1.5)
-            middle = CGPoint(x: face.center.x, y: face.center.y + face.height * 1.1)
+            // As this person's shoulders were when they could be seen: nothing jumps when they come and go
+            width = max(0.12, face.height * build.wide)
+            middle = CGPoint(x: face.center.x, y: face.center.y + face.height * build.below)
         } else {
             state.head = nil
             for side in ScreenSide.allCases { dropHand(side, f.time) }
@@ -388,14 +401,16 @@ public struct MirrorReader: Sendable {
         let rel = CGPoint(x: (wrist.x - middle.x) * f.aspect / width, y: (wrist.y - middle.y) / width)
         // Raised: anywhere above the belly. Down again only when clearly lower, so a hand at that height doesn't flicker.
         // A hand whose fingers can be seen may be lower than a bare wrist
-        let limit: CGFloat = (hand == nil ? 0.35 : 0.80) + (state.hand(side) == nil ? 0 : 0.25)
+        let limit: CGFloat = (hand == nil ? 0.35 : 1.20) + (state.hand(side) == nil ? 0 : 0.25)
         guard rel.y < limit else { return dropHand(side, f.time) }
         h.seen = f.time
         var out = MirrorState.Hand()
         out.at = rel
         out.seen = f.time
         if let hand {
-            out.size = HandShape.palm(hand.points.map { CGPoint(x: $0.x * f.aspect, y: $0.y) }) / width
+            out.palm = HandShape.palm(hand.points.map { CGPoint(x: $0.x * f.aspect, y: $0.y) })
+            out.size = out.palm / width
+            out.spot = CGPoint(x: wrist.x * f.aspect, y: wrist.y)
             (out.facing, out.aim, out.thumbUp) = Self.turned(hand.world, side)
         }
         out.x = h.x.add(clamp(rel.x, -2.4, 2.4), f.time)
@@ -412,13 +427,16 @@ public struct MirrorReader: Sendable {
             }
             h.shapeSeen = f.time
             // Each finger is judged on its own and evened out over a few frames: one bad frame changes nothing
-            let read = FingerReading(raw, world: hand.world)
+            let read = FingerReading(raw, world: hand.world, side: hand.side ?? side)
             h.fingers = h.fingers?.mixed(read, 0.4) ?? read
-            // A gesture counts once the same fingers have been out for a moment
+            out.fingers = read.out
+            // A gesture counts once the same fingers have been out for a moment. Until then it is still the one before: a picture that
+            // is misread now and then must not take it away. The thumb is the hardest to see, so on its own it needs longer
             let now = HandSign(h.fingers!, h.shape!, before: h.sign)
             if now != h.guess { (h.guess, h.guessSince) = (now, f.time) }
-            if f.time - h.guessSince >= 0.10 { h.sign = now }
-            out.sign = h.sign == now ? now : nil
+            let thumbOnly = h.sign.map { $0.fingers ^ now.fingers == 1 && $0.pinch == now.pinch } ?? false
+            if f.time - h.guessSince >= (thumbOnly ? 0.2 : 0.10) { h.sign = now }
+            out.sign = h.sign
         } else if f.time - h.shapeSeen > 0.5 {
             (h.shape, h.sign, h.guess, h.fingers) = (nil, nil, nil, nil)
         }

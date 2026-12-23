@@ -41,132 +41,203 @@ public struct HandGames: Sendable {
         case letGo
     }
 
-    /// Someone is playing already: then a new round needs no pause after a false start
-    public var playing = false
+    /// Someone is playing already, or was asked to: then a round needs no more than a stroke and a clear sign
+    public var warm = false
+    /// The last game was one nobody wanted: only the full beat of three starts another
+    public var wary = false
+    /// What was counted and what wasn't, for the log
+    public private(set) var notes: [String] = []
+    public mutating func takeNotes() -> [String] { defer { notes = [] }; return notes }
 
-    private var bobs: [ScreenSide: Bob] = [:]
+    private var beats: [ScreenSide: Beat] = [:]
     private var reaches: [ScreenSide: Reach] = [:]
-    private var quietUntil = 0.0
     private var busy: ScreenSide?
+    private var faceSeen = -9.0
 
     public init() {}
 
     public mutating func read(_ s: MirrorState) -> [Event] {
         var out: [Event] = []
+        if s.hasFace { faceSeen = s.time }
         for side in ScreenSide.allCases {
-            let h = s.hand(side)
-            if busy == nil || busy == side { readBob(side, h, s, &out) }
-            readReach(side, h, s, &out)
+            if busy == nil || busy == side { readBeat(side, sample(side, s), s, &out) }
+            readReach(side, s.hand(side), s, &out)
         }
         return out
     }
 
+    /// This side's hand, if it is really in the picture. A quick fist is easily taken for the other hand: then the one that is
+    /// where this one must be by now
+    private func sample(_ side: ScreenSide, _ s: MirrorState) -> MirrorState.Hand? {
+        func fresh(_ q: ScreenSide) -> MirrorState.Hand? { s.hand(q).flatMap { $0.seen == s.time && $0.palm > 0.01 ? $0 : nil } }
+        if let h = fresh(side) { return h }
+        let other: ScreenSide = side == .left ? .right : .left
+        guard let b = beats[side], !b.hits.isEmpty, beats[other]?.hits.isEmpty != false, let last = b.last, let h = fresh(other) else { return nil }
+        return (h.spot - last.at).length < b.palm * (1 + CGFloat(s.time - last.t) * 14) ? h : nil
+    }
+
     // MARK: The beat: one, two, and the hand is shown
 
-    private struct Bob: Sendable {
-        /// The turning points: the hand's height at the top and at the bottom, in palm lengths
+    /// All of it in picture heights, measured in this person's palms: sitting close, the shoulders are seldom in the picture, and
+    /// whatever is measured from them jumps
+    private struct Beat: Sendable {
+        /// The palm's length lately
+        var palms: [CGFloat] = []
+        var palm: CGFloat = 0
+        /// The turning points
         var top: (t: Double, y: CGFloat)?
         var low: (t: Double, y: CGFloat)?
         var falling = false
-        /// When each stroke hit the bottom
-        var hits: [Double] = []
-        var fists = 0, frames = 0
-        var last: (t: Double, y: CGFloat)?
+        /// When each stroke hit the bottom, and for how many of them the hand was clearly a fist, and the stroke a proper one
+        var hits: [Double] = [], proper = 0
+        /// The four fingers lately, picture by picture
+        var fingers: [(t: Double, v: [CGFloat])] = []
+        var last: (t: Double, at: CGPoint)?
+        var speed: CGFloat = 0
+        /// The quickest it went in this stroke, and in the last one
+        var quickest: CGFloat = 0, pace: CGFloat = 0
         var stillSince: Double?
-        /// The hand opened although the third stroke hadn't begun
-        var openSince: Double?
-        var shown: (sign: Throw, since: Double)?
+        /// The fingers since it has been still
+        var shown: [[CGFloat]] = []
     }
 
-    /// A stroke is at least this long, in palm lengths
-    static let stroke: CGFloat = 0.55
-    static let beat = 0.22 ... 0.95
+    /// A stroke in palm lengths: less is fidgeting, more is an arm that is put down
+    static let stroke: ClosedRange<CGFloat> = 0.5 ... 4.2
+    static let beat = 0.20 ... 1.05
+    /// So little is no change of direction
+    private static let slack: CGFloat = 0.22
 
-    private mutating func readBob(_ side: ScreenSide, _ h: MirrorState.Hand?, _ s: MirrorState, _ out: inout [Event]) {
-        guard let h, h.seen == s.time, h.size > 0.05, s.time > quietUntil else {
+    private mutating func readBeat(_ side: ScreenSide, _ h: MirrorState.Hand?, _ s: MirrorState, _ out: inout [Event]) {
+        let t = s.time
+        guard let h else {
             // Lost for a few pictures (a quick hand is a blur): the beat goes on
-            if let b = bobs[side], let l = b.last, s.time - l.t > 0.35 { end(side, s.time, &out) }
+            if let l = beats[side]?.last, t - l.t > 0.5 { end(side, &out) }
             return
         }
-        var b = bobs[side] ?? Bob()
-        defer { if bobs[side] != nil || b.last != nil { bobs[side] = b } }
-        let y = h.at.y / h.size, t = s.time
-        let speed = b.last.map { abs(y - $0.y) / CGFloat(max(0.001, t - $0.t)) } ?? 0
-        b.last = (t, y)
-        let fist = h.sign.map { $0.fingers >> 1 == 0 } ?? false
-        b.frames += 1
-        if fist { b.fists += 1 }
+        var b = beats[side] ?? Beat()
+        defer { beats[side] = b }
+        b.palms.append(h.palm)
+        if b.palms.count > 15 { b.palms.removeFirst() }
+        b.palm = b.palms.sorted()[b.palms.count / 2]
+        let k = max(0.01, b.palm), y = h.spot.y, four = h.fingers.count == 5 ? Array(h.fingers[1...]) : nil
+        var gap = 0.0
+        if let last = b.last {
+            gap = t - last.t
+            b.speed = (h.spot - last.at).length / k / CGFloat(max(0.001, gap))
+        }
+        let before = b.last
+        b.last = (t, h.spot)
+        b.fingers.removeAll { t - $0.t > 1 }
+        if let four { b.fingers.append((t, four)) }
 
-        // Turning points
         if b.falling {
-            if y > b.low?.y ?? -9 { b.low = (t, y) }
-            if let low = b.low, low.y - y > Self.stroke * 0.35 || (t - low.t > 0.10 && low.y - y > -0.02) {
-                // At the bottom. A stroke, if it was long and quick enough, by a fist
-                b.falling = false
-                let fall = low.y - (b.top?.y ?? low.y), took = low.t - (b.top?.t ?? low.t)
-                let gap = b.hits.last.map { low.t - $0 }
-                let fists = CGFloat(b.fists) / CGFloat(max(1, b.frames))
-                if fall > Self.stroke, took < 0.5, b.hits.count >= 2 || fists > 0.6 {
-                    if let gap, !Self.beat.contains(gap) || !even(b.hits, gap) { b.hits = [] }
-                    let away = s.head.map { (h.at - $0.at).length > $0.height * 0.75 } ?? false
-                    if away, s.hasFace, abs(s.yaw.value) < 35 {
-                        b.hits.append(low.t)
-                        if b.hits.count <= 2 || busy == side {
-                            busy = side
-                            out.append(.bob(b.hits.count, side, beat: gap ?? 0.45))
-                        }
-                    }
-                } else if b.hits.count < 2 {
-                    b.hits = []
-                }
-                b.top = (t, y)
-                (b.fists, b.frames) = (0, 0)
+            // It was lost on the way down and is higher now: the bottom was somewhere in between
+            if gap > 0.05, let before, let low = b.low, y < before.at.y, before.at.y >= low.y {
+                b.low = ((before.t + t) / 2, before.at.y + min(0.3, CGFloat(gap)) * b.quickest * k * 0.25)
             }
+            if y > b.low?.y ?? -9 { b.low = (t, y) }
+            b.quickest = max(b.quickest, b.speed)
+            if let low = b.low, low.y - y > Self.slack * k || (t - low.t > 0.10 && low.y - y > -0.02 * k) { bottom(side, low, s, h, k, &b, &out) }
         } else {
             // A hand that waits at the top starts its stroke when it leaves, not when it got there
-            if let top = b.top, y > top.y + 0.06 {} else { b.top = (t, min(y, b.top?.y ?? y)) }
-            if let top = b.top, y - top.y > Self.stroke * 0.35 {
+            if let top = b.top, y > top.y + 0.06 * k {} else { b.top = (t, min(y, b.top?.y ?? y)) }
+            if let top = b.top, y - top.y > Self.slack * k {
                 b.falling = true
                 b.low = (t, y)
+                b.quickest = b.speed
                 if b.hits.count == 2, busy == side { out.append(.last(side)) }
             }
         }
-
-        // After the third stroke the hand stays, and shows something
-        if speed < 1.6 { b.stillSince = b.stillSince ?? t } else { b.stillSince = nil }
-        if let sign = h.sign.flatMap(Throw.init) {
-            if b.shown?.sign != sign { b.shown = (sign, t) }
-        } else {
-            b.shown = nil
-        }
         guard let hit = b.hits.last else { return }
-        if b.hits.count < 3, !b.falling, h.sign != nil, !fist { b.openSince = b.openSince ?? t } else { b.openSince = nil }
-        let gaveUp = b.openSince.map { t - $0 > 0.25 } ?? false
-        if b.hits.count >= 3, let still = b.stillSince, let shown = b.shown, t - max(still, shown.since) > 0.09, t - hit < 0.8 {
-            out.append(.thrown(shown.sign, side))
-            b = Bob()
-            b.last = (t, y)
-            busy = nil
-        } else if t - hit > 1.0 || gaveUp {
-            let began = b.hits.count >= 2
-            b.hits = []
+
+        // The hand stays, and shows something. How still is still depends on how quick this person's strokes are
+        if b.speed < max(1.2, b.pace * 0.22), !(b.falling && y - (b.top?.y ?? y) > Self.stroke.lowerBound * k) {
+            b.stillSince = b.stillSince ?? t
+            if h.fingers.count == 5 { b.shown.append(Array(h.fingers[1...])) }
+            if b.shown.count > 6 { b.shown.removeFirst() }
+        } else {
+            (b.stillSince, b.shown) = (nil, [])
+        }
+        if let still = b.stillSince, let (sign, clear) = Self.reading(b.shown) {
+            // A fist looks the same before the next stroke: without the full three it has to stay for a while
+            let n = b.hits.count, full = n >= 3 && (warm || b.proper >= (wary ? 3 : 2))
+            let wait: Double? = if full { clear ? 0.09 : 0.25 } else if sign != .rock, clear, warm || n >= 2 && b.proper >= 2 && !wary && t - hit < 0.75 { warm ? 0.12 : 0.18 } else if sign == .rock, warm, n >= 2 { 0.42 } else { nil }
+            if let wait, t - still >= wait {
+                notes.append("出\(sign) \(n) 下 停 \(Self.f(t - still))\(clear ? "" : " 不太清楚")") // l10n-ignore: log only
+                out.append(.thrown(sign, side))
+                let palms = b.palms
+                b = Beat()
+                (b.palms, b.last) = (palms, (t, h.spot))
+                b.palm = k
+                busy = nil
+                return
+            }
+        }
+        if t - hit > 1.25 {
+            notes.append("\(b.hits.count) 下以后没有下文 手指 \(h.fingers.map { Self.f(Double($0)) }.joined(separator: "/"))") // l10n-ignore: log only
+            (b.hits, b.proper) = ([], 0)
             if busy == side {
                 busy = nil
                 out.append(.off)
             }
-            if began, !playing { quietUntil = t + 60 }
         }
+    }
+
+    /// At the bottom. A stroke, if it was long and quick enough, by a fist
+    private mutating func bottom(_ side: ScreenSide, _ low: (t: Double, y: CGFloat), _ s: MirrorState, _ h: MirrorState.Hand, _ k: CGFloat, _ b: inout Beat, _ out: inout [Event]) {
+        b.falling = false
+        let top = b.top ?? low, fall = (low.y - top.y) / k, took = low.t - top.t
+        b.top = (s.time, h.spot.y)
+        // Small movements between two strokes are nothing, and end nothing
+        guard Self.stroke.contains(fall), took < 0.65 else { return }
+        // The last third is when the hand opens
+        let early = b.fingers.filter { $0.t > top.t - 0.12 && $0.t < top.t + took * 0.67 + 0.02 }.map(\.v)
+        // One finger that is out most of the way makes it a pointing hand, not a fist
+        let fist = early.isEmpty ? 0.5 : 1 - (0 ..< 4).map { i in early.reduce(0) { $0 + $1[i] } / CGFloat(early.count) }.max()!
+        let away = s.head.map { (h.at - $0.at).length > $0.height * 0.75 } ?? false
+        let looks = s.time - faceSeen < 0.5 && abs(s.yaw.value) < 40
+        let gap = b.hits.last.map { low.t - $0 }
+        let steady = gap.map { g in Self.beat.contains(g) && even(b.hits, g) } ?? true
+        // The first one, and without an invitation the second one, by a fist. After that the hand may be open already
+        let byFist = fist > 0.45 || b.hits.count >= (warm ? 1 : 2)
+        guard away, looks, byFist else {
+            if fist > 0.3, !b.hits.isEmpty || fist > 0.45 { notes.append("不算：握拳 \(Self.f(Double(fist))) 离头\(away ? "够远" : "太近") \(looks ? "" : "没看镜头 ")落 \(Self.f(Double(fall)))") } // l10n-ignore: log only
+            if !byFist, b.hits.count < 2 { (b.hits, b.proper) = ([], 0) }
+            return
+        }
+        if !steady { (b.hits, b.proper) = ([], 0) }
+        b.hits.append(low.t)
+        if fist > 0.62, fall > 0.7, gap ?? 0 < 0.9 { b.proper += 1 }
+        b.pace = b.quickest
+        notes.append("第 \(b.hits.count) 下 落 \(Self.f(Double(fall))) 掌 用 \(Self.f(took)) 隔 \(Self.f(gap ?? 0)) 握拳 \(Self.f(Double(fist)))") // l10n-ignore: log only
+        busy = side
+        out.append(.bob(b.hits.count, side, beat: steady ? gap ?? 0.45 : 0.45))
+    }
+
+    private static func f(_ v: Double) -> String { String(format: "%.2f", v) }
+
+    /// Which of the three it is most likely, from the four fingers over a few pictures; `clear` = none of the others comes near.
+    /// Only three signs are possible here, so one misread finger doesn't matter
+    static func reading(_ shown: [[CGFloat]]) -> (Throw, clear: Bool)? {
+        guard shown.count >= 3 else { return nil }
+        let v = (0 ..< 4).map { i in shown.reduce(0) { $0 + $1[i] } / CGFloat(shown.count) }
+        let off = Throw.allCases.map { sign -> CGFloat in
+            let want: [CGFloat] = switch sign { case .rock: [0, 0, 0, 0]; case .scissors: [1, 1, 0, 0]; case .paper: [1, 1, 1, 1] }
+            return zip(v, want).reduce(0) { $0 + abs($1.0 - $1.1) }
+        }
+        let best = off.indices.min { off[$0] < off[$1] }!, next = off.indices.filter { $0 != best }.map { off[$0] }.min()!
+        return (Throw(rawValue: best)!, off[best] < 1.1 && next - off[best] > 0.8)
     }
 
     private func even(_ hits: [Double], _ gap: Double) -> Bool {
         guard hits.count >= 2 else { return true }
         let before = hits[hits.count - 1] - hits[hits.count - 2]
-        return gap / before < 1.8 && before / gap < 1.8
+        return gap / before < 2.2 && before / gap < 2.2
     }
 
-    private mutating func end(_ side: ScreenSide, _ t: Double, _ out: inout [Event]) {
-        if let b = bobs[side], b.hits.count >= 2, !playing { quietUntil = t + 60 }
-        bobs[side] = nil
+    private mutating func end(_ side: ScreenSide, _ out: inout [Event]) {
+        if let n = beats[side]?.hits.count, n > 0 { notes.append("\(n) 下以后看不见手了") } // l10n-ignore: log only
+        beats[side] = nil
         if busy == side {
             busy = nil
             out.append(.off)
@@ -188,8 +259,9 @@ public struct HandGames: Sendable {
 
     /// What a hand would be, if it came closer. In between is nothing
     public static func offer(_ h: MirrorState.Hand) -> Touch? {
-        guard let g = h.sign, g.fingers >> 1 == 0b1111 else { return nil }
-        if h.facing > 0.75, h.aim < 0.75 { return .five }
+        guard let g = h.sign, g.fingers >> 1 & 0b0111 == 0b0111 else { return nil }
+        if h.facing > 0.75, h.aim < 0.75 { return g.fingers >> 1 == 0b1111 ? .five : nil }
+        // Seen from the front, the little finger of a hand held out sideways is behind the others
         return abs(h.facing) < 0.55 && h.aim > 0.55 && h.thumbUp ? .shake : nil
     }
 
@@ -210,11 +282,13 @@ public struct HandGames: Sendable {
         guard let head = s.head else { return }
         let near = h.size / max(0.05, head.height)
         r.sizes.removeAll { t - $0.t > 0.9 }
-        r.sizes.append((t, near, h.at))
         let kind = Self.offer(h)
+        // Only a hand that is open already can come closer: one that opens looks bigger as well. Fingers held out to shake hands
+        // point at the camera and can't be told so well
+        if kind != .shake, h.fingers.count == 5, h.fingers[1...].min()! < 0.5 { r.sizes = [] } else { r.sizes.append((t, near, h.at)) }
         let small = r.sizes.map(\.v).min() ?? near, grown = near / max(0.01, small)
         if r.kind == nil {
-            guard let kind, s.hasFace, bobs[side]?.hits.isEmpty != false, grown > 1.12, near > (kind == .five ? 0.55 : 0.42) else { return }
+            guard let kind, s.hasFace, beats[side]?.hits.isEmpty != false, grown > 1.12, near > (kind == .five ? 0.55 : 0.42) else { return }
             (r.kind, r.since, r.from) = (kind, t, small)
         }
         let progress = clamp((near / max(0.01, r.from) - 1) / (Self.closer - 1), 0, 1)

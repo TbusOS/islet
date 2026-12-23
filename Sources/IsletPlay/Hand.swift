@@ -126,32 +126,35 @@ public struct FingerReading: Equatable, Sendable {
     public var out: [CGFloat]
     public var ring: CGFloat
 
-    /// `world` = the same joints in space, if known
-    public init(_ h: HandShape, world: [SIMD3<Float>] = []) {
+    /// `world` = the same joints in space, if known: then the trained reader decides. With the picture alone, two measures per
+    /// finger have to do
+    public init(_ h: HandShape, world: [SIMD3<Float>] = [], side: ScreenSide = .right) {
         let p = h.points, k = max(0.01, HandShape.palm(p))
         func unit(_ v: CGPoint) -> CGPoint { v * (1 / max(0.0001, v.length)) }
         func along(_ v: CGPoint, _ way: CGPoint) -> CGFloat { v.x * way.x + v.y * way.y }
         func sure(_ s: CGFloat) -> CGFloat { clamp(0.5 + s * 0.5, 0, 1) }
         // The thumb: away from the ring finger's middle joint, where it lies when folded, and beside the palm, not across it
         let across = unit(p[5] - p[17])
-        out = [sure(((p[4] - p[14]).length / k - 0.90) / 0.7 + (along(p[4] - p[5], across) / k - 0.24) / 0.7)]
+        let thumb = ((p[4] - p[14]).length / k - 0.90) / 0.7 + (along(p[4] - p[5], across) / k - 0.24) / 0.7
+        ring = clamp(0.5 + (0.42 - (p[4] - p[8]).length / k) / 0.3, 0, 1)
+        if let v = FingerNet.shared?.read(h, world, side) {
+            // The limits come from 3,000 labelled photos, tested on 6,000 of other people (DESIGN.md §31)
+            func out(_ i: Int, _ limit: Float) -> CGFloat { CGFloat(1 / (1 + exp(-(v[i] - limit) / 1.6))) }
+            let others = [out(1, 0.9), out(2, 2.8), out(3, 5.15), out(4, 4.1)]
+            // A thumb beside a fist belongs to the fist; beside four fingers it is as much out as they are
+            let open = clamp((others.min()! - 0.35) / 0.3, 0, 1)
+            self.out = [out(0, -2.78) * open + sure(thumb - 0.14) * (1 - open)] + others
+            return
+        }
+        out = [sure(thumb)]
         // The others: the tip further from the wrist than the middle joint, and well beyond the knuckle
         let further: [CGFloat] = [0.10, 0.22, 0.18, 0.25], beyond: [CGFloat] = [0.38, 0.50, 0.48, 0.48]
         for f in 1 ... 4 {
             let base = h.joint(f, 0), tip = h.joint(f, 3)
             let a = ((tip - p[0]).length - (h.joint(f, 1) - p[0]).length) / k - further[f - 1]
             let b = along(tip - base, unit(base - p[0])) / k - beyond[f - 1]
-            var s = a / 0.5 + b / 0.7
-            // A finger that points at the camera is short in the picture and looks folded. In space the tip is 1.4 to 1.8
-            // times as far from the wrist as the knuckle; folded fingers stay under 1.2
-            if world.count == HandShape.count {
-                let q = f * 4 + 1, far = distance(world[q + 3], world[0]) / max(0.001, distance(world[q], world[0]))
-                let way = world[q + 3] - world[q]
-                if -way.z > 0.72 * length(way) { s = max(s, CGFloat(far - 1.34) / 0.2) }
-            }
-            out.append(sure(s))
+            out.append(sure(a / 0.5 + b / 0.7))
         }
-        ring = clamp(0.5 + (0.42 - (p[4] - p[8]).length / k) / 0.3, 0, 1)
     }
 
     func mixed(_ b: FingerReading, _ k: CGFloat) -> FingerReading {
@@ -177,7 +180,7 @@ public struct HandSign: Equatable, Hashable, Sendable {
     public init(_ h: HandShape) { self.init(FingerReading(h), h) }
 
     /// `before` = what this hand was a moment ago: a finger has to move clearly before it counts as changed
-    init(_ f: FingerReading, _ h: HandShape, before: HandSign? = nil) {
+    public init(_ f: FingerReading, _ h: HandShape, before: HandSign? = nil) {
         var bits: UInt8 = 0
         for i in 0 ..< 5 {
             let was = before.map { $0.fingers & (1 << UInt8(i)) != 0 }

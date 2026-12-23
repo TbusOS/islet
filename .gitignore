@@ -4,3 +4,6 @@ build/
 vendor/
 spike/
 logs/
+xcuserdata/
+DerivedData/
+ios/**/project.xcworkspace/

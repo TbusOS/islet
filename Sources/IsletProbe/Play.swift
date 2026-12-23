@@ -406,6 +406,8 @@ func selfTestPlay() {
         check("play-nonsense", bad == 0, "48 s of random input: \(bad) broken frames")
     }
     selfTestGames()
+    selfTestHands()
+    selfTestPhone()
 }
 
 /// Rock paper scissors, high five, handshake (DESIGN.md §30)
@@ -487,7 +489,7 @@ private func selfTestGames() {
         let others: [(String, (Double) -> BodyFrame)] = [
             ("one stroke", { throwing($0, 1, [], strokes: 1) }),
             ("two strokes", { throwing($0, 1, [], strokes: 2) }),
-            ("two, then open", { throwing($0, 1, [0, 1, 2, 3, 4], strokes: 2) }),
+            ("two, then rock", { throwing($0, 1, [], strokes: 2) }),
             ("small strokes", { throwing($0, 1, [], strokes: 6, deep: 0.05) }),
             ("slow strokes", { throwing($0, 1, [], beat: 1.4, strokes: 4) }),
             ("beside the face", { throwing($0, 1, [], strokes: 4, at: near) }),
@@ -503,14 +505,16 @@ private func selfTestGames() {
             if any { started.append(name) }
         }
         check("play-rps-calm", started.isEmpty, started.isEmpty ? "\(others.count) other ways of moving a hand: no game" : "started by: \(started.joined(separator: ", "))")
-        // After a false start it doesn't try again for a minute
-        var r = Rehearsal(delay: 0.09), early = false
-        r.run(6, { throwing($0, 1, [], strokes: 2) })
-        r.run(20, { throwing($0, 10, []) }) { _, p in early = early || p.match != nil }
-        r.run(50, { person($0) })
-        var later = false
-        r.run(8, { throwing($0, 78, []) }) { _, p in later = later || p.match != nil }
-        check("play-rps-quiet", !early && later, "after two strokes that led nowhere: \(early ? "again at once" : "quiet"), a minute later \(later ? "it plays" : "still quiet")")
+        // Two strokes and an open hand are enough when they are clear ones. If that was no game, it takes more for a minute
+        var r = Rehearsal(delay: 0.09), again = false, three = false
+        r.run(8, { throwing($0, 1, [0, 1, 2, 3, 4], strokes: 2) })
+        let first = r.lastMatch != nil
+        r.run(8, { person($0) })
+        let over = r.puppet.match == nil
+        r.run(8, { throwing($0, 17, [0, 1, 2, 3, 4], strokes: 2) }) { _, p in again = again || p.match != nil }
+        r.run(8, { throwing($0, 25, [0, 1, 2, 3, 4], strokes: 4) }) { _, p in three = three || p.match != nil }
+        check("play-rps-quiet", first && over && !again && three,
+              "two clear strokes begin: \(first); left at one round, two more do nothing: \(!again), four do: \(three)")
     }
 
     // How it ends, and that a second round needs no more than another beat
@@ -521,13 +525,13 @@ private func selfTestGames() {
         let two = r.puppet.match.map { $0.yours + $0.its + $0.draws } ?? 0
         r.run(3, { person($0) })
         let still = r.puppet.match != nil
-        r.run(3, { person($0) })
+        r.run(5.5, { person($0) })
         let gone = r.puppet.match == nil
         var w = Rehearsal(delay: 0.09)
         w.run(4, { throwing($0, 1, []) })
         let began = w.puppet.match != nil
         w.run(1.5, { t in hand(t, .right, CGPoint(x: 0.8, y: -0.2), HandShape.make([0, 1, 2, 3, 4], turned: CGFloat(sin(t * 13)) * 25)) })
-        check("play-rps-end", two == 2 && still && gone && began && w.puppet.match == nil, "\(two) rounds; over 5 s after the last one: \(gone); a wave ends it: \(w.puppet.match == nil)")
+        check("play-rps-end", two == 2 && still && gone && began && w.puppet.match == nil, "\(two) rounds; over 8 s after the last one: \(gone); a wave ends it: \(w.puppet.match == nil)")
     }
 
     // With the mouse, no camera
@@ -585,7 +589,7 @@ private func selfTestGames() {
             // Fingers across, thumb on top; turned towards the camera it points at it
             let p = HandShape.make(open, turned: -90, side: .right)
             var q = p.points
-            for i in 1 ... 4 { q[i] = CGPoint(x: -0.25 * CGFloat(i), y: -0.32 * CGFloat(i)) }
+            for i in 1 ... 4 { q[i] = CGPoint(x: -0.22 * CGFloat(i), y: -0.24 * CGFloat(i)) }
             return HandShape(points: side == .right ? q : q.map { CGPoint(x: -$0.x, y: $0.y) })
         }
         let cases: [(String, String, (Double, ScreenSide) -> BodyFrame)] = [

@@ -81,7 +81,8 @@ public enum PuppetArt {
         // Feet first, then the body, the island in front of a sitting body, hands on top of everything
         var me = c
         me.translateBy(x: pose.x, y: -pose.lift)
-        if pose.legs > 0.02 {
+        roll(pose, &me)
+        if pose.legs > 0.02 || pose.roll != 0 {
             island(pose, colors, c, walk: walk, front: false)
             legs(pose, colors, me)
         }
@@ -100,7 +101,7 @@ public enum PuppetArt {
         me.stroke(outline, with: .color(colors.rim), lineWidth: 2)
         me.fill(outline, with: .color(colors.body))
         face(pose, colors, b)
-        if pose.legs <= 0.98 {
+        if pose.legs <= 0.98, pose.roll == 0 {
             // Sitting: the island hides the body's bottom. It fades out of the way while the feet come out
             var f = c
             f.opacity = Double(1 - clamp(pose.legs * 1.6 + max(0, pose.lift - pose.leanLift - 1) * 0.12, 0, 1))
@@ -125,7 +126,15 @@ public enum PuppetArt {
         c.translateBy(x: at.x, y: at.y)
         c.scaleBy(x: unit, y: unit)
         c.translateBy(x: pose.x - 50, y: -ground - pose.lift)
+        roll(pose, &c)
         for side in ScreenSide.allCases where pose.arm(side).near > Self.beyond { arm(pose, side, colors, c, behind: false) }
+    }
+
+    private static func roll(_ pose: PuppetPose, _ c: inout GraphicsContext) {
+        guard pose.roll != 0 else { return }
+        c.translateBy(x: 50, y: ground - Puppet.girth)
+        c.rotate(by: .degrees(pose.roll))
+        c.translateBy(x: -50, y: Puppet.girth - ground)
     }
 
     /// What head and body turn around

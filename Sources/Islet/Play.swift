@@ -74,17 +74,17 @@ final class PlayBrain: NSObject, ObservableObject {
     /// out of sight (looking something up in another window doesn't end the game)
     static let awayLimit = 60.0, hiddenLimit = 30.0
     private var hiddenSince: Double?
-    private static let learnedKey = "play.learnedGestures.2", nameKey = "play.name", askedKey = "play.nameAsked",
-                       rivalKey = "play.rival"
-    static let nameLength = 12
+    /// Its name, what it learned, how its person plays
+    private var keep = Keepsake()
 
     override init() {
         super.init()
-        if !KeyStore.ephemeral, let saved = UserDefaults.standard.array(forKey: Self.learnedKey) as? [Int] { puppet.learned.formUnion(saved) }
+        if !KeyStore.ephemeral {
+            keep = Keepsake(from: .standard)
+            puppet.shuffle(UInt64.random(in: 1 ... UInt64.max))
+        }
+        (puppet.learned, puppet.rival, name) = (keep.learned, keep.rival, keep.name)
         learned = puppet.learned.count - 1
-        if !KeyStore.ephemeral, let saved = UserDefaults.standard.data(forKey: Self.rivalKey), let r = try? JSONDecoder().decode(Rival.self, from: saved) { puppet.rival = r }
-        if !KeyStore.ephemeral { puppet.shuffle(UInt64.random(in: 1 ... UInt64.max)) }
-        name = KeyStore.ephemeral ? nil : UserDefaults.standard.string(forKey: Self.nameKey)
         // The first time it asks for a name, once
         if wantsName { bubble = .ask }
         puppet.rightIsTaken = bubble != nil
@@ -173,7 +173,7 @@ final class PlayBrain: NSObject, ObservableObject {
         if asking != (puppet.asks != nil) { asking = puppet.asks != nil }
         if match != puppet.match {
             match = puppet.match
-            if !KeyStore.ephemeral, let d = try? JSONEncoder().encode(puppet.rival) { UserDefaults.standard.set(d, forKey: Self.rivalKey) }
+            save()
         }
         if offering != puppet.offers {
             offering = puppet.offers
@@ -182,8 +182,13 @@ final class PlayBrain: NSObject, ObservableObject {
         for line in puppet.takeDiary() { AppLog.write("和它玩：\(line)") } // l10n-ignore: log only
         if puppet.learned.count - 1 != learned {
             learned = puppet.learned.count - 1
-            if !KeyStore.ephemeral { UserDefaults.standard.set(puppet.learned.sorted(), forKey: Self.learnedKey) }
+            save()
         }
+    }
+
+    private func save() {
+        (keep.learned, keep.rival, keep.name) = (puppet.learned, puppet.rival, name)
+        if !KeyStore.ephemeral { keep.save(to: .standard) }
     }
 
     // MARK: Where it is
@@ -235,17 +240,15 @@ final class PlayBrain: NSObject, ObservableObject {
 
     // MARK: Name
 
-    private var wantsName: Bool { name == nil && !later && (KeyStore.ephemeral || !UserDefaults.standard.bool(forKey: Self.askedKey)) }
-    private var later = false
+    private var wantsName: Bool { name == nil && !keep.asked }
 
     func askName() { bubble = .ask }
 
     /// Empty = keeps the one it has. Returns what it is called now
     func call(_ raw: String) {
-        let n = String(raw.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(Self.nameLength))
-        guard !n.isEmpty else { return skipName() }
+        guard let n = Keepsake.tidy(raw) else { return skipName() }
         name = n
-        if !KeyStore.ephemeral { UserDefaults.standard.set(n, forKey: Self.nameKey) }
+        save()
         // The bubble is on the right, so it waves with the other hand
         puppet.greet(.left)
         bubble = .thanks
@@ -256,8 +259,8 @@ final class PlayBrain: NSObject, ObservableObject {
 
     func skipName() {
         bubble = nil
-        later = true
-        if !KeyStore.ephemeral { UserDefaults.standard.set(true, forKey: Self.askedKey) }
+        keep.asked = true
+        save()
     }
 
     /// While its name is typed it looks at the letters
@@ -312,11 +315,8 @@ final class PlayBrain: NSObject, ObservableObject {
         AppLog.write("和它玩：点了忘掉学过的手势（\(learned) 个）") // l10n-ignore: log only
         puppet.learned = [HandSign.open.lesson]
         puppet.rival = Rival()
-        if !KeyStore.ephemeral {
-            UserDefaults.standard.removeObject(forKey: Self.learnedKey)
-            UserDefaults.standard.removeObject(forKey: Self.rivalKey)
-        }
         learned = 0
+        save()
     }
 
     private func open() {
@@ -576,7 +576,7 @@ struct NameBubble: View {
                             .onSubmit { brain.call(text) }
                             .onExitCommand { brain.skipName() }
                             .onChange(of: text) { _, t in
-                                if t.count > PlayBrain.nameLength { text = String(t.prefix(PlayBrain.nameLength)) }
+                                if t.count > Keepsake.nameLength { text = String(t.prefix(Keepsake.nameLength)) }
                                 // Follows the end of what is typed
                                 brain.lookAt(CGPoint(x: at.x - 60 + CGFloat(min(t.count, 12)) * 8, y: at.y + 6))
                             }
