@@ -100,7 +100,7 @@ extension DevScript {
                 return true
             }
             tv.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
-        case "play-film", "play-pointer", "play-drag", "play-drop", "play-stop", "play-hide", "play-name", "play-click", "play-dump":
+        case "play-film", "play-pointer", "play-drag", "play-drop", "play-stop", "play-hide", "play-name", "play-click", "play-game", "play-pick", "play-meet", "play-dump":
             // Scripts run on the main thread
             MainActor.assumeIsolated { play(action, arg) }
         case "layout":
@@ -128,6 +128,9 @@ extension DevScript {
         case "play-hide": brain.hide()
         case "play-name": arg.isEmpty ? brain.askName() : brain.call(arg)
         case "play-click": brain.click()
+        case "play-game": brain.offerGame()
+        case "play-pick": brain.pick(arg == "rock" ? .rock : arg == "scissors" ? .scissors : .paper)
+        case "play-meet": brain.pretend(arg == "shake" ? .shake : .five)
         default: AppLog.write("开发脚本：小人 \(brain.summary)")
         }
     }

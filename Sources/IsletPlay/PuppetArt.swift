@@ -70,7 +70,9 @@ public enum PuppetArt {
     static let ground: CGFloat = 92
     static let palm: CGFloat = 16.5
 
-    public static func draw(_ pose: PuppetPose, _ colors: PuppetColors, in canvas: GraphicsContext, ground at: CGPoint, unit: CGFloat, walk: CGFloat = 90) {
+    /// `reaching` = whether to draw hands that come out of the screen; a window of their own can show them beyond the page's edge
+    public static func draw(_ pose: PuppetPose, _ colors: PuppetColors, in canvas: GraphicsContext, ground at: CGPoint, unit: CGFloat, walk: CGFloat = 90,
+                            reaching: Bool = true) {
         var c = canvas
         c.translateBy(x: at.x, y: at.y)
         c.scaleBy(x: unit, y: unit)
@@ -104,8 +106,26 @@ public enum PuppetArt {
             f.opacity = Double(1 - clamp(pose.legs * 1.6 + max(0, pose.lift - pose.leanLift - 1) * 0.12, 0, 1))
             island(pose, colors, f, walk: walk, front: true)
         }
-        for side in ScreenSide.allCases { arm(pose, side, colors, me, behind: false) }
+        for side in ScreenSide.allCases where reaching || pose.arm(side).near <= Self.beyond { arm(pose, side, colors, me, behind: false) }
         notes(pose, colors, me)
+    }
+
+    /// A small hand for buttons and the score, filling a square
+    public static func icon(_ t: Throw, _ colors: PuppetColors, in c: GraphicsContext, _ size: CGSize) {
+        let k = size.height * (t == .rock ? 0.46 : 0.40)
+        hand(.thrown(t, .right), at: CGPoint(x: size.width * 0.5, y: size.height * (t == .rock ? 0.86 : 0.93)), size: k, colors, c)
+    }
+
+    /// From here on a hand is drawn in front of everything
+    public static let beyond: CGFloat = 0.36
+
+    /// Only the hands that come out of the screen
+    public static func drawReaching(_ pose: PuppetPose, _ colors: PuppetColors, in canvas: GraphicsContext, ground at: CGPoint, unit: CGFloat) {
+        var c = canvas
+        c.translateBy(x: at.x, y: at.y)
+        c.scaleBy(x: unit, y: unit)
+        c.translateBy(x: pose.x - 50, y: -ground - pose.lift)
+        for side in ScreenSide.allCases where pose.arm(side).near > Self.beyond { arm(pose, side, colors, c, behind: false) }
     }
 
     /// What head and body turn around
@@ -320,11 +340,72 @@ public enum PuppetArt {
             c.stroke(p, with: .color(colors.body), style: StrokeStyle(lineWidth: 8, lineCap: .round))
             return
         }
+        let size = palm * min(1, a.out * 1.5) * (1 + a.pop * 0.7)
+        if a.near > 0.02 {
+            // Towards the person: arm and hand get bigger the closer they come, and throw a shadow on what is behind them
+            let big = 1 + a.near * (1.1 + a.near)
+            var f = c
+            f.addFilter(.shadow(color: .black.opacity(0.42 * Double(min(1, a.near))), radius: 2 + 9 * a.near, x: 0, y: 3 + 9 * a.near))
+            f.drawLayer { l in
+                // The end is a circle of its own: joined into one path, the arm was lost
+                for (w, color) in [(4.7, colors.shade), (4, colors.body)] as [(CGFloat, Color)] {
+                    l.fill(taper(root, elbow, wrist, w, w * big), with: .color(color))
+                    l.fill(Path(ellipseIn: CGRect(x: wrist.x - w * big, y: wrist.y - w * big, width: 2 * w * big, height: 2 * w * big)), with: .color(color))
+                }
+                hand(a.shape, at: wrist, size: size * big, colors, l)
+                creases(a.shape, at: wrist, size: size * big, Double(clamp((a.near - 0.45) * 2.5, 0, 1)), colors, l)
+            }
+            if a.clap > 0.02 { rays(a, wrist, size * big, colors, c) }
+            return
+        }
         // In front of the body the arm needs an edge to be seen; it starts a bit away from the shoulder
         let front = p.trimmedPath(from: 0.22, to: 1)
         c.stroke(front, with: .color(colors.shade), style: StrokeStyle(lineWidth: 9.4, lineCap: .round))
         c.stroke(p.trimmedPath(from: 0.05, to: 1), with: .color(colors.body), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-        hand(a.shape, at: wrist, size: palm * min(1, a.out * 1.5) * (1 + a.pop * 0.7), colors, c)
+        hand(a.shape, at: wrist, size: size, colors, c)
+    }
+
+    /// An arm that is `from` thick (half its width) at the shoulder and `to` at the wrist
+    private static func taper(_ a: CGPoint, _ b: CGPoint, _ d: CGPoint, _ from: CGFloat, _ to: CGFloat) -> Path {
+        var left: [CGPoint] = [], right: [CGPoint] = []
+        for i in 0 ... 14 {
+            let t = CGFloat(i) / 14, u = 1 - t
+            let p = a * (u * u) + b * (2 * u * t) + d * (t * t), v = (b - a) * u + (d - b) * t
+            let n = CGPoint(x: -v.y, y: v.x) * (1 / max(0.001, v.length)), w = from + (to - from) * t * t
+            left.append(p + n * w)
+            right.append(p - n * w)
+        }
+        var p = Path()
+        p.addLines(left + right.reversed())
+        p.closeSubpath()
+        return p
+    }
+
+    /// The lines of an open palm: only seen from close
+    private static func creases(_ h: HandShape, at wrist: CGPoint, size k: CGFloat, _ seen: Double, _ colors: PuppetColors, _ c: GraphicsContext) {
+        guard seen > 0.02, HandSign(h).fingers >> 1 == 0b1111, abs(h.points[5].x - h.points[17].x) > 0.45, h.points[9].y < -0.6 else { return }
+        func P(_ a: Int, _ b: Int, _ t: CGFloat, _ up: CGFloat) -> CGPoint {
+            let p = h.points[a] + (h.points[b] - h.points[a]) * t
+            return CGPoint(x: wrist.x + p.x * up * k, y: wrist.y + p.y * up * k)
+        }
+        var p = Path()
+        p.move(to: P(5, 17, 0.02, 0.80))
+        p.addQuadCurve(to: P(5, 17, 0.98, 0.78), control: P(5, 17, 0.5, 0.64))
+        p.move(to: P(5, 17, -0.05, 0.70))
+        p.addQuadCurve(to: P(5, 17, 0.42, 0.16), control: P(5, 17, 0.62, 0.62))
+        c.stroke(p, with: .color(colors.shade.opacity(0.55 * seen)), style: StrokeStyle(lineWidth: k * 0.045, lineCap: .round))
+    }
+
+    /// Their hands met
+    private static func rays(_ a: PuppetPose.Arm, _ wrist: CGPoint, _ k: CGFloat, _ colors: PuppetColors, _ c: GraphicsContext) {
+        let mid = wrist + a.shape.points[9] * (k * 0.8), t = 1 - a.clap
+        for i in 0 ..< 10 {
+            let r = CGFloat(i) * 36 * .pi / 180, from = k * (1.35 + 0.9 * sqrt(t)), to = from + k * 0.55 * a.clap
+            var p = Path()
+            p.move(to: CGPoint(x: mid.x + cos(r) * from, y: mid.y + sin(r) * from))
+            p.addLine(to: CGPoint(x: mid.x + cos(r) * to, y: mid.y + sin(r) * to))
+            c.stroke(p, with: .color(colors.sprout.opacity(Double(min(1, a.clap * 1.5)))), style: StrokeStyle(lineWidth: k * 0.11 * a.clap + 0.6, lineCap: .round))
+        }
     }
 
     /// Five fingers from the joints: straight ones behind the palm, folded ones over it
@@ -349,6 +430,8 @@ public enum PuppetArt {
         let out = FingerReading(h).out, sign = (1 ... 4).map { out[$0] > 0.5 }
         // Straight fingers, little one first, so the index finger lies on top
         for f in (1 ... 4).reversed() where sign[f - 1] { stroke(f) }
+        let thumb = out[0] > 0.5
+        if thumb { stroke(0) }
         // The palm, slightly smaller than the joints because of its thick round edge
         var palm = Path()
         let ring = [0, 1, 5, 9, 13, 17].map(P), mid = CGPoint(x: ring.map(\.x).reduce(0, +) / 6, y: ring.map(\.y).reduce(0, +) / 6)
@@ -366,7 +449,7 @@ public enum PuppetArt {
         c.stroke(palm, with: .color(colors.body), style: round)
         c.fill(palm, with: .color(colors.body))
         for f in 1 ... 4 where !sign[f - 1] { stroke(f) }
-        stroke(0)
+        if !thumb { stroke(0) }
         // The thumb's root melts into the palm
         c.stroke(finger(0).trimmedPath(from: 0, to: 0.4), with: .color(colors.body), style: StrokeStyle(lineWidth: w * 1.1, lineCap: .round))
     }

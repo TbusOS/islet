@@ -89,6 +89,21 @@ public struct HandShape: Equatable, Sendable {
 
     public static func open(_ side: ScreenSide) -> HandShape { make([0, 1, 2, 3, 4], side: side) }
 
+    static func thrown(_ t: Throw, _ side: ScreenSide) -> HandShape {
+        make(t == .rock ? [] : t == .scissors ? [1, 2] : [0, 1, 2, 3, 4], side: side)
+    }
+
+    /// Held out to be shaken: seen from its edge, fingers together, forward and down, thumb on top
+    static func offered(_ side: ScreenSide) -> HandShape {
+        let p: [CGPoint] = [.zero, CGPoint(x: -0.28, y: -0.24), CGPoint(x: -0.52, y: -0.44), CGPoint(x: -0.80, y: -0.56), CGPoint(x: -1.10, y: -0.58)]
+            + (0 ..< 4).flatMap { f -> [CGPoint] in
+                let y = -0.24 + CGFloat(f) * 0.17, l: CGFloat = [0.90, 0.96, 0.90, 0.74][f]
+                return [CGPoint(x: -0.92, y: y), CGPoint(x: -0.92 - l * 0.45, y: y + 0.03), CGPoint(x: -0.92 - l * 0.75, y: y + 0.07), CGPoint(x: -0.92 - l, y: y + 0.12)]
+            }
+        let shape = HandShape(points: p.map { $0.rotated(-68) })
+        return side == .right ? shape : shape.mirrored
+    }
+
     /// A gesture it has learned (`HandSign.lesson`), made from memory
     public static func remembered(_ lesson: Int, side: ScreenSide) -> HandShape {
         let out = Set((0 ..< 5).filter { lesson & (1 << $0) != 0 }), way = lesson >> 6

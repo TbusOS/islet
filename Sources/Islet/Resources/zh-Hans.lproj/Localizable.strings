@@ -55,7 +55,6 @@
 "Give me a name?" = "给我起个名字吧";
 "Forget the gesture it learned?" = "忘掉学过的这个手势？";
 "Forget the %@ gestures it learned?" = "忘掉学过的 %@ 个手势？";
-"It will have to work them out again. Its name stays." = "以后要重新学。名字会留着。";
 "Forget" = "忘掉";
 "Its name" = "名字";
 "Later" = "以后再说";
@@ -630,3 +629,16 @@
 "First message (optional)…" = "第一句话（可以空着）…";
 "First message…" = "第一句话…";
 "DEMO · ADD A HOST TO START SESSIONS" = "演示模式 · 添加主机后才能新建会话";
+"Rock Paper Scissors" = "石头剪刀布";
+"Rock paper scissors?" = "石头剪刀布？";
+"Rock" = "石头";
+"Scissors" = "剪刀";
+"Paper" = "布";
+"You" = "你";
+"Islander" = "小岛民";
+"End the game" = "结束这一局";
+"You %@, islander %@" = "你 %@ 分，小岛民 %@ 分";
+"Pick one. It has made up its mind already" = "选一个。它已经想好出什么了";
+"Shake your fist again for another round. Wave to stop" = "再晃晃拳头就再来一局，挥挥手就不玩了";
+"Shake your fist twice with it, then show your hand" = "跟它一起晃两下拳头，第三下出手";
+"It will have to work them out again, and it forgets how you play rock paper scissors. Its name stays." = "它要重新学一遍，也会忘掉你猜拳的习惯。名字会留着。";

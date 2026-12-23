@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import simd
 
 // MARK: - From camera frames to "what the person is doing" (DESIGN.md §28)
 //
@@ -135,8 +136,22 @@ public struct MirrorState: Sendable {
         public var shape: HandShape?
         /// The gesture, once the fingers have been still for a moment; nil while they move or can't be seen
         public var sign: HandSign?
+        /// Not smoothed: the wrist (as `x` and `y`) and the palm's length in shoulder widths. 0 = the fingers can't be seen
+        public var at = CGPoint.zero
+        public var size: CGFloat = 0
+        /// When it was really in the picture. For a moment after that the last values stay, and look like a hand that keeps still
+        public var seen: Double = -1
+        /// 1 the palm faces the camera, 0 seen from its edge, -1 the back of the hand
+        public var facing: CGFloat = 0
+        /// How much the fingers point at the camera, 0...1
+        public var aim: CGFloat = 0
+        /// The thumb is on top, as when offering a hand to shake
+        public var thumbUp = false
         public init() {}
     }
+
+    /// The head's place and height, in the hands' units; nil = no face
+    public var head: (at: CGPoint, height: CGFloat)?
 
     public init() {}
 
@@ -321,9 +336,11 @@ public struct MirrorReader: Sendable {
             width = max(0.12, face.height * 1.5)
             middle = CGPoint(x: face.center.x, y: face.center.y + face.height * 1.1)
         } else {
+            state.head = nil
             for side in ScreenSide.allCases { dropHand(side, f.time) }
             return
         }
+        state.head = f.face.map { (CGPoint(x: ($0.center.x - middle.x) * f.aspect / width, y: ($0.center.y - middle.y) / width), $0.height / width) }
 
         // Left or right: the detector knows a left hand from a right one (right in more than 99% of 1296 test pictures).
         // Where the hand was a moment ago and where the arm ends only decide when it isn't sure
@@ -375,6 +392,12 @@ public struct MirrorReader: Sendable {
         guard rel.y < limit else { return dropHand(side, f.time) }
         h.seen = f.time
         var out = MirrorState.Hand()
+        out.at = rel
+        out.seen = f.time
+        if let hand {
+            out.size = HandShape.palm(hand.points.map { CGPoint(x: $0.x * f.aspect, y: $0.y) }) / width
+            (out.facing, out.aim, out.thumbUp) = Self.turned(hand.world, side)
+        }
         out.x = h.x.add(clamp(rel.x, -2.4, 2.4), f.time)
         out.y = h.y.add(clamp(rel.y, -2.4, 1.2), f.time)
 
@@ -402,9 +425,12 @@ public struct MirrorReader: Sendable {
         out.shape = h.shape
 
         // A wave = the hand changes direction at least three times within 1.6 s, each swing at least 16% of the shoulders' width.
-        // The tips swing more than the wrist, so they count when they can be seen
+        // The tips swing more than the wrist, so they count when they can be seen. Nobody waves with a fist:
+        // it goes from side to side too when it is shaken for rock paper scissors
         let tip = hand.map { ($0.points[12].x - middle.x) * f.aspect / width } ?? rel.x
-        if abs(tip - h.swingAt) > 0.16 {
+        if h.sign.map({ $0.fingers >> 1 == 0 }) == true {
+            (h.swingAt, h.swingWay, h.turns) = (tip, 0, [])
+        } else if abs(tip - h.swingAt) > 0.16 {
             let way: CGFloat = tip > h.swingAt ? 1 : -1
             if h.swingWay != 0, way != h.swingWay { h.turns.append(f.time) }
             (h.swingWay, h.swingAt) = (way, tip)
@@ -416,6 +442,15 @@ public struct MirrorReader: Sendable {
         }
         hands[side] = h
         state.set(side, out)
+    }
+
+    /// Which way a hand is turned, from its joints in space (x right, y down, z away from the camera)
+    static func turned(_ w: [SIMD3<Float>], _ side: ScreenSide) -> (facing: CGFloat, aim: CGFloat, thumbUp: Bool) {
+        guard w.count == HandShape.count else { return (0, 0, false) }
+        let n = cross(w[5] - w[0], w[17] - w[0]), along = (w[8] + w[12] + w[16]) / 3 - w[0]
+        guard length(n) > 1e-7, length(along) > 1e-5 else { return (0, 0, false) }
+        let up = w[4] - (w[5] + w[17]) / 2
+        return (CGFloat(n.z / length(n)) * side.sign, clamp(CGFloat(-along.z / length(along)), 0, 1), -up.y > 0.6 * length(up))
     }
 
     // MARK: Sitting or standing

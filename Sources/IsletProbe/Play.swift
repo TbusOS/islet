@@ -13,6 +13,9 @@ private struct Rehearsal {
     /// Head tilt of the last picture that has arrived, as it is
     var arrived: CGFloat = 0
     let delay: Double
+    /// The last score there was, and all it wrote in its diary
+    var lastMatch: Puppet.Match?
+    var said: [String] = []
     private var queue: [BodyFrame] = []
     private var nextFrame = 0.0
 
@@ -36,6 +39,8 @@ private struct Rehearsal {
                 queue.removeFirst()
             }
             puppet.step(t)
+            said += puppet.takeDiary()
+            lastMatch = puppet.match ?? lastMatch
             look(t, puppet)
         }
     }
@@ -399,5 +404,216 @@ func selfTestPlay() {
             if i % 20 == 0 { r.puppet.press(at: CGPoint(x: 50, y: 50)) } else if i % 20 == 3 { r.puppet.drag(to: CGPoint(x: a * 400, y: b * 300)) } else if i % 20 == 6 { r.puppet.release() }
         }
         check("play-nonsense", bad == 0, "48 s of random input: \(bad) broken frames")
+    }
+    selfTestGames()
+}
+
+/// Rock paper scissors, high five, handshake (DESIGN.md §30)
+private func selfTestGames() {
+    /// A hand with its joints in space; `turned` = degrees around the upright axis, `scale` = the palm's length in the picture
+    func hand(_ t: Double, _ side: ScreenSide, _ at: CGPoint, _ shape: HandShape, scale: CGFloat = 0.10, turned: Double = 0, face: Bool = true) -> BodyFrame {
+        var f = person(t)
+        let w = CGPoint(x: 0.5 + at.x * side.sign * 0.34 / f.aspect, y: 0.45 + 0.242 + at.y * 0.34)
+        var h = BodyFrame.Hand(points: shape.points.map { CGPoint(x: w.x + $0.x * cos(turned * .pi / 180) * scale / f.aspect, y: w.y + $0.y * scale) }, side: side)
+        h.world = shape.points.map { q in
+            let x = Double(q.x) * 0.08, a = turned * .pi / 180
+            return SIMD3(Float(x * cos(a)), Float(q.y) * 0.08, Float(-abs(x) * sin(a)))
+        }
+        f.hands = [h]
+        if side == .left { f.left.wrist = w } else { f.right.wrist = w }
+        if !face { f.face = nil }
+        return f
+    }
+    /// Three strokes from `from`, the hand opening on the way down of the last one; then it stays a second and goes down
+    func throwing(_ t: Double, _ from: Double, _ out: Set<Int>, _ side: ScreenSide = .right, beat: Double = 0.45, strokes: Int = 3, deep: CGFloat = 0.17,
+                  at: CGPoint = CGPoint(x: 0.8, y: 0.1), first: Set<Int> = [], sway: CGFloat = 0) -> BodyFrame {
+        let k = (t - from) / beat, end = Double(strokes) - 0.5
+        if k > end + 1 / beat { return person(t) }
+        let y = -deep * CGFloat(cos(2 * .pi * min(max(k, 0), end)))
+        // A forearm turns around the elbow: the hand goes sideways as well
+        return hand(t, side, CGPoint(x: at.x + sway * y / deep, y: at.y + y), .make(k > end - 0.2 ? out : first, side: side))
+    }
+    let signs: [(Throw, Set<Int>)] = [(.rock, []), (.scissors, [1, 2]), (.paper, [0, 1, 2, 3, 4])]
+
+    // Every sign, either hand, quick and slow: read right, and shown by the islander when the person shows theirs
+    do {
+        var bad: [String] = [], late: [Double] = [], same = true
+        for side in ScreenSide.allCases {
+            for beat in [0.36, 0.45, 0.62] {
+                var its: [Throw] = []
+                for (sign, out) in signs {
+                    var r = Rehearsal(delay: 0.09), shown: Double?
+                    let from = 1.0, bottom = from + 2.5 * beat
+                    r.run(6, { throwing($0, from, out, side, beat: beat) }) { t, p in if shown == nil, p.pose.arm(side).near > 0.15 { shown = t } }
+                    guard let m = r.puppet.match ?? r.lastMatch, m.you == sign, let shown else {
+                        bad.append("\(side) \(beat) \(sign)→\(r.lastMatch.map { "\($0.you!)" } ?? "nothing")")
+                        continue
+                    }
+                    late.append(shown - bottom)
+                    its.append(m.it!)
+                }
+                // The same dice, another hand of the person: it must have decided before
+                if Set(its).count > 1 { same = false }
+            }
+        }
+        let worst = late.map(abs).max() ?? 9
+        check("play-rps", bad.isEmpty && worst < 0.20, bad.isEmpty ? "18 rounds read right; its hand opens \(Int((late.min() ?? 0) * 1000)) to \(Int((late.max() ?? 0) * 1000)) ms after the person's" : bad.joined(separator: ", "))
+        check("play-rps-fair", same && late.count == 18, "whatever the person throws, it throws what it had decided on")
+    }
+
+    // A quick hand is a blur: it is lost on the way down of the last stroke. Where it was last isn't where it stopped
+    do {
+        var bad: [String] = []
+        for side in ScreenSide.allCases {
+            for (lost, back) in [(2.15, 2.45), (2.2, 2.6), (2.3, 2.75)] {
+                for (sign, out) in signs {
+                    var r = Rehearsal(delay: 0.09)
+                    r.run(5, { t in
+                        var f = throwing(t, 1, out, side)
+                        if (lost ..< back).contains((t - 1) / 0.45) { f.hands = [] }
+                        return f
+                    })
+                    let got = (r.puppet.match ?? r.lastMatch)?.you
+                    if got != sign { bad.append("\(side) \(lost) \(sign)→\(got.map { "\($0)" } ?? "nothing")") }
+                }
+            }
+        }
+        check("play-rps-blur", bad.isEmpty, bad.isEmpty ? "18 rounds with the hand lost during the last stroke, read right" : bad.joined(separator: ", "))
+    }
+
+    // What must not start a game
+    do {
+        let near = CGPoint(x: 0.15, y: -0.7)
+        let others: [(String, (Double) -> BodyFrame)] = [
+            ("one stroke", { throwing($0, 1, [], strokes: 1) }),
+            ("two strokes", { throwing($0, 1, [], strokes: 2) }),
+            ("two, then open", { throwing($0, 1, [0, 1, 2, 3, 4], strokes: 2) }),
+            ("small strokes", { throwing($0, 1, [], strokes: 6, deep: 0.05) }),
+            ("slow strokes", { throwing($0, 1, [], beat: 1.4, strokes: 4) }),
+            ("beside the face", { throwing($0, 1, [], strokes: 4, at: near) }),
+            ("an open hand", { throwing($0, 1, [0, 1, 2, 3, 4], strokes: 5, first: [0, 1, 2, 3, 4]) }),
+            ("a pointing hand", { throwing($0, 1, [1], strokes: 5, first: [1]) }),
+            ("a wave", { t in hand(t, .right, CGPoint(x: 0.8, y: -0.2), HandShape.make([0, 1, 2, 3, 4], turned: CGFloat(sin(t * 13)) * 25)) }),
+            ("looking away", { t in var f = throwing(t, 1, [], strokes: 4); f.face?.yaw = 55; return f }),
+        ]
+        var started: [String] = []
+        for (name, who) in others {
+            var r = Rehearsal(delay: 0.09), any = false
+            r.run(8, who) { _, p in any = any || p.match != nil }
+            if any { started.append(name) }
+        }
+        check("play-rps-calm", started.isEmpty, started.isEmpty ? "\(others.count) other ways of moving a hand: no game" : "started by: \(started.joined(separator: ", "))")
+        // After a false start it doesn't try again for a minute
+        var r = Rehearsal(delay: 0.09), early = false
+        r.run(6, { throwing($0, 1, [], strokes: 2) })
+        r.run(20, { throwing($0, 10, []) }) { _, p in early = early || p.match != nil }
+        r.run(50, { person($0) })
+        var later = false
+        r.run(8, { throwing($0, 78, []) }) { _, p in later = later || p.match != nil }
+        check("play-rps-quiet", !early && later, "after two strokes that led nowhere: \(early ? "again at once" : "quiet"), a minute later \(later ? "it plays" : "still quiet")")
+    }
+
+    // How it ends, and that a second round needs no more than another beat
+    do {
+        var r = Rehearsal(delay: 0.09)
+        r.run(4, { throwing($0, 1, [], sway: 0.14) })
+        r.run(4, { throwing($0, 5, [1, 2], sway: 0.14) })
+        let two = r.puppet.match.map { $0.yours + $0.its + $0.draws } ?? 0
+        r.run(3, { person($0) })
+        let still = r.puppet.match != nil
+        r.run(3, { person($0) })
+        let gone = r.puppet.match == nil
+        var w = Rehearsal(delay: 0.09)
+        w.run(4, { throwing($0, 1, []) })
+        let began = w.puppet.match != nil
+        w.run(1.5, { t in hand(t, .right, CGPoint(x: 0.8, y: -0.2), HandShape.make([0, 1, 2, 3, 4], turned: CGFloat(sin(t * 13)) * 25)) })
+        check("play-rps-end", two == 2 && still && gone && began && w.puppet.match == nil, "\(two) rounds; over 5 s after the last one: \(gone); a wave ends it: \(w.puppet.match == nil)")
+    }
+
+    // With the mouse, no camera
+    do {
+        var bad = 0, seen = Set<Throw>()
+        for (i, (sign, _)) in signs.enumerated() {
+            var p = Puppet(), t = 0.0
+            p.shuffle(UInt64(i * 7919 + 13))
+            p.step(0)
+            p.play(sign)
+            var before = false
+            for _ in 0 ..< 60 { t += 1.0 / 60; p.step(t); before = before || p.match != nil }
+            for _ in 0 ..< 30 { t += 1.0 / 60; p.step(t) }
+            if before || p.match?.you != sign { bad += 1 }
+            if let it = p.match?.it { seen.insert(it) }
+        }
+        check("play-rps-mouse", bad == 0, "three picks, each answered after a beat of three")
+    }
+
+    // Better with practice, by habits alone: against someone without any it can't win more than a third
+    do {
+        func rate(_ rounds: Int, _ last: Int, _ next: (Throw?, Int, () -> Double) -> Throw) -> Double {
+            var d: UInt64 = 88172645463325252, won = 0.0, all = 0.0
+            let dice: () -> Double = { d ^= d << 13; d ^= d >> 7; d ^= d << 17; return Double(d % 100_000) / 100_000 }
+            for _ in 0 ..< 60 {
+                var r = Rival(), before: Throw?, ended = 2
+                for i in 0 ..< rounds {
+                    let it = r.choose(dice), you = next(before, ended, dice)
+                    r.learn(you, against: it)
+                    ended = you.prey == it ? 0 : it.prey == you ? 1 : 2
+                    before = you
+                    if i >= rounds - last { all += 1; if ended == 1 { won += 1 } }
+                }
+            }
+            return won / all
+        }
+        let luck = rate(60, 40) { _, _, d in Throw(rawValue: Int(d() * 3) % 3)! }
+        // Keeps a winning sign, moves on after losing, three times out of four
+        let shifty: (Throw?, Int, () -> Double) -> Throw = { b, e, d in
+            guard let b, d() < 0.75 else { return Throw(rawValue: Int(d() * 3) % 3)! }
+            return e == 0 ? b : e == 1 ? b.hunter : Throw(rawValue: Int(d() * 3) % 3)!
+        }
+        let rocky: (Throw?, Int, () -> Double) -> Throw = { _, _, d in let v = d(); return v < 0.5 ? .rock : v < 0.75 ? .scissors : .paper }
+        let start = rate(4, 4, shifty), later = rate(80, 40, shifty), rock = rate(80, 40, rocky)
+        func p(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+        check("play-rps-learns", abs(luck - 1.0 / 3) < 0.03 && later > 0.42 && later > start + 0.04 && rock > 0.40,
+              "it wins \(p(luck)) against pure chance; \(p(start)) → \(p(later)) against someone with habits, \(p(rock)) against one who likes rock")
+    }
+
+    // A hand that comes closer: an open palm is a high five, a hand held out sideways a handshake, a fist nothing
+    do {
+        let open: Set<Int> = [0, 1, 2, 3, 4]
+        func grow(_ t: Double, by k: CGFloat) -> CGFloat { 0.10 * (1 + (k - 1) * CGFloat(min(1, max(0, (t - 1.5) / 0.5)) - min(1, max(0, (t - 3) / 0.4)))) }
+        func out(_ side: ScreenSide) -> HandShape {
+            // Fingers across, thumb on top; turned towards the camera it points at it
+            let p = HandShape.make(open, turned: -90, side: .right)
+            var q = p.points
+            for i in 1 ... 4 { q[i] = CGPoint(x: -0.25 * CGFloat(i), y: -0.32 * CGFloat(i)) }
+            return HandShape(points: side == .right ? q : q.map { CGPoint(x: -$0.x, y: $0.y) })
+        }
+        let cases: [(String, String, (Double, ScreenSide) -> BodyFrame)] = [
+            ("palm comes closer", "击掌", { t, s in hand(t, s, CGPoint(x: 0.7, y: -0.1), .make(open, side: s), scale: grow(t, by: 1.7)) }),
+            ("hand held out", "握手", { t, s in hand(t, s, CGPoint(x: 0.5, y: 0.4), out(s), scale: grow(t, by: 1.7), turned: 65) }),
+            ("arm lowered", "", { t, s in
+                var f = hand(t, s, CGPoint(x: 0.5, y: -0.1 + 1.6 * CGFloat(min(1, max(0, t - 1.5)))), out(s), scale: grow(t, by: 1.7), turned: 65)
+                // Out of the picture
+                if t > 2.15 { f.hands = [] }
+                return f
+            }),
+            ("palm stays", "", { t, s in hand(t, s, CGPoint(x: 0.7, y: -0.1), .make(open, side: s)) }),
+            ("back of the hand", "", { t, s in hand(t, s, CGPoint(x: 0.7, y: -0.1), .make(open, side: s == .left ? .right : .left), scale: grow(t, by: 1.7)) }),
+            ("fist comes closer", "", { t, s in hand(t, s, CGPoint(x: 0.7, y: 0.2), .make([], side: s), scale: grow(t, by: 1.7)) }),
+            ("scissors come closer", "", { t, s in hand(t, s, CGPoint(x: 0.7, y: 0.1), .make([1, 2], side: s), scale: grow(t, by: 1.7)) }),
+        ]
+        var bad: [String] = [], reach: CGFloat = 0
+        for side in ScreenSide.allCases {
+            for (name, want, who) in cases {
+                var r = Rehearsal(delay: 0.09), near: CGFloat = 0
+                r.run(5, { who($0, side) }) { _, p in near = max(near, p.pose.arm(side).near) }
+                let got = r.said.contains { $0.hasPrefix("击掌") } ? "击掌" : r.said.contains { $0.hasPrefix("握手") } ? "握手" : ""
+                // It may start to reach for an arm that is on its way down, but doesn't take it for an offer
+                if got != want || want.isEmpty && near > (name == "arm lowered" ? 0.8 : 0.45) { bad.append("\(side) \(name): “\(got)” near \(near)") }
+                if !want.isEmpty { reach = max(reach, near) }
+                if r.puppet.pose.arm(side).near > 0.05, !want.isEmpty { bad.append("\(side) \(name): doesn't let go") }
+            }
+        }
+        check("play-meet", bad.isEmpty && reach > 0.9, bad.isEmpty ? "high five and handshake, both hands; still palm, back, fist, scissors and a lowered arm do nothing" : bad.joined(separator: "; "))
     }
 }

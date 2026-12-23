@@ -16,6 +16,8 @@ final class PlayBrain: NSObject, ObservableObject {
         @Published var pose = PuppetPose()
         @Published var ground = CGPoint.zero
         @Published var unit: CGFloat = 1
+        /// A hand comes out of the screen: `ReachWindow` draws it, beyond the window's edge too
+        @Published var reaching = false
     }
 
     /// For the dev script
@@ -41,7 +43,14 @@ final class PlayBrain: NSObject, ObservableObject {
     @Published private(set) var note: String?
 
     /// `ask` = the field for its name
-    enum Bubble: Equatable { case ask, thanks }
+    enum Bubble: Equatable { case ask, thanks, game }
+    /// Rock paper scissors: the score while a game goes on
+    @Published private(set) var match: Puppet.Match?
+    /// It asks for a game
+    @Published private(set) var offering = false
+    /// Without the camera: three signs to click instead of the words
+    @Published var choosing = false
+    private let reach = ReachWindow()
 
     private var puppet = Puppet()
     private let source = PlayCamera()
@@ -65,13 +74,16 @@ final class PlayBrain: NSObject, ObservableObject {
     /// out of sight (looking something up in another window doesn't end the game)
     static let awayLimit = 60.0, hiddenLimit = 30.0
     private var hiddenSince: Double?
-    private static let learnedKey = "play.learnedGestures.2", nameKey = "play.name", askedKey = "play.nameAsked"
+    private static let learnedKey = "play.learnedGestures.2", nameKey = "play.name", askedKey = "play.nameAsked",
+                       rivalKey = "play.rival"
     static let nameLength = 12
 
     override init() {
         super.init()
         if !KeyStore.ephemeral, let saved = UserDefaults.standard.array(forKey: Self.learnedKey) as? [Int] { puppet.learned.formUnion(saved) }
         learned = puppet.learned.count - 1
+        if !KeyStore.ephemeral, let saved = UserDefaults.standard.data(forKey: Self.rivalKey), let r = try? JSONDecoder().decode(Rival.self, from: saved) { puppet.rival = r }
+        if !KeyStore.ephemeral { puppet.shuffle(UInt64.random(in: 1 ... UInt64.max)) }
         name = KeyStore.ephemeral ? nil : UserDefaults.standard.string(forKey: Self.nameKey)
         // The first time it asks for a name, once
         if wantsName { bubble = .ask }
@@ -113,6 +125,8 @@ final class PlayBrain: NSObject, ObservableObject {
     }
 
     func detach() {
+        reach.hide()
+        stage.reaching = false
         stand?.cancel()
         stand = nil
         link?.invalidate()
@@ -151,7 +165,21 @@ final class PlayBrain: NSObject, ObservableObject {
             stage.pose = puppet.pose
             draws += 1
         }
+        let out = max(puppet.pose.left.near, puppet.pose.right.near) > PuppetArt.beyond
+        if out != stage.reaching {
+            stage.reaching = out && reach.show(over: host, brain: self)
+            if !out { reach.hide() }
+        }
         if asking != (puppet.asks != nil) { asking = puppet.asks != nil }
+        if match != puppet.match {
+            match = puppet.match
+            if !KeyStore.ephemeral, let d = try? JSONEncoder().encode(puppet.rival) { UserDefaults.standard.set(d, forKey: Self.rivalKey) }
+        }
+        if offering != puppet.offers {
+            offering = puppet.offers
+            if offering, bubble == nil { bubble = .game } else if !offering, bubble == .game { bubble = nil }
+        }
+        for line in puppet.takeDiary() { AppLog.write("和它玩：\(line)") } // l10n-ignore: log only
         if puppet.learned.count - 1 != learned {
             learned = puppet.learned.count - 1
             if !KeyStore.ephemeral { UserDefaults.standard.set(puppet.learned.sorted(), forKey: Self.learnedKey) }
@@ -235,10 +263,26 @@ final class PlayBrain: NSObject, ObservableObject {
     /// While its name is typed it looks at the letters
     func lookAt(_ p: CGPoint) { pointer(p) }
 
+    // MARK: Rock paper scissors
+
+    /// From the menu: with the camera it shakes its fist and waits, without it there are three signs to click
+    func offerGame() {
+        AppLog.write("和它玩：菜单里点了石头剪刀布（摄像头\(playing ? "开" : "关")）") // l10n-ignore: log only
+        if playing { puppet.offer() } else { choosing = true }
+    }
+
+    func pick(_ t: Throw) { puppet.play(t) }
+
+    func endGame() {
+        puppet.endGame("点了结束") // l10n-ignore: log only
+        choosing = false
+    }
+
     // MARK: Camera
 
     func play() {
         guard !playing else { return }
+        if choosing { endGame() }
         note = nil
         choices = PlayCamera.choices()
         open()
@@ -257,7 +301,7 @@ final class PlayBrain: NSObject, ObservableObject {
     func askForget() {
         let a = NSAlert()
         a.messageText = learned == 1 ? L("Forget the gesture it learned?") : L("Forget the %@ gestures it learned?", learned)
-        a.informativeText = L("It will have to work them out again. Its name stays.")
+        a.informativeText = L("It will have to work them out again, and it forgets how you play rock paper scissors. Its name stays.")
         a.addButton(withTitle: L("Forget"))
         a.addButton(withTitle: L("Cancel"))
         a.buttons[0].hasDestructiveAction = true
@@ -267,7 +311,11 @@ final class PlayBrain: NSObject, ObservableObject {
     func forget() {
         AppLog.write("和它玩：点了忘掉学过的手势（\(learned) 个）") // l10n-ignore: log only
         puppet.learned = [HandSign.open.lesson]
-        if !KeyStore.ephemeral { UserDefaults.standard.removeObject(forKey: Self.learnedKey) }
+        puppet.rival = Rival()
+        if !KeyStore.ephemeral {
+            UserDefaults.standard.removeObject(forKey: Self.learnedKey)
+            UserDefaults.standard.removeObject(forKey: Self.rivalKey)
+        }
         learned = 0
     }
 
@@ -358,6 +406,32 @@ final class PlayBrain: NSObject, ObservableObject {
         drop()
     }
 
+    /// Dev: a made-up person holds out a hand, brings it closer and takes it back
+    func pretend(_ kind: HandGames.Touch) {
+        filming = true
+        began()
+        seesYou = true
+        Task { [weak self] in
+            let start = CACurrentMediaTime()
+            while let self, self.camera == .on, CACurrentMediaTime() - start < 6 {
+                let now = CACurrentMediaTime(), t = now - start
+                var s = MirrorState(), h = MirrorState.Hand()
+                h.seen = now
+                (s.time, s.present, s.hasFace, s.head) = (now, true, true, (CGPoint(x: 0, y: -0.75), 0.65))
+                let k = CGFloat(min(1, max(0, (t - 1) / 0.5)) - min(1, max(0, (t - 4) / 0.4)))
+                h.at = CGPoint(x: 0.7, y: kind == .five ? -0.1 : 0.4)
+                (h.x, h.y, h.size) = (Track(h.at.x), Track(h.at.y), 0.3 + 0.24 * k)
+                (h.facing, h.aim, h.thumbUp) = kind == .five ? (1, 0.1, false) : (0.1, 0.8, true)
+                h.shape = .open(.right)
+                h.sign = .open
+                s.right = h
+                self.puppet.mirror = s
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            self?.puppet.mirror?.right = nil
+        }
+    }
+
     /// The button, or Esc
     func quit() {
         AppLog.write("和它玩：点了不玩了") // l10n-ignore: log only
@@ -374,6 +448,7 @@ final class PlayBrain: NSObject, ObservableObject {
         camera = .off
         choice = nil
         seesYou = false
+        if puppet.match != nil { puppet.endGame("关摄像头") } // l10n-ignore: log only
         puppet.mirror = nil
         note = why
         if wantsName, bubble == nil { bubble = .ask }
@@ -389,7 +464,7 @@ final class PlayBrain: NSObject, ObservableObject {
     var summary: String {
         let p = stage.pose
         func f(_ v: CGFloat) -> String { String(format: "%.1f", v) }
-        return "名字 \(name ?? "无") 气泡 \(bubble.map { "\($0)" } ?? "无") 出题 \(puppet.asks.map(String.init) ?? "无") 答对 \(puppet.matched) 摄像头 \(camera) 看见人 \(seesYou) 位置 \(f(p.x)),\(f(p.lift)) 歪 \(f(p.tilt)) 转 \(f(p.yaw)) 眼 \(f(p.eyeLeft)),\(f(p.eyeRight)) 嘴 \(f(p.mouthOpen)) 手 \(f(p.left.out)),\(f(p.right.out)) 腿 \(f(p.legs)) 表情 \(p.mood) 手势 \(puppet.showing.map { "\($0.key == .left ? "左" : "右")=\($0.value.name)" }.sorted()) 学会 \(learned) 识别 \(f(timing.search)) ms 总 \(f(timing.total)) ms 每秒 \(f(timing.rate)) 重画 \(draws)"  // l10n-ignore: log only
+        return "名字 \(name ?? "无") 气泡 \(bubble.map { "\($0)" } ?? "无") 出题 \(puppet.asks.map(String.init) ?? "无") 答对 \(puppet.matched) 摄像头 \(camera) 看见人 \(seesYou) 位置 \(f(p.x)),\(f(p.lift)) 歪 \(f(p.tilt)) 转 \(f(p.yaw)) 眼 \(f(p.eyeLeft)),\(f(p.eyeRight)) 嘴 \(f(p.mouthOpen)) 手 \(f(p.left.out)),\(f(p.right.out)) 腿 \(f(p.legs)) 表情 \(p.mood) 手势 \(puppet.showing.map { "\($0.key == .left ? "左" : "右")=\($0.value.name)" }.sorted()) 学会 \(learned) 猜拳 \(match.map { "你\($0.yours)它\($0.its)平\($0.draws)" } ?? "无") 近 \(f(max(p.left.near, p.right.near))) 窗外 \(reach.frame.map { "\(Int($0.width))×\(Int($0.height))" } ?? "无") 识别 \(f(timing.search)) ms 总 \(f(timing.total)) ms 每秒 \(f(timing.rate)) 重画 \(draws)"  // l10n-ignore: log only
     }
 }
 
@@ -405,7 +480,7 @@ struct PuppetView: View {
         stage = brain.stage
     }
 
-    private static var colors: PuppetColors {
+    static var colors: PuppetColors {
         var c = PuppetColors.icon
         guard Theme.native else { return c }
         // The icon's own oat, with an edge where the page is white. The cards use a darker one: they are small and grey
@@ -422,7 +497,7 @@ struct PuppetView: View {
     var body: some View {
         let colors = Self.colors, u = stage.unit, p = stage.pose
         Canvas { c, _ in
-            PuppetArt.draw(p, colors, in: c, ground: stage.ground, unit: u, walk: brain.walk)
+            PuppetArt.draw(p, colors, in: c, ground: stage.ground, unit: u, walk: brain.walk, reaching: !stage.reaching)
         }
         .overlay(alignment: .topLeading) {
             Color.clear
@@ -441,6 +516,8 @@ struct PuppetView: View {
         .coordinateSpace(.named("play"))
         .contextMenu {
             Button(brain.name == nil ? L("Give It a Name…") : L("Change Its Name…")) { brain.askName() }
+            Button(L("Rock Paper Scissors")) { brain.offerGame() }
+            Divider()
             Button(L("Forget What It Learned")) { brain.askForget() }.disabled(brain.learned == 0)
         }
         .onContinuousHover(coordinateSpace: .named("play")) { phase in
@@ -516,6 +593,10 @@ struct NameBubble: View {
                     text = brain.name ?? ""
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { typing = true }
                 }
+            case .game:
+                Text(L("Rock paper scissors?"))
+                    .font(Theme.ui(14, .semibold))
+                    .foregroundStyle(Theme.t1)
             case .thanks:
                 Text(L("I'm %@. Nice to meet you!", brain.name ?? ""))
                     .font(Theme.ui(14, .semibold))
@@ -572,7 +653,8 @@ struct PlayBar: View {
                     menu
                     Button(L("Stop Playing")) { brain.quit() }
                         .buttonStyle(SecondaryButtonStyle())
-                        .keyboardShortcut(.cancelAction)
+                        // Esc ends the game first, and the play after it
+                        .keyboardShortcut(brain.match == nil ? .cancelAction : nil)
                         .background(DevMarker(id: "play-done"))
                 }
                 Text(L("Recognised on this Mac only. No picture is saved or sent."))
@@ -587,6 +669,8 @@ struct PlayBar: View {
     private var hint: String {
         if brain.camera == .asking { return L("Turning the camera on…") }
         if !brain.seesYou { return L("Where are you? Sit in front of the camera") }
+        if brain.match != nil { return L("Shake your fist again for another round. Wave to stop") }
+        if brain.offering { return L("Shake your fist twice with it, then show your hand") }
         if brain.asking { return L("Can you do this one?") }
         if brain.learned == 0 { return L("Tilt your head, wave, show it a gesture, or stand up and walk") }
         if let name = brain.name {
@@ -623,5 +707,164 @@ struct PlayBar: View {
             .buttonStyle(SecondaryButtonStyle())
             .fixedSize()
         }
+    }
+}
+
+// MARK: - Rock paper scissors (DESIGN.md §30)
+
+/// A sign as the islander's hand shows it
+struct ThrowIcon: View {
+    let sign: Throw
+    var size: CGFloat = 24
+
+    var body: some View {
+        let colors = PuppetView.colors
+        Canvas { c, s in PuppetArt.icon(sign, colors, in: c, s) }
+            .frame(width: size, height: size)
+            .accessibilityLabel(Self.name(sign))
+    }
+
+    static func name(_ t: Throw) -> String {
+        switch t {
+        case .rock: L("Rock")
+        case .scissors: L("Scissors")
+        case .paper: L("Paper")
+        }
+    }
+}
+
+/// Above its head while a game goes on: who has won how often, and the last round. A click ends the game
+struct ScorePill: View {
+    @ObservedObject var brain: PlayBrain
+    let match: Puppet.Match
+
+    var body: some View {
+        Button { brain.endGame() } label: {
+            HStack(spacing: 14) {
+                side(L("You"), match.you, match.yours)
+                Text(verbatim: ":").foregroundStyle(Theme.t3)
+                side(brain.name ?? L("Islander"), match.it, match.its, flipped: true)
+            }
+            .font(Theme.ui(15, .semibold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.t1)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(Theme.ink(0.09)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .help(L("End the game"))
+        .background(DevMarker(id: "play-score"))
+        .accessibilityLabel(L("You %@, islander %@", match.yours, match.its))
+        .accessibilityHint(L("End the game"))
+    }
+
+    @ViewBuilder
+    private func side(_ who: String, _ sign: Throw?, _ n: Int, flipped: Bool = false) -> some View {
+        let name = Text(who).font(Theme.ui(13)).foregroundStyle(Theme.t2), count = Text(verbatim: "\(n)").contentTransition(.numericText())
+        HStack(spacing: 9) {
+            if flipped {
+                count
+                if let sign { ThrowIcon(sign: sign, size: 30) }
+                name
+            } else {
+                name
+                if let sign { ThrowIcon(sign: sign, size: 30) }
+                count
+            }
+        }
+    }
+}
+
+/// Without the camera: three signs to click
+struct ThrowPicker: View {
+    @ObservedObject var brain: PlayBrain
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text(L("Pick one. It has made up its mind already"))
+                .font(Theme.ui(14))
+                .foregroundStyle(Theme.t1)
+            HStack(spacing: 14) {
+                ForEach(Throw.allCases, id: \.self) { t in
+                    Button { brain.pick(t) } label: {
+                        VStack(spacing: 6) {
+                            ThrowIcon(sign: t, size: Theme.s(44))
+                            Text(ThrowIcon.name(t)).font(Theme.ui(12.5)).foregroundStyle(Theme.t2)
+                        }
+                        .frame(width: Theme.s(92), height: Theme.s(88))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.ink(0.07)))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .background(DevMarker(id: "throw-\(t)"))
+                }
+            }
+            Button(L("Stop Playing")) { brain.endGame() }
+                .buttonStyle(PlainTextButtonStyle())
+                .keyboardShortcut(brain.match == nil ? .cancelAction : nil)
+        }
+    }
+}
+
+/// A clear window over the app that takes no clicks: a hand that comes out of the screen isn't cut off at the window's edge
+@MainActor
+final class ReachWindow {
+    private var panel: NSPanel?
+    private static let margin: CGFloat = 260
+
+    var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
+
+    /// False = there is no window to go with; the page draws the hand itself then
+    func show(over view: NSView?, brain: PlayBrain) -> Bool {
+        guard let view, let window = view.window, window.isVisible, let screen = window.screen else { return false }
+        let frame = window.frame.insetBy(dx: -Self.margin, dy: -Self.margin).intersection(screen.frame).integral
+        let corner = window.convertPoint(toScreen: view.convert(NSPoint(x: 0, y: view.isFlipped ? 0 : view.bounds.height), to: nil))
+        let p = panel ?? make()
+        panel = p
+        p.contentView = NSHostingView(rootView: ReachView(stage: brain.stage, shift: CGPoint(x: corner.x - frame.minX, y: frame.maxY - corner.y)))
+        p.setFrame(frame, display: true)
+        if p.parent != window { window.addChildWindow(p, ordered: .above) }
+        p.orderFront(nil)
+        return true
+    }
+
+    func hide() {
+        guard let p = panel else { return }
+        p.parent?.removeChildWindow(p)
+        p.orderOut(nil)
+        p.contentView = nil
+    }
+
+    private func make() -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.animationBehavior = .none
+        p.setAccessibilityElement(false)
+        // Only for the dev script's snapshots; nobody sees it
+        p.title = "islet reach" // l10n-ignore: never shown
+        return p
+    }
+}
+
+private struct ReachView: View {
+    @ObservedObject var stage: PlayBrain.Stage
+    /// Where the page's corner is in this window
+    let shift: CGPoint
+
+    var body: some View {
+        let colors = PuppetView.colors, p = stage.pose
+        Canvas { c, _ in
+            PuppetArt.drawReaching(p, colors, in: c, ground: CGPoint(x: stage.ground.x + shift.x, y: stage.ground.y + shift.y), unit: stage.unit)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }

@@ -55,7 +55,6 @@
 "Give me a name?" = "Give me a name?";
 "Forget the gesture it learned?" = "Forget the gesture it learned?";
 "Forget the %@ gestures it learned?" = "Forget the %@ gestures it learned?";
-"It will have to work them out again. Its name stays." = "It will have to work them out again. Its name stays.";
 "Forget" = "Forget";
 "Its name" = "Its name";
 "Later" = "Later";
@@ -630,3 +629,16 @@
 "First message (optional)…" = "First message (optional)…";
 "First message…" = "First message…";
 "DEMO · ADD A HOST TO START SESSIONS" = "DEMO · ADD A HOST TO START SESSIONS";
+"Rock Paper Scissors" = "Rock Paper Scissors";
+"Rock paper scissors?" = "Rock paper scissors?";
+"Rock" = "Rock";
+"Scissors" = "Scissors";
+"Paper" = "Paper";
+"You" = "You";
+"Islander" = "Islander";
+"End the game" = "End the game";
+"You %@, islander %@" = "You %@, islander %@";
+"Pick one. It has made up its mind already" = "Pick one. It has made up its mind already";
+"Shake your fist again for another round. Wave to stop" = "Shake your fist again for another round. Wave to stop";
+"Shake your fist twice with it, then show your hand" = "Shake your fist twice with it, then show your hand";
+"It will have to work them out again, and it forgets how you play rock paper scissors. Its name stays." = "It will have to work them out again, and it forgets how you play rock paper scissors. Its name stays.";

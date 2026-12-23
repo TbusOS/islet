@@ -50,7 +50,18 @@ struct EmptyStage: View {
                         .offset(x: at.x, y: at.y - 40)
                         .transition(Motion.reduced ? .opacity : .scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
                 }
-                if brain.camera == .off {
+                if let match = brain.match {
+                    ScorePill(brain: brain, match: match)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, max(14, geo.size.height * 0.035))
+                        .transition(.opacity)
+                }
+                if brain.camera == .off, brain.choosing {
+                    ThrowPicker(brain: brain)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, geo.size.height * 0.60)
+                        .transition(.opacity)
+                } else if brain.camera == .off {
                     words
                         .padding(.top, geo.size.height * 0.60)
                         .transition(.opacity)
@@ -63,6 +74,8 @@ struct EmptyStage: View {
             }
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.3), value: brain.camera == .off)
             .animation(Motion.reduced ? nil : .spring(duration: 0.35), value: brain.bubble)
+            .animation(Motion.reduced ? nil : .easeInOut(duration: 0.25), value: brain.match)
+            .animation(Motion.reduced ? nil : .easeInOut(duration: 0.25), value: brain.choosing)
         }
         .onDisappear { brain.leave() }
     }

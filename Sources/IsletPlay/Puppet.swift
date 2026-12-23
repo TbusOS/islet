@@ -21,6 +21,10 @@ public struct PuppetPose: Equatable, Sendable {
         public var shape = HandShape.open(.right)
         /// A short swell when it shows a gesture it has just worked out
         public var pop: CGFloat = 0
+        /// 0 = beside its body, 1 = stretched out of the screen towards the person
+        public var near: CGFloat = 0
+        /// Their hands have just met: rays around it, 1 fading to 0
+        public var clap: CGFloat = 0
     }
 
     /// From the middle of the island, and above it
@@ -123,9 +127,51 @@ public struct Puppet: Sendable {
     private var lastPresent = false
     private var peekSide: ScreenSide?
     private var arms: [ScreenSide: Arm] = [.left: Arm(), .right: Arm()]
+    // Games
+    public struct Match: Equatable, Sendable {
+        /// Rounds the person won, it won, and nobody won
+        public var yours = 0, its = 0, draws = 0
+        /// The last round
+        public var you: Throw?, it: Throw?
+    }
+    private struct Duel: Sendable {
+        var side: ScreenSide
+        /// Decided at the first stroke, long before the person's hand opens
+        var mine: Throw
+        var from: Double
+        /// Strokes so far. After only one it still copies the person
+        var strokes = 0
+        var shown = false
+        var over: Double?
+        /// The person picked a sign with the mouse: it beats the time alone
+        var picked: Throw?
+    }
+    private struct Meeting: Sendable {
+        var kind: HandGames.Touch, side: ScreenSide
+        var progress: CGFloat = 0
+        var met: Double?
+        var height: CGFloat = 0
+    }
+    /// The score, from the first finished round on; nil = no game
+    public private(set) var match: Match?
+    /// What it knows about this person's habits. The caller keeps it between launches
+    public var rival = Rival()
+    /// It asks “rock paper scissors?”: once, and only for a few seconds
+    public private(set) var offers = false
+    private var games = HandGames()
+    private var gamesSaw = -1.0
+    private var wavesSaw = 0
+    private var duel: Duel?
+    private var meeting: Meeting?
+    private var lastRound = 0.0
+    private var playingSince: Double?
+    private var offeredAt: Double?
+    /// For the log: what the games saw, to set their limits by
+    private var diary: [String] = []
 
     private struct Arm: Sendable {
-        var x = Spring(50), y = Spring(74), pop = Spring()
+        var x = Spring(50), y = Spring(74), pop = Spring(), near = Spring()
+        var clapAt = -10.0
         var out: CGFloat = 0
         var target: HandShape?
         /// A gesture being worked out, and for how long it has been looked at
@@ -218,12 +264,18 @@ public struct Puppet: Sendable {
 
     /// While playing: hands down for a while, so it shows a gesture itself and waits for the person to do it
     private mutating func invite(_ seen: MirrorState?) {
-        guard let seen, seen.left == nil, seen.right == nil, !seen.standing, body == .seated, hello == nil else {
+        guard let seen, seen.left == nil, seen.right == nil, !seen.standing, body == .seated, hello == nil, match == nil, !offers else {
             handsDownSince = clock
             if seen == nil { asks = nil }
             return
         }
         if asks != nil, clock - askedAt > 8 { asks = nil }
+        // After a while of playing it asks for a game, once
+        if !calm, offeredAt == nil, let since = playingSince, clock - since > 45, clock - handsDownSince > 3, asks == nil {
+            offeredAt = clock
+            offers = true
+            return
+        }
         guard !calm, clock - handsDownSince > 5, clock - askedAt > 14, let g = nextTrick() else { return }
         tricksShown += 2
         askedAt = clock
@@ -255,6 +307,7 @@ public struct Puppet: Sendable {
         // back (`lag`): moving things are drawn that much further on
         let ahead = mirror.map { clamp(now - $0.time + Self.lag, 0, 0.13) } ?? 0
 
+        stepGames(seen)
         if mirror != nil { invite(seen) } else { asks = nil; handsDownSince = now }
         stepBody(dt, seen, ahead)
         stepArms(dt, seen, ahead)
@@ -396,13 +449,46 @@ public struct Puppet: Sendable {
             var shape = a.target ?? .open(side)
 
             // The little jump of joy doesn't let go of the person's hand
-            if let h = seen?.hand(side), body != .held, body != .pressed {
+            let round = duel.flatMap { $0.side == side ? $0 : nil }, meet = meeting.flatMap { $0.side == side ? $0 : nil }
+            var near: CGFloat = 0
+            if let h = seen?.hand(side), body != .held, body != .pressed, round?.picked == nil {
                 out = 1
                 trick = nil
                 quick = true
                 goal = Self.place(h.x.ahead(ahead, most: 0.22), h.y.ahead(ahead, most: 0.22), side, apart: apart)
-                shape = watch(h, side, &a, dt)
-                if a.puzzling != nil { thinking = true }
+                if let r = round, r.strokes > 1 || r.shown {
+                    // Its own hand now: a fist in the same beat, and then what it had decided on
+                    (a.puzzling, a.target, showing[side]) = (nil, nil, nil)
+                    shape = .thrown(r.shown ? r.mine : .rock, side)
+                    near = r.shown ? 0.34 : 0.08
+                    // People end the last stroke low; what it shows has to be seen
+                    if r.shown { goal.y = min(goal.y, 80) }
+                } else if let m = meet {
+                    (a.puzzling, a.target, showing[side]) = (nil, nil, nil)
+                    shape = m.kind == .five ? .open(side) : .offered(side)
+                    near = m.met == nil ? 0.15 + 0.6 * m.progress : 1
+                    // Shaking: up and down together
+                    let shake = m.kind == .shake && m.met != nil ? clamp((h.at.y - m.height) * 60, -16, 16) : 0
+                    // Close things shift the other way when the person moves their head
+                    let front = CGPoint(x: 50 + s * (m.kind == .five ? 82 : 50) - (seen?.x.value ?? 0) * 22, y: (m.kind == .five ? 106 : 80) + shake)
+                    goal = goal + (front - goal) * near
+                } else {
+                    shape = watch(h, side, &a, dt)
+                    if a.puzzling != nil { thinking = true }
+                }
+            } else if let r = round, body == .seated || body == .falling, r.over != nil || r.picked != nil {
+                // The person's hand is down already (or they play with the mouse): it still shows what it threw
+                (a.puzzling, a.target, showing[side]) = (nil, nil, nil)
+                out = 1
+                goal = CGPoint(x: 50 + s * 50, y: 62 + (r.shown || calm ? 0 : -abs(CGFloat(cos((clock - r.from) / Self.pace * .pi))) * 20))
+                shape = .thrown(r.shown ? r.mine : .rock, side)
+                near = r.shown ? 0.34 : 0.08
+            } else if offers, side == .left, seen != nil, body == .seated, let from = offeredAt {
+                // “Shall we?”: two strokes with the fist, a pause, and again
+                let t = (clock - from).truncatingRemainder(dividingBy: 1.9)
+                out = 1
+                goal = CGPoint(x: 50 + s * 50, y: 62 - (t < 1 ? abs(CGFloat(cos(t / 0.5 * .pi))) * 18 : 18))
+                shape = .thrown(.rock, side)
             } else if seen != nil, body == .seated || body == .falling, let busy = arms[side == .left ? .right : .left]!.puzzling, busy != .open {
                 // The chin rests on the free fist, which taps it
                 (a.puzzling, a.target, showing[side]) = (nil, nil, nil)
@@ -461,11 +547,14 @@ public struct Puppet: Sendable {
                 a.y.step(to: goal.y, hz: calm ? 5 : 4.5, damping: calm ? 1 : 0.6, dt)
             }
             a.pop.step(to: 0, hz: 3.2, damping: calm ? 1 : 0.35, dt)
+            a.near.step(to: near, hz: near > a.near.x ? 5.5 : 3.5, damping: calm ? 1 : 0.72, dt)
 
             var p = PuppetPose.Arm()
             p.out = a.out
             p.hand = CGPoint(x: a.x.x, y: a.y.x)
             p.pop = a.pop.x
+            p.near = max(0, a.near.x)
+            p.clap = CGFloat(clamp(1 - (clock - a.clapAt) / 0.55, 0, 1))
             p.shape = own.mixed(shape, CGFloat(1 - exp(-dt / (quick ? 0.035 : 0.05))))
             if side == .left { pose.left = p } else { pose.right = p }
             arms[side] = a
@@ -529,6 +618,139 @@ public struct Puppet: Sendable {
             if !known, body == .seated { stretch.v += 3.2; lift.v += 95; body = .falling }
         }
         return clean
+    }
+
+    // MARK: Games
+
+    /// One stroke of its own beat, seconds
+    static let pace = 0.42
+    private static let verdict = 1.7, pause = 5.0
+
+    /// The order in which it plays differs from launch to launch
+    public mutating func shuffle(_ seed: UInt64) { dice = seed | 1 }
+
+    /// What happened since the last call, for the log
+    public mutating func takeDiary() -> [String] {
+        defer { diary = [] }
+        return diary
+    }
+
+    private mutating func decide() -> Throw {
+        var d = dice
+        defer { dice = d }
+        return rival.choose {
+            d ^= d << 13; d ^= d >> 7; d ^= d << 17
+            return Double(d % 10_000) / 10_000
+        }
+    }
+
+    /// A round with the mouse: the person has picked, it doesn't know yet what
+    public mutating func play(_ theirs: Throw) {
+        guard duel == nil || duel?.over != nil else { return }
+        asleep = false
+        hello = nil
+        trick = nil
+        duel = Duel(side: rightIsTaken || Int(random() * 2) == 0 ? .left : .right, mine: decide(), from: clock, picked: theirs)
+    }
+
+    /// The person picked “rock paper scissors” in the menu while the camera is on
+    public mutating func offer() {
+        offers = true
+        offeredAt = clock
+        handsDownSince = clock
+    }
+
+    public mutating func endGame(_ why: String) {
+        if let m = match { diary.append("猜拳结束（\(why)）你 \(m.yours) 它 \(m.its) 平 \(m.draws)") } // l10n-ignore: log only
+        (match, duel, offers) = (nil, nil, false)
+        rival.rest()
+    }
+
+    private mutating func stepGames(_ seen: MirrorState?) {
+        if mirror == nil {
+            // The camera is off: only a game with the mouse goes on
+            if duel?.picked == nil { duel = nil }
+            (meeting, offers, playingSince) = (nil, false, nil)
+            games = HandGames()
+        } else if let m = seen {
+            if playingSince == nil { (playingSince, wavesSaw) = (clock, m.waves) }
+            if m.time != gamesSaw {
+                gamesSaw = m.time
+                if m.waves != wavesSaw {
+                    wavesSaw = m.waves
+                    if match != nil { endGame("挥手") } // l10n-ignore: log only
+                }
+                games.playing = match != nil || offers
+                for e in games.read(m) { hear(e, m) }
+            }
+        }
+        if offers, let at = offeredAt, clock - at > 6, duel == nil { offers = false }
+        if let r = duel {
+            if let theirs = r.picked, r.over == nil {
+                if clock - r.from > Self.pace * 2.5 { duel!.shown = true }
+                if clock - r.from > Self.pace * 2.8 { settle(theirs) }
+            }
+            if let over = r.over, clock - over > Self.verdict { duel = nil }
+        }
+        if match != nil, duel == nil, clock - lastRound > Self.pause { endGame("没有再晃") } // l10n-ignore: log only
+    }
+
+    private mutating func hear(_ e: HandGames.Event, _ m: MirrorState) {
+        func f(_ v: CGFloat) -> String { String(format: "%.2f", v) }
+        switch e {
+        case let .bob(n, side, beat):
+            diary.append("晃拳 \(n)（间隔 \(f(CGFloat(beat)))）") // l10n-ignore: log only
+            lastRound = clock
+            if n == 1 || duel == nil { duel = Duel(side: side, mine: decide(), from: clock) }
+            duel?.strokes = n
+        case .last:
+            duel?.shown = true
+            lastRound = clock
+        case let .thrown(theirs, _):
+            offers = false
+            settle(theirs)
+        case .off:
+            if duel?.over == nil { duel = nil }
+        case let .reach(kind, side, k):
+            if meeting?.side != side || meeting?.kind != kind { meeting = Meeting(kind: kind, side: side) }
+            meeting!.progress = max(k, meeting!.progress - 0.05)
+        case let .touch(kind, side):
+            diary.append("\(kind == .five ? "击掌" : "握手") 手 \(f(m.hand(side)?.size ?? 0)) 头 \(f(m.head?.height ?? 0)) 朝向 \(f(m.hand(side)?.facing ?? 0)) 指向 \(f(m.hand(side)?.aim ?? 0))") // l10n-ignore: log only
+            meeting?.met = clock
+            meeting?.height = m.hand(side)?.at.y ?? 0
+            arms[side]!.clapAt = clock
+            feel(.happy, 1.3)
+            if !calm {
+                arms[side]!.pop.v += 7
+                if kind == .five, body == .seated { stretch.v += 3; lift.v += 80; body = .falling }
+            }
+        case .letGo:
+            meeting = nil
+        }
+    }
+
+    private mutating func settle(_ theirs: Throw) {
+        guard var r = duel, r.over == nil else { return }
+        (r.shown, r.over) = (true, clock)
+        duel = r
+        var m = match ?? Match()
+        (m.you, m.it) = (theirs, r.mine)
+        if theirs.prey == r.mine {
+            m.yours += 1
+            feel(.sad, 1.3)
+        } else if r.mine.prey == theirs {
+            m.its += 1
+            feel(.happy, 1.5)
+            if !calm, body == .seated { stretch.v += 3.2; lift.v += 110; body = .falling }
+        } else {
+            m.draws += 1
+            feel(.surprised, 0.9)
+        }
+        match = m
+        rival.learn(theirs, against: r.mine)
+        lastRound = clock
+        if !calm { arms[r.side]!.pop.v += 4 }
+        diary.append("猜拳 你 \(theirs) 它 \(r.mine)，你 \(m.yours) 它 \(m.its) 平 \(m.draws)") // l10n-ignore: log only
     }
 
     // MARK: Face

@@ -7,7 +7,7 @@ another Mac. The sessions keep running on that Mac (the "host"); islet shows
 their live terminal screens, lets you type into them, and tells you when one
 needs you. Close the laptop, open it again, and the sessions are still there.
 
-It is an early version (0.3.2). Download it from the
+It is an early version (0.4). Download it from the
 [Releases](https://github.com/TbusOS/islet/releases) page (Apple silicon Mac,
 macOS 26). Look around with made-up sessions first, or connect your own Mac. You
 can also [build it from source](#build-from-source).
@@ -56,6 +56,15 @@ until you click that button. Pictures are analyzed on your Mac, by Apple's
 Vision framework and three small models that come with the app, and are never
 saved or sent anywhere. The camera turns itself off after a minute with nobody in front of it, or when you leave the page
 or lock the screen.
+
+**Rock paper scissors:** shake your fist twice and show your hand on the third
+stroke. The islander has made up its mind before it sees yours, so it never
+cheats, but it does remember your habits and gets harder to beat. It is also in
+the menu when you right-click the islander, and works without the camera. Hold
+your palm up to the camera for a **high five**, or hold your hand out to
+**shake hands**: its hand comes out of the window towards you.
+
+![Rock paper scissors with the islander](screenshots/en-game.png)
 
 ## Features
 
